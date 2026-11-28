@@ -16,12 +16,11 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        // Match the host app's AGP / Kotlin versions (android/settings.gradle)
-        // so the plugin module builds against the same toolchain the app does.
-        // These MUST be kept in lockstep with settings.gradle - a mismatch puts
-        // two AGP versions on the build classpath.
+        // Match the host app's AGP version (android/settings.gradle) so the
+        // plugin module builds against the same toolchain the app does. This
+        // MUST be kept in lockstep with settings.gradle - a mismatch puts two
+        // AGP versions on the build classpath. Kotlin is AGP's built-in Kotlin.
         classpath 'com.android.tools.build:gradle:9.1.0'
-        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.0'
     }
 }
 
@@ -32,13 +31,9 @@ rootProject.allprojects {
     }
 }
 
+// No `kotlin-android`: the Kotlin sources compile with AGP's built-in Kotlin
+// (android.builtInKotlin in the host app's gradle.properties).
 apply plugin: 'com.android.library'
-// This plugin is migration-ready apart from this line: its kotlinOptions block
-// is already the `kotlin { compilerOptions }` form built-in Kotlin wants. The
-// line stays only because android.builtInKotlin cannot be enabled while other
-// plugins still apply KGP - see the note in android/gradle.properties. When
-// that unblocks, delete this line and the KGP classpath above.
-apply plugin: 'kotlin-android'
 
 android {
     if (project.android.hasProperty("namespace")) {
