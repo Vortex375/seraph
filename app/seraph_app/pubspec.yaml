@@ -29,7 +29,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   flutter_markdown_plus: ^1.0.12
-  flutter_secure_storage: ^10.0.0
+  flutter_secure_storage: ^11.2.0
   get: ^4.7.2
   get_storage: ^2.1.1
   # Used directly by ChatService for the streamed chat-reply request (dio
@@ -40,9 +40,9 @@ dependencies:
   media_kit: ^1.1.11 # Primary package.
   media_kit_video: ^2.0.1 # For video rendering.
   media_kit_libs_video: ^1.0.5 # Native video dependencies.
-  oidc: ^3.0.1
-  oidc_core: ^2.1.0
-  oidc_default_store: ^1.1.1
+  oidc: ^5.0.2
+  oidc_core: ^4.0.0
+  oidc_default_store: ^2.0.0
   path_provider: ^2.1.5
   provider: ^6.1.2
   shared_preferences: ^2.3.2

@@ -391,18 +391,18 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_secure_storage
-      sha256: fe638107c5f69119156ada2db5a57734385fac3f64430bd7252a00d3ead2ca4b
+      sha256: d4e1fb6b2cb524868929e78dc0282fa000554b22060fb53789dc481c9fc95bb8
       url: "https://pub.dev"
     source: hosted
-    version: "10.3.4"
+    version: "11.2.0"
   flutter_secure_storage_darwin:
     dependency: transitive
     description:
       name: flutter_secure_storage_darwin
-      sha256: "82329fa5cdf343773b1b6897dea959105a29f092454259edff92f9f6637e8149"
+      sha256: a031ceac9b070e62ef183cd7f7d1a8798ebde402d5049f0fe6eb3a51bd797a21
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.2"
+    version: "0.4.3"
   flutter_secure_storage_linux:
     dependency: transitive
     description:
@@ -569,10 +569,10 @@ packages:
     dependency: transitive
     description:
       name: jose_plus
-      sha256: f756c7336ba0a11339e26956a7d1cebba54490a1b1e250a18ec6647341d09129
+      sha256: "5f291ba7ca92e67277ad74e787c8719520bc64442c75c62d7465d3cbe0f4a7dd"
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.0"
+    version: "1.0.1"
   js:
     dependency: transitive
     description:
@@ -793,98 +793,98 @@ packages:
     dependency: "direct main"
     description:
       name: oidc
-      sha256: ccc9e17f37c4d35d484bab7bd0000b25adff371fce1d28c3e8a8fd4f4a2e83f8
+      sha256: "46c894bc64423c13769e2b0b01f3446d79f08385b9c43c8fd1a51fbf62abf10e"
       url: "https://pub.dev"
     source: hosted
-    version: "3.0.1"
+    version: "5.0.2"
   oidc_android:
     dependency: transitive
     description:
       name: oidc_android
-      sha256: ae30e87871737d397d238bababc4348d99916de122d248a6417bb724592af4f7
+      sha256: "4ccaccb210ed9bb8c81388e474840eb0ee0c09235c54fbf17bd23047f4a2bd08"
       url: "https://pub.dev"
     source: hosted
-    version: "2.0.1"
+    version: "3.0.1"
   oidc_core:
     dependency: "direct main"
     description:
       name: oidc_core
-      sha256: "4a5fc161803e831aab3eb1c298f5ffcac36b1d930ba1b816f140ee26cdd0c678"
+      sha256: ba12f2b23c05f54f3f7fa22498386e96fde9c099c2e91a5bc3d0050b4f335d48
       url: "https://pub.dev"
     source: hosted
-    version: "2.1.0"
+    version: "4.0.0"
   oidc_darwin:
     dependency: transitive
     description:
       name: oidc_darwin
-      sha256: "04b7607d8e0366abd32eb3056453f47d220c616d9c3bdf5c07201462245462f0"
+      sha256: "645bf3fec90b01f3c288332a9ba39114aae7273f0b5193ddbe2d2c398224f5aa"
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.1"
+    version: "1.1.3"
   oidc_default_store:
     dependency: "direct main"
     description:
       name: oidc_default_store
-      sha256: b2d2ecd400db86dfbb07f742e95d1487526093d08f1a98f30c91fc9e5f984055
+      sha256: a8da666134ee8184863b7a37b1000244c39e78ac17fe44802d696953e76a7f2f
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.1"
+    version: "2.0.0"
   oidc_desktop:
     dependency: transitive
     description:
       name: oidc_desktop
-      sha256: e4a1154ddb73fa0285f0c369eb19ea2fcd11a53b342593ba8906f085e8fdec0f
+      sha256: c45c1c992b5a952b63d8df0a6ff86da996893278aea5608f3459aa2cc8b07510
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.2"
+    version: "1.1.1"
   oidc_linux:
     dependency: transitive
     description:
       name: oidc_linux
-      sha256: ccfa2282bb2a4e69904508c8bb17e246154aef85a7c61b784d6cf87aaa299c3a
+      sha256: "1d3fc9890d924253c19b6a1265a707ef59758b8b28758e11537a87aed936e986"
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.2"
+    version: "1.0.4"
   oidc_loopback_listener:
     dependency: transitive
     description:
       name: oidc_loopback_listener
-      sha256: "03b95ecfe8d7438cab495eb2dd3ab955353c013773adcfb3d7f371abad5a0e43"
+      sha256: "24bd1802a4860622eb3c03e2b3abc08390cd58c30b3be1b221e1a0fa7a4f3acc"
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.0"
+    version: "1.1.1"
   oidc_platform_interface:
     dependency: transitive
     description:
       name: oidc_platform_interface
-      sha256: d25e6283e44fab436d2126c985a36ac3460522fa986457774717061e62cfa762
+      sha256: "367cbe54cd5c312bdc7175e8929a680b973cf857210b339b99fdcf38b6de4d35"
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.2"
+    version: "1.0.4"
   oidc_web:
     dependency: transitive
     description:
       name: oidc_web
-      sha256: "902f1dfe6c2d8627eca8bef3edcbe8f3aa4c91b916d74f145195da5be3187a57"
+      sha256: "05cf594cf9a102a0b4d03f8f68e9fdb4304f38317d02ddf8784c8e3b43bbadd7"
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.2"
+    version: "1.0.5"
   oidc_web_core:
     dependency: transitive
     description:
       name: oidc_web_core
-      sha256: "319e84d157149ce6f1f8c3a6c32e8a421256131763444a5f28c3a63e6ff9cdc1"
+      sha256: "6f52606b663c7cf79b73bb3eee10cf6c1a93b9c5d8f891415a50f7fd50577e77"
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.1"
+    version: "1.2.2"
   oidc_windows:
     dependency: transitive
     description:
       name: oidc_windows
-      sha256: "4433c8ea2447125197ce767edb6d25825191287e5511b2c736d06ecef3d19c39"
+      sha256: "497f75d964b1fdd7c57bd3b9b1f5aec1adeb09ddb9ffdef5136bcf422f264d39"
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.2"
+    version: "1.0.4"
   package_config:
     dependency: transitive
     description:
@@ -1069,14 +1069,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.1"
-  retry:
-    dependency: transitive
-    description:
-      name: retry
-      sha256: "822e118d5b3aafed083109c72d5f484c6dc66707885e07c0fbcb8b986bba7efc"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.1.2"
   rxdart:
     dependency: "direct main"
     description:
