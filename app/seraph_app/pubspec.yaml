@@ -10,14 +10,14 @@ environment:
   sdk: '>=3.4.3 <4.0.0'
 
 dependencies:
-  dio: ^5.7.0
+  dio: ^5.11.1
   flutter:
     sdk: flutter
   # Browser JS interop for the web photo viewer's <img> element (the HDR
   # path, .scratch/hdr-photo-viewer-web/spec.md). Already a transitive
   # dependency of Flutter itself; declared here because the app imports it
   # directly.
-  web: ^1.1.1
+  web: ^1.1.2
   # Local path-dependency plugin: registers the `seraph/local_media` Android
   # MethodChannel on EVERY FlutterEngine (MainActivity's, the foreground-task
   # engine, and the workmanager engine) so background backup's `loadOriginal`
@@ -30,33 +30,32 @@ dependencies:
     sdk: flutter
   flutter_markdown_plus: ^1.0.12
   flutter_secure_storage: ^11.2.0
-  get: ^4.7.2
+  get: ^4.7.3
   get_storage: ^2.1.1
   # Used directly by ChatService for the streamed chat-reply request (dio
   # doesn't expose a raw byte-stream response the way http.Client.send does).
   # Was previously only a transitive dependency - pinned explicitly so it
   # doesn't silently disappear if that transitive path changes.
   http: ^1.6.0
-  media_kit: ^1.1.11 # Primary package.
+  media_kit: ^1.2.6 # Primary package.
   media_kit_video: ^2.0.1 # For video rendering.
-  media_kit_libs_video: ^1.0.5 # Native video dependencies.
+  media_kit_libs_video: ^1.0.7 # Native video dependencies.
   oidc: ^5.0.2
   oidc_core: ^4.0.0
   oidc_default_store: ^2.0.0
-  path_provider: ^2.1.5
-  provider: ^6.1.2
-  shared_preferences: ^2.3.2
+  path_provider: ^2.1.6
+  provider: ^6.1.5+1
+  shared_preferences: ^2.5.6
   webdav_client: ^1.2.2
-  audio_session: ^0.2.3
-  audio_service: ^0.18.17
-  audio_service_mpris: ^0.2.0
-  google_fonts: ^8.1.0
-  url_launcher: ^6.3.1
-  drift: ^2.34.3
+  audio_session: ^0.2.4
+  audio_service: ^0.18.19
+  audio_service_mpris: ^0.2.1
+  url_launcher: ^6.3.3
+  drift: ^2.35.4
   path: ^1.9.1
-  sqlite3: ^3.5.0
+  sqlite3: ^3.9.2
   flutter_foreground_task: ^11.0.3
-  workmanager: ^0.10.6
+  workmanager: ^0.10.10
   just_audio: ^0.10.6
   rxdart: ^0.28.0
 
@@ -65,8 +64,8 @@ dev_dependencies:
     sdk: flutter
 
   flutter_lints: ^6.0.0
-  drift_dev: ^2.34.0
-  build_runner: ^2.15.1
+  drift_dev: ^2.35.3
+  build_runner: ^2.17.1
 
 flutter:
   uses-material-design: true
