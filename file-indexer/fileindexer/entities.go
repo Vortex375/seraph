@@ -1,30 +1,30 @@
 package fileindexer
 
 import (
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"umbasa.net/seraph/entities"
 )
 
 type FilePrototype struct {
 	entities.Prototype
 
-	Id          entities.Definable[primitive.ObjectID] `bson:"_id"`
-	ParentDir   entities.Definable[primitive.ObjectID] `bson:"parentDir"`
-	ProviderId  entities.Definable[string]             `bson:"providerId"`
-	Path        entities.Definable[string]             `bson:"path"`
-	SearchWords entities.Definable[string]             `bson:"searchWords"`
-	Size        entities.Definable[int64]              `bson:"size"`
-	Mode        entities.Definable[int64]              `bson:"mode"`
-	ModTime     entities.Definable[int64]              `bson:"modTime"`
-	IsDir       entities.Definable[bool]               `bson:"isDir"`
-	Mime        entities.Definable[string]             `bson:"mime"`
-	ImoHash     entities.Definable[string]             `bson:"imoHash"`
-	Pending     entities.Definable[bool]               `bson:"pending"`
+	Id          entities.Definable[bson.ObjectID] `bson:"_id"`
+	ParentDir   entities.Definable[bson.ObjectID] `bson:"parentDir"`
+	ProviderId  entities.Definable[string]        `bson:"providerId"`
+	Path        entities.Definable[string]        `bson:"path"`
+	SearchWords entities.Definable[string]        `bson:"searchWords"`
+	Size        entities.Definable[int64]         `bson:"size"`
+	Mode        entities.Definable[int64]         `bson:"mode"`
+	ModTime     entities.Definable[int64]         `bson:"modTime"`
+	IsDir       entities.Definable[bool]          `bson:"isDir"`
+	Mime        entities.Definable[string]        `bson:"mime"`
+	ImoHash     entities.Definable[string]        `bson:"imoHash"`
+	Pending     entities.Definable[bool]          `bson:"pending"`
 }
 
 type File struct {
-	Id        primitive.ObjectID `bson:"_id"`
-	ParentDir primitive.ObjectID `bson:"parentDir"`
+	Id        bson.ObjectID `bson:"_id"`
+	ParentDir bson.ObjectID `bson:"parentDir"`
 	// Id of the fileprovider that provides the file
 	ProviderId string `bson:"providerId"`
 	// Path of the file
@@ -52,18 +52,18 @@ type File struct {
 type ReaddirPrototype struct {
 	entities.Prototype
 
-	Readdir   entities.Definable[string]             `bson:"readdir"`
-	Index     entities.Definable[int64]              `bson:"index"`
-	Total     entities.Definable[int64]              `bson:"total"`
-	File      entities.Definable[primitive.ObjectID] `bson:"file"`
-	ParentDir entities.Definable[primitive.ObjectID] `bson:"parentDir"`
+	Readdir   entities.Definable[string]        `bson:"readdir"`
+	Index     entities.Definable[int64]         `bson:"index"`
+	Total     entities.Definable[int64]         `bson:"total"`
+	File      entities.Definable[bson.ObjectID] `bson:"file"`
+	ParentDir entities.Definable[bson.ObjectID] `bson:"parentDir"`
 }
 
 type Readdir struct {
-	Id        primitive.ObjectID `bson:"_id"`
-	Readdir   string             `bson:"readdir"`
-	Index     int64              `bson:"index"`
-	Total     int64              `bson:"total"`
-	File      primitive.ObjectID `bson:"file"`
-	ParentDir primitive.ObjectID `bson:"parentDir"`
+	Id        bson.ObjectID `bson:"_id"`
+	Readdir   string        `bson:"readdir"`
+	Index     int64         `bson:"index"`
+	Total     int64         `bson:"total"`
+	File      bson.ObjectID `bson:"file"`
+	ParentDir bson.ObjectID `bson:"parentDir"`
 }

@@ -22,7 +22,7 @@ import (
 	"context"
 	"time"
 
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // SetPrefixCacheRetryInterval shortens the prefix cache retry for tests and
@@ -39,6 +39,6 @@ func (g *GalleryProvider) RunPhotoReplay(ctx context.Context) error {
 }
 
 // HealPendingMetadata runs one metadata heal pass over a physical prefix.
-func (g *GalleryProvider) HealPendingMetadata(ctx context.Context, folderId primitive.ObjectID, providerId, path string) error {
+func (g *GalleryProvider) HealPendingMetadata(ctx context.Context, folderId bson.ObjectID, providerId, path string) error {
 	return g.healPendingMetadata(ctx, folderId, prefix{providerId: providerId, path: path})
 }

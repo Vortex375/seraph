@@ -25,8 +25,7 @@ import (
 	"sync"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"umbasa.net/seraph/entities"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/messaging"
@@ -204,7 +203,7 @@ func (g *GalleryProvider) reactToSpaceChanged(ctx context.Context, spaceId strin
 // silently leave the cache pinned to a deleted Space's stale prefix.
 func (g *GalleryProvider) spaceIsReferenced(ctx context.Context, spaceId string) (bool, error) {
 	proto := entities.MakePrototype(&spaces.SpacePrototype{})
-	id, err := primitive.ObjectIDFromHex(spaceId)
+	id, err := bson.ObjectIDFromHex(spaceId)
 	if err != nil {
 		// not a valid id at all: cannot possibly match a real Space, and
 		// nothing a refresh would fix

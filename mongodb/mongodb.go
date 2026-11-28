@@ -22,11 +22,10 @@ import (
 	"context"
 
 	"github.com/spf13/viper"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/bsoncodec"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
-	"go.opentelemetry.io/contrib/instrumentation/go.mongodb.org/mongo-driver/mongo/otelmongo"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.opentelemetry.io/contrib/instrumentation/go.mongodb.org/mongo-driver/v2/mongo/otelmongo"
 	"go.uber.org/fx"
 	"umbasa.net/seraph/entities"
 	"umbasa.net/seraph/tracing"
@@ -53,7 +52,7 @@ type ClientResult struct {
 	Client *mongo.Client
 }
 
-func getCustomRegistry() *bsoncodec.Registry {
+func getCustomRegistry() *bson.Registry {
 	r := bson.NewRegistry()
 
 	entities.RegisterEncoders(r)
@@ -70,7 +69,7 @@ func NewClient(p ClientParams) (ClientResult, error) {
 	opts.SetRegistry(getCustomRegistry())
 	opts.SetMonitor(otelmongo.NewMonitor(otelmongo.WithTracerProvider(p.Tracing.TracerProvider)))
 
-	client, err := mongo.Connect(context.Background(), opts)
+	client, err := mongo.Connect(opts)
 
 	if err != nil {
 		return ClientResult{}, err

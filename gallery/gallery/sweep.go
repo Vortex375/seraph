@@ -23,9 +23,8 @@ import (
 	"fmt"
 	"time"
 
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/gallery/geo"
 )
@@ -134,7 +133,7 @@ func sweepStaleFilter() bson.M {
 }
 
 func (g *GalleryProvider) sweepReextractPass(ctx context.Context) error {
-	var afterID *primitive.ObjectID
+	var afterID *bson.ObjectID
 	for {
 		photos, err := g.nextSweepBatch(ctx, sweepStaleFilter(), afterID)
 		if err != nil {
@@ -176,7 +175,7 @@ func (g *GalleryProvider) sweepReextractPass(ctx context.Context) error {
 // failing photo is skipped exactly once per boot - it stays in the stale
 // pool for the next boot to retry - and later photos are still processed,
 // which is the ticket's "skipped, never allowed to stall the sweep" rule.
-func (g *GalleryProvider) nextSweepBatch(ctx context.Context, filter bson.M, afterID *primitive.ObjectID) ([]GalleryPhoto, error) {
+func (g *GalleryProvider) nextSweepBatch(ctx context.Context, filter bson.M, afterID *bson.ObjectID) ([]GalleryPhoto, error) {
 	if afterID != nil {
 		filter["_id"] = bson.M{"$gt": *afterID}
 	}
@@ -316,7 +315,7 @@ func (g *GalleryProvider) sweepGeoResolvePass(ctx context.Context) error {
 		"lon":             bson.M{"$ne": nil},
 	}
 
-	var afterID *primitive.ObjectID
+	var afterID *bson.ObjectID
 	for {
 		photos, err := g.nextSweepBatch(ctx, filter, afterID)
 		if err != nil {

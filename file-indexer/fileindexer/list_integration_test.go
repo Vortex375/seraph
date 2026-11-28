@@ -19,6 +19,7 @@
 package fileindexer_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -33,8 +34,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.uber.org/fx/fxtest"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/file-indexer/fileindexer"
@@ -573,7 +574,12 @@ func TestListPrefixUsesIndexRangeScan(t *testing.T) {
 				}},
 				{Key: "verbosity", Value: "executionStats"},
 			}
-			require.NoError(t, env.db.RunCommand(context.Background(), cmd).Decode(&explainResult))
+			raw, err := env.db.RunCommand(context.Background(), cmd).Raw()
+			require.NoError(t, err)
+			// driver v2 decodes nested documents as bson.D unless asked otherwise
+			dec := bson.NewDecoder(bson.NewDocumentReader(bytes.NewReader(raw)))
+			dec.DefaultDocumentM()
+			require.NoError(t, dec.Decode(&explainResult))
 
 			winningPlan := extractWinningPlan(t, explainResult)
 			stages := findLeafStages(winningPlan)

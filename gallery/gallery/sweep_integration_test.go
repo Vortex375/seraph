@@ -30,9 +30,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/gallery/gallery"
 	"umbasa.net/seraph/gallery/geo"
@@ -66,7 +65,7 @@ func startSweepProvider(t *testing.T, seed func(dir string, nc *nats.Conn, db *m
 // it before the metadata sweep existed: no metadataVersion field at all
 // (pre-feature documents have none), Capture Date from the modTime rung,
 // MetadataPending still set.
-func insertStalePhoto(t *testing.T, db *mongo.Database, providerId, filePath string, extra bson.M) primitive.ObjectID {
+func insertStalePhoto(t *testing.T, db *mongo.Database, providerId, filePath string, extra bson.M) bson.ObjectID {
 	t.Helper()
 
 	doc := bson.M{
@@ -88,7 +87,7 @@ func insertStalePhoto(t *testing.T, db *mongo.Database, providerId, filePath str
 	}
 	res, err := db.Collection("galleryPhotos").InsertOne(context.Background(), doc)
 	require.NoError(t, err)
-	return res.InsertedID.(primitive.ObjectID)
+	return res.InsertedID.(bson.ObjectID)
 }
 
 // waitForPhotoState polls until findPhoto returns a photo satisfying cond,

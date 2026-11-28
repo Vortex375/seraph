@@ -36,7 +36,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/spf13/viper"
 	cachecontrol "go.eigsys.de/gin-cachecontrol/v2"
-	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/google/uuid"
 	"go.uber.org/fx"

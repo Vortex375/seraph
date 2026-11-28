@@ -22,10 +22,9 @@ import (
 	"context"
 	"fmt"
 
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/messaging"
 )
@@ -68,8 +67,8 @@ func (g *GalleryProvider) startPhotoReplay(ctx context.Context) {
 // seq it has already processed.
 func (g *GalleryProvider) runPhotoReplay(ctx context.Context) (err error) {
 	var marker struct {
-		LastId primitive.ObjectID `bson:"lastId"`
-		Done   bool               `bson:"done"`
+		LastId bson.ObjectID `bson:"lastId"`
+		Done   bool          `bson:"done"`
 	}
 	err = g.sequences.counters.FindOne(ctx, bson.M{"_id": photoReplayMarkerId}).Decode(&marker)
 	if err != nil && err != mongo.ErrNoDocuments {
@@ -116,10 +115,10 @@ func (g *GalleryProvider) runPhotoReplay(ctx context.Context) (err error) {
 			return fmt.Errorf("finding gallery photos to replay: %w", err)
 		}
 		var docs []struct {
-			Id         primitive.ObjectID `bson:"_id"`
-			ProviderId string             `bson:"providerId"`
-			Path       string             `bson:"path"`
-			Seq        int64              `bson:"seq"`
+			Id         bson.ObjectID `bson:"_id"`
+			ProviderId string        `bson:"providerId"`
+			Path       string        `bson:"path"`
+			Seq        int64         `bson:"seq"`
 		}
 		err = cur.All(ctx, &docs)
 		if err != nil {
@@ -151,7 +150,7 @@ func (g *GalleryProvider) runPhotoReplay(ctx context.Context) (err error) {
 				saveCtx = context.WithoutCancel(ctx)
 			}
 			_, err = g.sequences.counters.UpdateOne(saveCtx, bson.M{"_id": photoReplayMarkerId},
-				bson.M{"$set": bson.M{"lastId": lastId}}, options.Update().SetUpsert(true))
+				bson.M{"$set": bson.M{"lastId": lastId}}, options.UpdateOne().SetUpsert(true))
 			if err != nil {
 				return fmt.Errorf("saving photo replay progress: %w", err)
 			}
@@ -162,7 +161,7 @@ func (g *GalleryProvider) runPhotoReplay(ctx context.Context) (err error) {
 	}
 
 	_, err = g.sequences.counters.UpdateOne(ctx, bson.M{"_id": photoReplayMarkerId},
-		bson.M{"$set": bson.M{"done": true}}, options.Update().SetUpsert(true))
+		bson.M{"$set": bson.M{"done": true}}, options.UpdateOne().SetUpsert(true))
 	if err != nil {
 		return fmt.Errorf("marking photo replay done: %w", err)
 	}

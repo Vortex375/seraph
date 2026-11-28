@@ -33,9 +33,8 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.uber.org/fx/fxtest"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/file-indexer/fileindexer"
@@ -127,10 +126,10 @@ func startNatsServer(t *testing.T) (*server.Server, *nats.Conn) {
 }
 
 type seedFileSpec struct {
-	id         primitive.ObjectID
+	id         bson.ObjectID
 	providerId string
 	path       string
-	parentDir  primitive.ObjectID
+	parentDir  bson.ObjectID
 	isDir      bool
 	size       int64
 	mode       int64
@@ -245,7 +244,7 @@ func assertNoChanges(t *testing.T, ch chan events.FileChangedEvent, window time.
 	}
 }
 
-func (e *consumerTestEnv) fileExists(t *testing.T, id primitive.ObjectID) bool {
+func (e *consumerTestEnv) fileExists(t *testing.T, id bson.ObjectID) bool {
 	t.Helper()
 	coll := e.db.Collection("files")
 	err := coll.FindOne(context.Background(), bson.M{"_id": id}).Err()
@@ -258,8 +257,8 @@ func (e *consumerTestEnv) fileExists(t *testing.T, id primitive.ObjectID) bool {
 
 // fixObjectID returns a deterministic, non-zero ObjectID derived from a small
 // integer so test fixtures have stable, readable ids.
-func fixObjectID(n byte) primitive.ObjectID {
-	var id primitive.ObjectID
+func fixObjectID(n byte) bson.ObjectID {
+	var id bson.ObjectID
 	id[0] = 0x60
 	id[len(id)-1] = n
 	return id

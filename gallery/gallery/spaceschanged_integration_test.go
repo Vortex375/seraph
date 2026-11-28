@@ -32,8 +32,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/gallery/gallery"
 	"umbasa.net/seraph/spaces/spaces"
@@ -200,7 +200,7 @@ func containsString(ss []string, v string) bool {
 // addSpace registers a new stubbed Space and returns its id, in the same hex
 // ObjectID form events.SpaceChangedEvent.SpaceID carries in production (see
 // spaces.SpacesProvider.publishSpaceChanged) - reactToSpaceChanged parses it
-// with primitive.ObjectIDFromHex, so a UUID or other non-hex id would be
+// with bson.ObjectIDFromHex, so a UUID or other non-hex id would be
 // silently treated as "not a real Space" rather than exercising the lookup
 // path this file's tests are actually about.
 //
@@ -209,7 +209,7 @@ func containsString(ss []string, v string) bool {
 // it.
 func (s *stubSpaces) addSpace(users []string, spaceProviderId, providerId, physicalPath string) string {
 	s.t.Helper()
-	id := primitive.NewObjectID().Hex()
+	id := bson.NewObjectID().Hex()
 
 	s.mu.Lock()
 	s.records[id] = &stubSpaceRecord{

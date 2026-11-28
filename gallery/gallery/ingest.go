@@ -32,8 +32,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/file-provider/fileprovider"
 	"umbasa.net/seraph/messaging"
@@ -515,7 +515,7 @@ func (g *GalleryProvider) upsertPhoto(ctx context.Context, ev *events.FileChange
 			},
 		}
 
-		_, err := g.photos.UpdateOne(ctx, filter, update, options.Update().SetUpsert(true))
+		_, err := g.photos.UpdateOne(ctx, filter, update, options.UpdateOne().SetUpsert(true))
 		return err
 	})
 	if err != nil {

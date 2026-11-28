@@ -1,14 +1,14 @@
 package spaces
 
 import (
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"umbasa.net/seraph/entities"
 )
 
 type SpacePrototype struct {
 	entities.Prototype
 
-	Id            entities.Definable[primitive.ObjectID]  `bson:"_id"`
+	Id            entities.Definable[bson.ObjectID]       `bson:"_id"`
 	Title         entities.Definable[string]              `bson:"title" json:"title"`
 	Description   entities.Definable[string]              `bson:"description" json:"description"`
 	Users         entities.Definable[[]string]            `bson:"users" json:"users"`
@@ -16,7 +16,7 @@ type SpacePrototype struct {
 }
 
 type Space struct {
-	Id            primitive.ObjectID  `bson:"_id"`
+	Id            bson.ObjectID       `bson:"_id"`
 	Title         string              `bson:"title" json:"title"`
 	Description   string              `bson:"description" json:"description"`
 	Users         []string            `bson:"users" json:"users"`

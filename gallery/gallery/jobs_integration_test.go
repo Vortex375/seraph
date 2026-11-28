@@ -28,8 +28,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/gallery/gallery"
 	"umbasa.net/seraph/gallery/gallery/gallerytest"
@@ -198,7 +197,7 @@ func TestMetadataJobCountsDoneAndSkipped(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	folderId := primitive.NewObjectID()
+	folderId := bson.NewObjectID()
 	require.NoError(t, provider.HealPendingMetadata(context.Background(), folderId, "physical-photos", "/mounted/photos"))
 
 	key := "gallery.metadata." + folderId.Hex()
@@ -221,7 +220,7 @@ func TestMetadataJobAbsentWhenNothingPending(t *testing.T) {
 	t.Cleanup(func() { provider.Stop(); nc.Close() })
 	clearPhotos(t, db)
 
-	folderId := primitive.NewObjectID()
+	folderId := bson.NewObjectID()
 	require.NoError(t, provider.HealPendingMetadata(context.Background(), folderId, "physical-photos", "/mounted/photos"))
 	time.Sleep(300 * time.Millisecond)
 	assert.False(t, jobs.hasKey("gallery.metadata."+folderId.Hex()))

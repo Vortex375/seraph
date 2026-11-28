@@ -23,9 +23,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/bsoncodec"
-	"go.mongodb.org/mongo-driver/bson/bsonrw"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"umbasa.net/seraph/entities"
 )
 
@@ -40,7 +38,7 @@ type testEnc1 struct {
 	NumVal entities.Definable[int]    `bson:"numVal"`
 }
 
-func getCustomRegistry() *bsoncodec.Registry {
+func getCustomRegistry() *bson.Registry {
 	r := bson.NewRegistry()
 
 	// Register Definable encoder
@@ -50,14 +48,7 @@ func getCustomRegistry() *bsoncodec.Registry {
 }
 
 func getEncoder(buf *bytes.Buffer) (*bson.Encoder, error) {
-	vw, err := bsonrw.NewBSONValueWriter(buf)
-	if err != nil {
-		return nil, err
-	}
-	enc, err := bson.NewEncoder(vw)
-	if err != nil {
-		return nil, err
-	}
+	enc := bson.NewEncoder(bson.NewDocumentWriter(buf))
 	enc.SetRegistry(getCustomRegistry())
 	return enc, nil
 }

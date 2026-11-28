@@ -29,10 +29,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 	"umbasa.net/seraph/entities"
@@ -317,7 +316,7 @@ func (s *SpacesProvider) handleCrud(ctx context.Context, req *SpaceCrudRequest) 
 // publishSpaceChanged publishes a spaces.changed event for the given space.
 // Publishing failures are logged but must not fail the originating CRUD
 // operation, so errors are swallowed here.
-func (s *SpacesProvider) publishSpaceChanged(ctx context.Context, spaceId primitive.ObjectID, change string) {
+func (s *SpacesProvider) publishSpaceChanged(ctx context.Context, spaceId bson.ObjectID, change string) {
 	ctx, span := s.tracer.Start(ctx, "publishSpaceChanged")
 	defer span.End()
 

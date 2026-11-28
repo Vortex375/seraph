@@ -20,7 +20,7 @@ package main
 
 import (
 	"github.com/spf13/viper"
-	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.uber.org/fx"
 	"umbasa.net/seraph/api-gateway/agents"
 	"umbasa.net/seraph/api-gateway/audio"

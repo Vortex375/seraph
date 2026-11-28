@@ -32,10 +32,9 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/spf13/viper"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 	"umbasa.net/seraph/logging"
@@ -469,7 +468,7 @@ func (g *GalleryProvider) addSourceFolder(ctx context.Context, req *GallerySourc
 	}
 	update := bson.M{
 		"$setOnInsert": bson.M{
-			"_id":             primitive.NewObjectID(),
+			"_id":             bson.NewObjectID(),
 			"userId":          req.UserId,
 			"spaceProviderId": req.SpaceProviderId,
 			"path":            folderPath,
@@ -541,7 +540,7 @@ func (g *GalleryProvider) addSourceFolder(ctx context.Context, req *GallerySourc
 // cachePhysicalPrefix persists a folder's freshly resolved physical prefix
 // onto its gallerySourceFolders document - see PhysicalProviderId/
 // PhysicalPath's docs for why (REMOVE needs it and must not resolve again).
-func (g *GalleryProvider) cachePhysicalPrefix(ctx context.Context, folderId primitive.ObjectID, p prefix) error {
+func (g *GalleryProvider) cachePhysicalPrefix(ctx context.Context, folderId bson.ObjectID, p prefix) error {
 	update := bson.M{"$set": bson.M{
 		"physicalProviderId": p.providerId,
 		"physicalPath":       p.path,
@@ -560,7 +559,7 @@ func (g *GalleryProvider) removeSourceFolder(ctx context.Context, req *GallerySo
 		}
 	}
 
-	id, err := primitive.ObjectIDFromHex(req.Id)
+	id, err := bson.ObjectIDFromHex(req.Id)
 	if err != nil {
 		return &GallerySourceFolderCrudResponse{
 			Error: fmt.Errorf("invalid id: %w", err).Error(),

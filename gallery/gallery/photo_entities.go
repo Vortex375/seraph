@@ -19,7 +19,7 @@
 package gallery
 
 import (
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"umbasa.net/seraph/entities"
 	"umbasa.net/seraph/gallery/geo"
 )
@@ -61,27 +61,27 @@ const (
 type GalleryPhotoPrototype struct {
 	entities.Prototype
 
-	Id               entities.Definable[primitive.ObjectID] `bson:"_id"`
-	ProviderId       entities.Definable[string]             `bson:"providerId" json:"providerId"`
-	Path             entities.Definable[string]             `bson:"path" json:"path"`
-	CapturedAt       entities.Definable[int64]              `bson:"capturedAt" json:"capturedAt"`
-	CapturedAtOffset entities.Definable[*int]               `bson:"capturedAtOffset" json:"capturedAtOffset"`
-	CapturedAtSource entities.Definable[string]             `bson:"capturedAtSource" json:"capturedAtSource"`
-	Lat              entities.Definable[*float64]           `bson:"lat" json:"lat"`
-	Lon              entities.Definable[*float64]           `bson:"lon" json:"lon"`
-	Place            entities.Definable[*geo.Place]         `bson:"place" json:"place"`
-	MetadataVersion  entities.Definable[int]                `bson:"metadataVersion" json:"metadataVersion"`
-	GeoVersion       entities.Definable[int]                `bson:"geoVersion" json:"geoVersion"`
-	Width            entities.Definable[int]                `bson:"width" json:"width"`
-	Height           entities.Definable[int]                `bson:"height" json:"height"`
-	Orientation      entities.Definable[int]                `bson:"orientation" json:"orientation"`
-	Size             entities.Definable[int64]              `bson:"size" json:"size"`
-	Mime             entities.Definable[string]             `bson:"mime" json:"mime"`
-	Unsupported      entities.Definable[string]             `bson:"unsupported" json:"unsupported"`
-	Deleted          entities.Definable[bool]               `bson:"deleted" json:"deleted"`
-	IndexedAt        entities.Definable[int64]              `bson:"indexedAt" json:"indexedAt"`
-	MetadataPending  entities.Definable[bool]               `bson:"metadataPending" json:"metadataPending"`
-	Seq              entities.Definable[int64]              `bson:"seq" json:"seq"`
+	Id               entities.Definable[bson.ObjectID] `bson:"_id"`
+	ProviderId       entities.Definable[string]        `bson:"providerId" json:"providerId"`
+	Path             entities.Definable[string]        `bson:"path" json:"path"`
+	CapturedAt       entities.Definable[int64]         `bson:"capturedAt" json:"capturedAt"`
+	CapturedAtOffset entities.Definable[*int]          `bson:"capturedAtOffset" json:"capturedAtOffset"`
+	CapturedAtSource entities.Definable[string]        `bson:"capturedAtSource" json:"capturedAtSource"`
+	Lat              entities.Definable[*float64]      `bson:"lat" json:"lat"`
+	Lon              entities.Definable[*float64]      `bson:"lon" json:"lon"`
+	Place            entities.Definable[*geo.Place]    `bson:"place" json:"place"`
+	MetadataVersion  entities.Definable[int]           `bson:"metadataVersion" json:"metadataVersion"`
+	GeoVersion       entities.Definable[int]           `bson:"geoVersion" json:"geoVersion"`
+	Width            entities.Definable[int]           `bson:"width" json:"width"`
+	Height           entities.Definable[int]           `bson:"height" json:"height"`
+	Orientation      entities.Definable[int]           `bson:"orientation" json:"orientation"`
+	Size             entities.Definable[int64]         `bson:"size" json:"size"`
+	Mime             entities.Definable[string]        `bson:"mime" json:"mime"`
+	Unsupported      entities.Definable[string]        `bson:"unsupported" json:"unsupported"`
+	Deleted          entities.Definable[bool]          `bson:"deleted" json:"deleted"`
+	IndexedAt        entities.Definable[int64]         `bson:"indexedAt" json:"indexedAt"`
+	MetadataPending  entities.Definable[bool]          `bson:"metadataPending" json:"metadataPending"`
+	Seq              entities.Definable[int64]         `bson:"seq" json:"seq"`
 }
 
 // GalleryPhoto is the gallery read model: one document per physical file
@@ -100,7 +100,7 @@ type GalleryPhotoPrototype struct {
 // arriving twice - by backfill and a live event, or by two live events -
 // produces one document.
 type GalleryPhoto struct {
-	Id primitive.ObjectID `bson:"_id" json:"id"`
+	Id bson.ObjectID `bson:"_id" json:"id"`
 
 	// physical key: the file provider id and path exactly as carried by
 	// FileChangedEvent

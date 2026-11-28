@@ -26,7 +26,7 @@ import (
 	"sync"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"umbasa.net/seraph/events"
 )
 

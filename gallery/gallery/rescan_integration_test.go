@@ -34,9 +34,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/gallery/gallery"
 )
@@ -515,7 +514,7 @@ func TestRescanIsScopedToOwningUser(t *testing.T) {
 // healPendingMetadata did nothing at all. After priming, a second walk over
 // unchanged bytes produces no FileChangedEvent whatsoever, leaving the
 // healing pass as the only thing that can possibly touch the document.
-func primeRescanBaseline(t *testing.T, nc *nats.Conn, db *mongo.Database, userId string, folderId primitive.ObjectID) {
+func primeRescanBaseline(t *testing.T, nc *nats.Conn, db *mongo.Database, userId string, folderId bson.ObjectID) {
 	t.Helper()
 	res := rescan(t, nc, userId, folderId.Hex())
 	require.Equal(t, "", res.Error)

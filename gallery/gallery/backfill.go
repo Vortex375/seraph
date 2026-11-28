@@ -27,10 +27,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/messaging"
 )
@@ -103,7 +102,7 @@ const backfillReplyTimeout = 30 * time.Second
 // request/reply this is called from must not block on it. folderId
 // identifies the gallerySourceFolders document to record progress against;
 // p is the resolved physical prefix backfill queries the File Index for.
-func (g *GalleryProvider) startBackfill(folderId primitive.ObjectID, p prefix) {
+func (g *GalleryProvider) startBackfill(folderId bson.ObjectID, p prefix) {
 	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
@@ -168,7 +167,7 @@ func (g *GalleryProvider) resolveFolderPrefix(ctx context.Context, f GallerySour
 // It never touches the File Provider - see the package docs above - and it
 // runs entirely off the goroutine that started it, so it never blocks NATS
 // message dispatch, query handling, or live-event ingestion.
-func (g *GalleryProvider) runBackfill(ctx context.Context, folderId primitive.ObjectID, p prefix) {
+func (g *GalleryProvider) runBackfill(ctx context.Context, folderId bson.ObjectID, p prefix) {
 	folder, err := g.loadSourceFolder(ctx, folderId)
 	if err != nil {
 		g.log.Error("failed to load gallery source folder for backfill; giving up", "error", err, "folderId", folderId.Hex())
@@ -256,7 +255,7 @@ func (g *GalleryProvider) runBackfill(ctx context.Context, folderId primitive.Ob
 // loadSourceFolder fetches one gallerySourceFolders document by id, or nil
 // if it no longer exists (e.g. removed while a scheduled backfill was still
 // waiting on backfillLimiter).
-func (g *GalleryProvider) loadSourceFolder(ctx context.Context, id primitive.ObjectID) (*GallerySourceFolder, error) {
+func (g *GalleryProvider) loadSourceFolder(ctx context.Context, id bson.ObjectID) (*GallerySourceFolder, error) {
 	var folder GallerySourceFolder
 	err := g.sourceFolders.FindOne(ctx, bson.M{"_id": id}).Decode(&folder)
 	if errors.Is(err, mongo.ErrNoDocuments) {
@@ -270,7 +269,7 @@ func (g *GalleryProvider) loadSourceFolder(ctx context.Context, id primitive.Obj
 
 // saveBackfillProgress records the cursor to resume from (and whether
 // backfill has finished) against the owning gallerySourceFolders document.
-func (g *GalleryProvider) saveBackfillProgress(ctx context.Context, folderId primitive.ObjectID, cursor string, done bool) error {
+func (g *GalleryProvider) saveBackfillProgress(ctx context.Context, folderId bson.ObjectID, cursor string, done bool) error {
 	update := bson.M{"$set": bson.M{
 		"backfillCursor": cursor,
 		"backfillDone":   done,
@@ -351,7 +350,7 @@ func (g *GalleryProvider) backfillUpsert(ctx context.Context, entry events.FileI
 			},
 		}
 
-		result, err := g.photos.UpdateOne(ctx, filter, update, options.Update().SetUpsert(true))
+		result, err := g.photos.UpdateOne(ctx, filter, update, options.UpdateOne().SetUpsert(true))
 		if err != nil {
 			return err
 		}

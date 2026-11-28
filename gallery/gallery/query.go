@@ -27,9 +27,8 @@ import (
 	"strconv"
 	"strings"
 
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // resolvedFolder is one of the requesting user's Gallery Source Folders,
@@ -184,10 +183,10 @@ func toPhysical(folders []resolvedFolder, spaceProviderId string, spacePath stri
 // keeps the wire format free to change later.
 type listCursor struct {
 	capturedAt int64
-	id         primitive.ObjectID
+	id         bson.ObjectID
 }
 
-func encodeCursor(capturedAt int64, id primitive.ObjectID) string {
+func encodeCursor(capturedAt int64, id bson.ObjectID) string {
 	raw, _ := json.Marshal([2]string{strconv.FormatInt(capturedAt, 10), id.Hex()})
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
@@ -208,7 +207,7 @@ func decodeCursor(s string) (listCursor, error) {
 	if err != nil {
 		return listCursor{}, fmt.Errorf("invalid cursor: %w", err)
 	}
-	id, err := primitive.ObjectIDFromHex(parts[1])
+	id, err := bson.ObjectIDFromHex(parts[1])
 	if err != nil {
 		return listCursor{}, fmt.Errorf("invalid cursor: %w", err)
 	}

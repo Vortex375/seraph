@@ -19,7 +19,7 @@
 package shares
 
 import (
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"umbasa.net/seraph/entities"
 )
 
@@ -42,7 +42,7 @@ type SharePrototype struct {
 // a file or folder publicly available by sharing a link containig the shareId.
 type Share struct {
 	// internal Id of the Share entity
-	Id primitive.ObjectID `bson:"_id" json:"id"`
+	Id bson.ObjectID `bson:"_id" json:"id"`
 
 	// the ShareId is publicly visible (e.g. in share links) and must be unique
 	ShareId string `bson:"shareId" json:"shareId"`

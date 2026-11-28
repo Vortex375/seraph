@@ -26,20 +26,19 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"umbasa.net/seraph/events"
 )
 
-func seedReplayPhoto(t *testing.T, db *mongo.Database, path string, seq int64, deleted bool) primitive.ObjectID {
+func seedReplayPhoto(t *testing.T, db *mongo.Database, path string, seq int64, deleted bool) bson.ObjectID {
 	t.Helper()
 	res, err := db.Collection("galleryPhotos").InsertOne(context.Background(), bson.M{
 		"providerId": "physical-photos", "path": path, "seq": seq, "deleted": deleted,
 		"capturedAt": int64(0), "capturedAtSource": "indexed", "unsupported": "",
 	})
 	require.NoError(t, err)
-	return res.InsertedID.(primitive.ObjectID)
+	return res.InsertedID.(bson.ObjectID)
 }
 
 func replayMarker(t *testing.T, db *mongo.Database) (bson.M, bool) {

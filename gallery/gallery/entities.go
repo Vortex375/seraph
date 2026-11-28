@@ -19,7 +19,7 @@
 package gallery
 
 import (
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"umbasa.net/seraph/entities"
 )
 
@@ -27,15 +27,15 @@ import (
 type GallerySourceFolderPrototype struct {
 	entities.Prototype
 
-	Id                 entities.Definable[primitive.ObjectID] `bson:"_id"`
-	UserId             entities.Definable[string]             `bson:"userId" json:"userId"`
-	SpaceProviderId    entities.Definable[string]             `bson:"spaceProviderId" json:"spaceProviderId"`
-	Path               entities.Definable[string]             `bson:"path" json:"path"`
-	BackfillDone       entities.Definable[bool]               `bson:"backfillDone"`
-	BackfillCursor     entities.Definable[string]             `bson:"backfillCursor"`
-	PhysicalProviderId entities.Definable[string]             `bson:"physicalProviderId"`
-	PhysicalPath       entities.Definable[string]             `bson:"physicalPath"`
-	RescanRunning      entities.Definable[bool]               `bson:"rescanRunning"`
+	Id                 entities.Definable[bson.ObjectID] `bson:"_id"`
+	UserId             entities.Definable[string]        `bson:"userId" json:"userId"`
+	SpaceProviderId    entities.Definable[string]        `bson:"spaceProviderId" json:"spaceProviderId"`
+	Path               entities.Definable[string]        `bson:"path" json:"path"`
+	BackfillDone       entities.Definable[bool]          `bson:"backfillDone"`
+	BackfillCursor     entities.Definable[string]        `bson:"backfillCursor"`
+	PhysicalProviderId entities.Definable[string]        `bson:"physicalProviderId"`
+	PhysicalPath       entities.Definable[string]        `bson:"physicalPath"`
+	RescanRunning      entities.Definable[bool]          `bson:"rescanRunning"`
 }
 
 // Entity representing a Gallery Source Folder: a folder in Seraph whose photos
@@ -50,7 +50,7 @@ type GallerySourceFolderPrototype struct {
 // to another.
 type GallerySourceFolder struct {
 	// internal Id of the GallerySourceFolder entity
-	Id primitive.ObjectID `bson:"_id" json:"id"`
+	Id bson.ObjectID `bson:"_id" json:"id"`
 
 	// user id of the owner of this Gallery Source Folder
 	UserId string `bson:"userId" json:"userId"`

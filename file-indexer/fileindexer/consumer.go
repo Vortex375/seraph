@@ -22,10 +22,9 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/spf13/viper"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 	"umbasa.net/seraph/events"
@@ -498,7 +497,7 @@ func (c *consumer) handleReaddir(ctx context.Context, file *File, readDir *event
 	ctx, span := c.tracer.Start(ctx, "handleReaddir")
 	defer span.End()
 
-	opts := options.Update().SetUpsert(true)
+	opts := options.UpdateOne().SetUpsert(true)
 
 	filter := ReaddirPrototype{}
 	filter.Readdir.Set(readDir.Readdir)
@@ -547,7 +546,7 @@ func (c *consumer) handleReaddirComplete(ctx context.Context, file *File, readDi
 		return nil
 	}
 
-	var ids []primitive.ObjectID = make([]primitive.ObjectID, len(entries))
+	var ids []bson.ObjectID = make([]bson.ObjectID, len(entries))
 	for i, entry := range entries {
 		ids[i] = entry.File
 	}
@@ -631,7 +630,7 @@ func (c *consumer) handleFileRemoved(ctx context.Context, msg jetstream.Msg, met
 	}
 
 	if len(files) > 0 {
-		ids := make([]primitive.ObjectID, len(files))
+		ids := make([]bson.ObjectID, len(files))
 		for i, f := range files {
 			ids[i] = f.Id
 		}

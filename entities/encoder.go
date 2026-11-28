@@ -23,13 +23,12 @@ import (
 	"reflect"
 	"strings"
 
-	"go.mongodb.org/mongo-driver/bson/bsoncodec"
-	"go.mongodb.org/mongo-driver/bson/bsonrw"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 type PrototypeEncoder struct{}
 
-func (e *PrototypeEncoder) EncodeValue(ctx bsoncodec.EncodeContext, vw bsonrw.ValueWriter, val reflect.Value) error {
+func (e *PrototypeEncoder) EncodeValue(ctx bson.EncodeContext, vw bson.ValueWriter, val reflect.Value) error {
 	typ := val.Type()
 
 	if typ.Kind() == reflect.Pointer {
@@ -94,7 +93,7 @@ func (e *PrototypeEncoder) EncodeValue(ctx bsoncodec.EncodeContext, vw bsonrw.Va
 
 type DefinableEncoder struct{}
 
-func (e *DefinableEncoder) EncodeValue(ctx bsoncodec.EncodeContext, vw bsonrw.ValueWriter, val reflect.Value) error {
+func (e *DefinableEncoder) EncodeValue(ctx bson.EncodeContext, vw bson.ValueWriter, val reflect.Value) error {
 
 	valDefinable, ok := val.Interface().(definableGetter)
 	if !ok {
@@ -110,7 +109,7 @@ func (e *DefinableEncoder) EncodeValue(ctx bsoncodec.EncodeContext, vw bsonrw.Va
 	return encoder.EncodeValue(ctx, vw, reflect.ValueOf(value))
 }
 
-func RegisterEncoders(r *bsoncodec.Registry) {
+func RegisterEncoders(r *bson.Registry) {
 	var d definableGetter
 	definableType := reflect.TypeOf(&d).Elem()
 	r.RegisterInterfaceEncoder(definableType, &DefinableEncoder{})

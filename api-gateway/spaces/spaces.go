@@ -26,7 +26,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats.go"
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.uber.org/fx"
 	"umbasa.net/seraph/api-gateway/auth"
 	"umbasa.net/seraph/api-gateway/gateway-handler"
@@ -104,7 +104,7 @@ func (h *spacesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 	})
 
 	apiGroup.GET("spaces/:spaceId", func(ctx *gin.Context) {
-		spaceId, err := primitive.ObjectIDFromHex(ctx.Param("spaceId"))
+		spaceId, err := bson.ObjectIDFromHex(ctx.Param("spaceId"))
 		if err != nil {
 			ctx.AbortWithError(http.StatusBadRequest, fmt.Errorf("invalid space id: %w", err))
 			return
@@ -180,7 +180,7 @@ func (h *spacesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 			return
 		}
 
-		spaceId, err := primitive.ObjectIDFromHex(ctx.Param("spaceId"))
+		spaceId, err := bson.ObjectIDFromHex(ctx.Param("spaceId"))
 		if err != nil {
 			ctx.AbortWithError(http.StatusBadRequest, fmt.Errorf("invalid space id: %w", err))
 			return
@@ -222,7 +222,7 @@ func (h *spacesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 			return
 		}
 
-		spaceId, err := primitive.ObjectIDFromHex(ctx.Param("spaceId"))
+		spaceId, err := bson.ObjectIDFromHex(ctx.Param("spaceId"))
 		if err != nil {
 			ctx.AbortWithError(http.StatusBadRequest, fmt.Errorf("invalid space id: %w", err))
 			return

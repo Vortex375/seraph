@@ -24,10 +24,9 @@ import (
 	"fmt"
 	"os"
 
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/file-provider/fileprovider"
 	"umbasa.net/seraph/messaging"
@@ -97,7 +96,7 @@ const rescanParallel = 2
 // triggering RESCAN twice in quick succession never runs two walks over the
 // same folder concurrently: the second call is a fast, harmless no-op that
 // piggybacks on the one already in flight.
-func (g *GalleryProvider) startRescan(folderId primitive.ObjectID) (started bool, err error) {
+func (g *GalleryProvider) startRescan(folderId bson.ObjectID) (started bool, err error) {
 	ok, err := g.markRescanRunning(g.backfillCtx, folderId)
 	if err != nil {
 		return false, err
@@ -128,7 +127,7 @@ func (g *GalleryProvider) startRescan(folderId primitive.ObjectID) (started bool
 // "triggering a rescan twice in quick succession does not run two scans"
 // hold under real concurrency: two RESCAN requests racing each other can
 // only ever have one of them observe the flip.
-func (g *GalleryProvider) markRescanRunning(ctx context.Context, folderId primitive.ObjectID) (bool, error) {
+func (g *GalleryProvider) markRescanRunning(ctx context.Context, folderId bson.ObjectID) (bool, error) {
 	filter := bson.M{"_id": folderId, "rescanRunning": bson.M{"$ne": true}}
 	update := bson.M{"$set": bson.M{"rescanRunning": true}}
 	result, err := g.sourceFolders.UpdateOne(ctx, filter, update)
@@ -142,7 +141,7 @@ func (g *GalleryProvider) markRescanRunning(ctx context.Context, folderId primit
 // finished (successfully or not) - this is the other half of the "user gets
 // feedback that a rescan has finished" contract: the app learns this the
 // same way it learns everything else about a folder, by polling LIST.
-func (g *GalleryProvider) clearRescanRunning(ctx context.Context, folderId primitive.ObjectID) {
+func (g *GalleryProvider) clearRescanRunning(ctx context.Context, folderId bson.ObjectID) {
 	update := bson.M{"$set": bson.M{"rescanRunning": false}}
 	if _, err := g.sourceFolders.UpdateByID(ctx, folderId, update); err != nil {
 		g.log.Error("failed to clear rescanRunning after rescan finished", "error", err, "folderId", folderId.Hex())
@@ -170,7 +169,7 @@ func (g *GalleryProvider) resumeIncompleteRescans(ctx context.Context) error {
 
 	for _, f := range folders {
 		g.wg.Add(1)
-		go func(folderId primitive.ObjectID) {
+		go func(folderId bson.ObjectID) {
 			defer g.wg.Done()
 			if !g.rescanLimiter.Begin(g.backfillCtx) {
 				g.clearRescanRunning(context.Background(), folderId)
@@ -194,7 +193,7 @@ func (g *GalleryProvider) resumeIncompleteRescans(ctx context.Context) error {
 // that failed partway is not retried automatically (unlike backfill, there is
 // no cursor to resume from), but it must not leave the folder stuck reporting
 // "running" forever - the user can simply trigger RESCAN again.
-func (g *GalleryProvider) runRescan(ctx context.Context, folderId primitive.ObjectID) {
+func (g *GalleryProvider) runRescan(ctx context.Context, folderId bson.ObjectID) {
 	defer g.clearRescanRunning(context.Background(), folderId)
 
 	folder, err := g.loadSourceFolder(ctx, folderId)
@@ -418,7 +417,7 @@ func (g *GalleryProvider) walkDir(ctx context.Context, client fileprovider.Clien
 // disk, or a transient File Provider error) is logged and skipped rather
 // than aborting the rest of the heal pass, matching backfillUpsert's
 // per-entry error handling.
-func (g *GalleryProvider) healPendingMetadata(ctx context.Context, folderId primitive.ObjectID, p prefix) error {
+func (g *GalleryProvider) healPendingMetadata(ctx context.Context, folderId bson.ObjectID, p prefix) error {
 	filter := prefixFilter(p)
 	filter["metadataPending"] = true
 	// Tombstoned photos are deliberately excluded. markDeleted (ingest.go)
@@ -508,7 +507,7 @@ func (g *GalleryProvider) healPendingMetadata(ctx context.Context, folderId prim
 // scoped to userId exactly like removeSourceFolder's filter - so a user can
 // no more rescan another user's folder by guessing its id than they can
 // remove one.
-func (g *GalleryProvider) loadSourceFolderForUser(ctx context.Context, id primitive.ObjectID, userId string) (*GallerySourceFolder, error) {
+func (g *GalleryProvider) loadSourceFolderForUser(ctx context.Context, id bson.ObjectID, userId string) (*GallerySourceFolder, error) {
 	var folder GallerySourceFolder
 	err := g.sourceFolders.FindOne(ctx, bson.M{"_id": id, "userId": userId}).Decode(&folder)
 	if errors.Is(err, mongo.ErrNoDocuments) {
@@ -540,7 +539,7 @@ func (g *GalleryProvider) rescanSourceFolder(ctx context.Context, req *GallerySo
 		}
 	}
 
-	id, err := primitive.ObjectIDFromHex(req.Id)
+	id, err := bson.ObjectIDFromHex(req.Id)
 	if err != nil {
 		return &GallerySourceFolderCrudResponse{
 			Error: fmt.Errorf("invalid id: %w", err).Error(),

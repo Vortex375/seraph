@@ -22,10 +22,9 @@ import (
 	"context"
 	"errors"
 
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"golang.org/x/crypto/bcrypt"
 	"umbasa.net/seraph/entities"
 )
@@ -47,19 +46,19 @@ type TokenStore interface {
 type TokenPrototype struct {
 	entities.Prototype
 
-	Id           entities.Definable[primitive.ObjectID] `bson:"_id"`
-	UserId       entities.Definable[string]             `bson:"userId"`
-	UserName     entities.Definable[string]             `bson:"userName"`
-	Password     entities.Definable[string]             `bson:"password"`
-	RefreshToken entities.Definable[string]             `bson:"refreshToken"`
+	Id           entities.Definable[bson.ObjectID] `bson:"_id"`
+	UserId       entities.Definable[string]        `bson:"userId"`
+	UserName     entities.Definable[string]        `bson:"userName"`
+	Password     entities.Definable[string]        `bson:"password"`
+	RefreshToken entities.Definable[string]        `bson:"refreshToken"`
 }
 
 type Token struct {
-	Id           primitive.ObjectID `bson:"_id"`
-	UserId       string             `bson:"userId"`
-	UserName     string             `bson:"userName"`
-	Password     string             `bson:"password"`
-	RefreshToken string             `bson:"refreshToken"`
+	Id           bson.ObjectID `bson:"_id"`
+	UserId       string        `bson:"userId"`
+	UserName     string        `bson:"userName"`
+	Password     string        `bson:"password"`
+	RefreshToken string        `bson:"refreshToken"`
 }
 
 type tokenStore struct {
@@ -87,7 +86,7 @@ func (store *tokenStore) registerTokenWithPassword(context context.Context, user
 	token.Password.Set(string(hashedPw))
 	token.RefreshToken.Set(refreshToken)
 
-	_, err = store.tokens.UpdateOne(context, &filter, bson.M{"$set": &token}, options.Update().SetUpsert(true))
+	_, err = store.tokens.UpdateOne(context, &filter, bson.M{"$set": &token}, options.UpdateOne().SetUpsert(true))
 	return err
 }
 

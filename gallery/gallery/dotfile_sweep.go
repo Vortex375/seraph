@@ -22,10 +22,9 @@ import (
 	"context"
 	"fmt"
 
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // dotfileSweepMarkerId is the well-known _id of the one-off dotfile sweep's
@@ -111,7 +110,7 @@ func (g *GalleryProvider) runDotfileSweep(ctx context.Context) error {
 	}
 
 	filter := bson.M{
-		"path":    bson.M{"$regex": primitive.Regex{Pattern: dotfileBasenameRegex}},
+		"path":    bson.M{"$regex": bson.Regex{Pattern: dotfileBasenameRegex}},
 		"deleted": bson.M{"$ne": true},
 	}
 	findOpts := options.Find().SetProjection(bson.M{"providerId": 1, "path": 1})
@@ -180,7 +179,7 @@ func (g *GalleryProvider) isDotfileSweepDone(ctx context.Context) (bool, error) 
 func (g *GalleryProvider) markDotfileSweepDone(ctx context.Context) error {
 	filter := bson.M{"_id": dotfileSweepMarkerId}
 	update := bson.M{"$set": bson.M{"done": true}}
-	opts := options.Update().SetUpsert(true)
+	opts := options.UpdateOne().SetUpsert(true)
 	if _, err := g.sequences.counters.UpdateOne(ctx, filter, update, opts); err != nil {
 		return err
 	}
