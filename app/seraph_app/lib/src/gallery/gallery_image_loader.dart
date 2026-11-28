@@ -9,7 +9,6 @@ import 'package:seraph_app/src/gallery/gallery_media.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror_database.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
-import 'package:seraph_app/src/util.dart';
 
 /// Thrown when a gallery image could not be produced: neither the cache nor
 /// the network had it. Carries [cause] so a failure while offline is
@@ -159,15 +158,8 @@ class GalleryImageLoader {
     }
   }
 
-  Future<Map<String, String>> _requestHeaders() async {
-    await until(loginController.isInitialized, identity);
-
-    final user = loginController.currentUser.value;
-    if (user != null) {
-      return {'Authorization': 'Bearer ${user.token.accessToken}'};
-    }
-    return {};
-  }
+  Future<Map<String, String>> _requestHeaders() =>
+      loginController.authHeaders();
 
   Future<Uint8List?> _readCache(
       String providerId, String path, int size) async {

@@ -6,7 +6,6 @@ import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/media_player/audio_tags.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
-import 'package:seraph_app/src/util.dart';
 import 'package:webdav_client/webdav_client.dart';
 import 'package:flutter/material.dart';
 
@@ -37,15 +36,8 @@ class FileService {
   /// here; headers are attached per request.
   final dio = Dio();
 
-  Future<Map<String, String>> getRequestHeaders() async {
-    await until(loginController.isInitialized, identity);
-
-    if (loginController.currentUser.value != null) {
-      return {"Authorization": "Bearer ${loginController.currentUser.value?.token.accessToken}"};
-    } else {
-      return {};
-    }
-  }
+  Future<Map<String, String>> getRequestHeaders() =>
+      loginController.authHeaders();
 
   Map<String, String> getRequestHeadersSync() {
     if (loginController.currentUser.value != null) {

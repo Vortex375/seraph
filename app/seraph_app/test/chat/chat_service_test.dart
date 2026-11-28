@@ -291,5 +291,8 @@ class _FakeOidcToken implements OidcToken {
   final String accessToken;
 
   @override
+  Duration? get expiresIn => null;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

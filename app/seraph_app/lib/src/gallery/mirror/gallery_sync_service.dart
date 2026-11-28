@@ -3,7 +3,6 @@ import 'package:seraph_app/src/gallery/mirror/gallery_delta_models.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
-import 'package:seraph_app/src/util.dart';
 
 /// Drives [GalleryMirror] from the gallery service's delta feed
 /// (`GET /api/gallery/delta` on the api-gateway,
@@ -32,18 +31,8 @@ class GallerySyncService {
   final GalleryMirror mirror;
   final Dio dio;
 
-  Future<Map<String, String>> _getRequestHeaders() async {
-    await until(loginController.isInitialized, identity);
-
-    if (loginController.currentUser.value != null) {
-      return {
-        'Authorization':
-            'Bearer ${loginController.currentUser.value?.token.accessToken}'
-      };
-    }
-
-    return {};
-  }
+  Future<Map<String, String>> _getRequestHeaders() =>
+      loginController.authHeaders();
 
   /// Runs one full poll: fetches and applies delta pages until the server
   /// reports `hasMore: false`, i.e. until the mirror has caught up with

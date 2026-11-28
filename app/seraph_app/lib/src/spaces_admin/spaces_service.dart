@@ -2,7 +2,6 @@ import 'package:dio/dio.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/spaces_admin/spaces_models.dart';
-import 'package:seraph_app/src/util.dart';
 
 class SpacesService {
   SpacesService(this.settingsController, this.loginController, {Dio? dio})
@@ -17,18 +16,8 @@ class SpacesService {
   final LoginController loginController;
   final Dio dio;
 
-  Future<Map<String, String>> _getRequestHeaders() async {
-    await until(loginController.isInitialized, identity);
-
-    if (loginController.currentUser.value != null) {
-      return {
-        'Authorization':
-            'Bearer ${loginController.currentUser.value?.token.accessToken}'
-      };
-    }
-
-    return {};
-  }
+  Future<Map<String, String>> _getRequestHeaders() =>
+      loginController.authHeaders();
 
   Future<List<Space>> listSpaces() async {
     final response = await dio.get<Map<String, dynamic>>(

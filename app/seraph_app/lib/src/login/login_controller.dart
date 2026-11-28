@@ -14,6 +14,7 @@ import 'package:seraph_app/src/gallery/sync/token_refresh_coordination.dart';
 import 'package:seraph_app/src/media_player/audio_handler.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
+import 'package:seraph_app/src/util.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class LoginController extends GetxController with WidgetsBindingObserver {
@@ -65,6 +66,11 @@ class LoginController extends GetxController with WidgetsBindingObserver {
   late Rx<bool> _isSpaceAdmin;
 
   final Completer<bool> _restored = Completer<bool>();
+
+  /// The refresh currently running, shared by every concurrent caller of
+  /// [refreshTokenIfNeeded]: a page firing several requests at once must not
+  /// queue several refreshes of the same rotating refresh token.
+  Future<OidcUser?>? _refreshInFlight;
 
   /// Completes once the first [init] has settled: true when a session is
   /// available (restored, refreshed or no auth needed), false when none could
@@ -373,12 +379,12 @@ class LoginController extends GetxController with WidgetsBindingObserver {
     // fresh access token without waiting for the stream to deliver it. This
     // mirrors what [init] itself does on cold start (line ~143); the
     // duplicate [userChanges()] delivery that follows is harmless.
-    final user = await refreshTokenWithLock<OidcUser?>(
+    final user = await (_refreshInFlight ??= refreshTokenWithLock<OidcUser?>(
       mirror: galleryMirror,
       holder: uiTokenRefreshLockHolder,
       refresh: () => manager.refreshToken(),
       readPersisted: () => _readPersistedUser(manager, oidcIssuer, clientId),
-    );
+    ).whenComplete(() => _refreshInFlight = null));
     if (user != null) {
       _currentUser.value = user;
       _updateSpaceAdmin(user);
@@ -449,5 +455,27 @@ class LoginController extends GetxController with WidgetsBindingObserver {
       }
 
     _isSpaceAdmin.value = false;
+  }
+}
+/// The `Authorization` header for an API request, read at call time.
+///
+/// [LockedOidcUserManager] has the `oidc` package's own expiry timer switched
+/// off (ticket 23), so nothing refreshes the access token while the app sits
+/// in the foreground. Every request therefore goes through here, which
+/// refreshes first when the token is about to expire. An extension rather than
+/// a method so the test fakes that `implements LoginController` get it too.
+extension AuthHeaders on LoginController {
+  Future<Map<String, String>> authHeaders() async {
+    await until(isInitialized, identity);
+    final token = currentUser.value?.token;
+    if (token == null) {
+      return {};
+    }
+    // Unknown expiry counts as fresh, as the oidc package itself treats it;
+    // otherwise every request would refresh.
+    if (token.expiresIn != null && token.isAccessTokenAboutToExpire()) {
+      await refreshTokenIfNeeded();
+    }
+    return {'Authorization': 'Bearer ${currentUser.value?.token.accessToken}'};
   }
 }

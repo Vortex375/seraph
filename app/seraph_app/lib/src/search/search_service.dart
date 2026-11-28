@@ -4,7 +4,6 @@ import 'dart:developer' as developer;
 import 'package:dio/dio.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
-import 'package:seraph_app/src/util.dart';
 
 class SearchService {
   final SettingsController settingsController;
@@ -19,17 +18,7 @@ class SearchService {
   }
 
   Stream<Map<String, dynamic>> search(String query) async* {
-    await until(loginController.isInitialized, identity);
-
-    Map<String, dynamic> authHeaders;
-    if (loginController.currentUser.value != null) {
-      authHeaders = {
-        "Authorization":
-            "Bearer ${loginController.currentUser.value?.token.accessToken}"
-      };
-    } else {
-      authHeaders = {};
-    }
+    final authHeaders = await loginController.authHeaders();
 
     final response = await dio.get<ResponseBody>(
       '/api/search',
