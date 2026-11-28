@@ -1,5 +1,5 @@
 # Build the Go microservices
-FROM --platform=$BUILDPLATFORM golang:1.26.5 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4 AS build
 WORKDIR /src
 COPY . .
 
@@ -14,7 +14,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 # Build audio-metadata, the only cgo service: TagLib from Debian, built on the
 # target platform so the binary matches the runtime image's glibc.
-FROM golang:1.26.5 AS audio-metadata-build
+FROM golang:1.27.4 AS audio-metadata-build
 RUN apt-get update && apt-get install -y --no-install-recommends libtag-dev zlib1g-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .

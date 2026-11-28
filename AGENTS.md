@@ -10,7 +10,7 @@ Services communicate over NATS (JetStream) and use `fx` for dependency injection
 
 # Tech Stack
 
-- Backend microservices: Go `1.26.5` with multi-module workspace via `go.work`
+- Backend microservices: Go `1.27.4` with multi-module workspace via `go.work`
 - Backend architecture: distributed microservices with Uber `fx` dependency injection
 - Messaging/eventing: NATS with JetStream
 - Backend data storage: MongoDB; `gallery-ai` stores embeddings in PostgreSQL with `pgvector`

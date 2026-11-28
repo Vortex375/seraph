@@ -1,11 +1,11 @@
 module umbasa.net/seraph/file-provider-dir
 
-go 1.26.5
+go 1.27.4
 
 require (
 	github.com/spf13/viper v1.21.0
 	go.uber.org/fx v1.24.0
-	golang.org/x/net v0.57.0
+	golang.org/x/net v0.63.0
 )
 
 require (
@@ -25,6 +25,6 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
-	golang.org/x/sys v0.47.0 // indirect
-	golang.org/x/text v0.40.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )

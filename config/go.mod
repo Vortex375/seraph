@@ -1,6 +1,6 @@
 module umbasa.net/seraph/config
 
-go 1.26.5
+go 1.27.4
 
 require (
 	github.com/spf13/viper v1.21.0
