@@ -1,0 +1,25 @@
+{
+  "version": "1.4.9",
+  "integration_state_schema": 1,
+  "installed_integrations": [
+    "claude",
+    "opencode",
+    "pi"
+  ],
+  "integration_settings": {
+    "claude": {
+      "script": "py",
+      "invoke_separator": "-"
+    },
+    "opencode": {
+      "script": "py",
+      "invoke_separator": "."
+    },
+    "pi": {
+      "script": "py",
+      "invoke_separator": "."
+    }
+  },
+  "integration": "claude",
+  "default_integration": "claude"
+}

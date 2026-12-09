@@ -1,0 +1,16 @@
+{
+  "integration": "pi",
+  "version": "1.4.9",
+  "installed_at": "2026-12-09T20:23:23.160960+00:00",
+  "files": {
+    ".pi/prompts/speckit.analyze.md": "cca576f6be9a1fbd4f3ddb1a921612fe63de145653cf304aa4f698b539c27144",
+    ".pi/prompts/speckit.clarify.md": "669128059b234a855d0b5b75760744238ecb37f770a44603c50a84893aea8709",
+    ".pi/prompts/speckit.constitution.md": "b683235527037be48a745d3c151756abaacb12cbd850b1b4e3439c8db362f9f3",
+    ".pi/prompts/speckit.implement.md": "d440d909605a5dc21de8060522e8d382a21d44ed400d4610ec1f5f3172d5b2b7",
+    ".pi/prompts/speckit.converge.md": "2b83f99f03e622d8806f7c1b9eab5bec395f2cc47780b1c9b29529f14543f934",
+    ".pi/prompts/speckit.plan.md": "5a05bdd44efeb3f63111c8432bb9094fb9d4cc830065ace264c38a90e17ab586",
+    ".pi/prompts/speckit.checklist.md": "295140755e755e152d566d84b63ed4b1bd9486067ddf19ab4c5a6b1deaca57b2",
+    ".pi/prompts/speckit.specify.md": "f09cce22048057eb11ce265624b20a8188712ec38b6aeb5fa5956722391aef35",
+    ".pi/prompts/speckit.tasks.md": "5d0f85f480b51fa4c3a5662452cd161232ddd1d431e84a2c7420ce25d60e4535"
+  }
+}

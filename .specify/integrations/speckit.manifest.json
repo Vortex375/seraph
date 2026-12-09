@@ -1,0 +1,27 @@
+{
+  "integration": "speckit",
+  "version": "1.4.9",
+  "installed_at": "2026-12-09T20:15:26.609826+00:00",
+  "files": {
+    ".specify/scripts/python/setup_plan.py": "19e2cdff79e6c4d96d6a525cb3b62a4327feafad0300d9b568c9ca777827bf5e",
+    ".specify/scripts/python/common.py": "8ba3c90ac3afacb43a603fc48e493de0636f518b19058790e151c45c632659d1",
+    ".specify/scripts/python/create_new_feature.py": "0cee2a1d0848be6f9d544d5410717ba3f54875b21b1b8a57a68afcb00e0923ca",
+    ".specify/scripts/python/check_prerequisites.py": "367e0e7cf8d384167aa60d2a99ba8d40ef9ca1e49b8a35f3ec44c9c759416600",
+    ".specify/scripts/python/setup_tasks.py": "1ac4e0566cee1cdf812a6254b20321e85fb4054f94a98efb485855ba18926a40",
+    ".specify/scripts/python/resolve_template.py": "10b8ca3ca5ce2f668454e0ad19b1fe38e7f3303f3b9192f3b7345292de56fe0a",
+    ".specify/scripts/python/markdown_sections.py": "beb5e32ff09ca1d67936d624dfad4fe5d9a78f495f24914b7f0af28b501da2b5",
+    ".specify/scripts/bash/setup-tasks.sh": "4a33dd1e6c32ddc7d570f4b538572c54069192573eed0ec654d9fb826e31a4fe",
+    ".specify/scripts/bash/setup-plan.sh": "5a64d608ab33a74de1fdd0630123d11073df05ff22778cfa3d1d49fca7726026",
+    ".specify/scripts/bash/create-new-feature.sh": "1a06ff6b3124a2b3ecbd15230d830b11802fe0192413fc267d6751c92456a39d",
+    ".specify/scripts/bash/check-prerequisites.sh": "e127735bbc5ac42181e2a3c773a2d639979f865f18e74a1a977cdf53392a0a7d",
+    ".specify/scripts/bash/resolve-template.sh": "829e227096abc8bf0889889ec9f792f503ca5d395b7836a8a7eb739ee75214e7",
+    ".specify/scripts/bash/common.sh": "b2a6ed7efdcce4ff485f86711cee4a1cec43563688d06ac6809ac2dbff456b5b",
+    ".specify/scripts/bash/markdown_sections.py": "beb5e32ff09ca1d67936d624dfad4fe5d9a78f495f24914b7f0af28b501da2b5",
+    ".specify/templates/tasks-template.md": "fc29a233f6f5a27ca31f1aa46b596af6500c627441c6e62b2bc4a1d721525842",
+    ".specify/templates/constitution-template.md": "ce7549540fa45543cca797a150201d868e64495fdff39dc38246fb17bd4024b3",
+    ".specify/templates/spec-template.md": "3945437fc35cd30a5b2bf7beea680337c3516826d3efa5a6b92c4a7eca1ba28e",
+    ".specify/templates/plan-template.md": "7e637502d41eccf0ca672496636365691fdca62ef37b27ec07fcb412dbfa90d4",
+    ".specify/templates/checklist-template.md": "856532b3cb66171c662cc16f16b31a5856e4655a8666aad1e545bbfc7f603ca1",
+    ".specify/.gitignore": "0a61c5378b0bb2e0f85babff99c8b166f2170a2c12378cd17d929aa19296ec88"
+  }
+}

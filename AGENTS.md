@@ -5,7 +5,7 @@ Backend services are Go microservices; the mobile app is Flutter/Dart; the web U
 the document-chat agent (`agents/`) is a Python/FastAPI service.
 
 Most top-level folders are Go modules (a microservice or a shared library), all listed in `go.work`.
-The exceptions are `agents/`, `app/`, `webapp/`, `docs/`, `openspec/`, `scripts/`, `test/` and `vendor-forks/`.
+The exceptions are `agents/`, `app/`, `webapp/`, `docs/`, `scripts/`, `test/` and `vendor-forks/`.
 Services communicate over NATS (JetStream) and use `fx` for dependency injection.
 
 # Tech Stack
@@ -42,7 +42,7 @@ Services communicate over NATS (JetStream) and use `fx` for dependency injection
 - `events/`, `service-discovery/`, `thumbnailer/thumbnailer/`, `audio-metadata/audiometadata/`: codegen Makefiles
   (avrogen for NATS schemas); see Code Generation.
 - `taglib/`: SWIG wrapper for TagLib; see `taglib/README.md` for build notes.
-- `docs/` (ADRs, agent docs, research), `openspec/` (OpenSpec changes and specs), `CONTEXT.md` (domain context).
+- `docs/` (ADRs, agent docs, research), `CONTEXT.md` (domain context).
 - `docker-compose.yml` / `docker-compose.dev.yml`: full stack (NATS, MongoDB, `agents-db`, all services).
 
 # Build, Lint, Test Commands
