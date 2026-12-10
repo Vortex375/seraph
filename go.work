@@ -21,6 +21,7 @@ use (
 	./service-discovery
 	./shares
 	./spaces
+	./subsonic
 	./taglib
 	./thumbnailer
 	./tracing
