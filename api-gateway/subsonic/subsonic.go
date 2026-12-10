@@ -125,6 +125,20 @@ func (h *subsonicHandler) handle(ctx *gin.Context) {
 		client = "seraph"
 	}
 
+	// getOpenSubsonicExtensions is answered by the gateway itself and needs
+	// no authentication (OpenSubsonic extension negotiation); it is never
+	// forwarded to the music service. Only formPost v1 is advertised so far;
+	// apiKeyAuthentication arrives with US2.
+	if method == "getOpenSubsonicExtensions" {
+		extensions := spec.OpenSubsonicExtensions{
+			{Name: "formPost", Versions: []int{1}},
+		}
+		resp := spec.NewResponse()
+		resp.OpenSubsonicExtensions = &extensions
+		h.writeResponse(ctx, params, resp)
+		return
+	}
+
 	// R7 step 3 only: Seraph's existing auth (bearer, app password, session
 	// cookie). apiKey and u/p/t/s handling is added in US2. Any HTTP-level
 	// auth failure becomes Subsonic error 40, never a raw 4xx/5xx.
