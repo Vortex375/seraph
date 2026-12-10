@@ -285,6 +285,15 @@ func TestStubErrorSurfacesAsFailedEnvelope(t *testing.T) {
 	require.NotNil(t, env.Error)
 	assert.Equal(t, 70, env.Error.Code)
 	assert.Equal(t, "the requested data was not found", env.Error.Message)
+
+	// The forwarded error is surfaced in the requested JSON format too.
+	rec = r.do(t, "notFound", "v=1.16.1&c=DSub&f=json")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp := decodeJSON(t, rec.Body.String())["subsonic-response"].(map[string]any)
+	assert.Equal(t, "failed", resp["status"])
+	errObj := resp["error"].(map[string]any)
+	assert.InDelta(t, float64(70), errObj["code"], 0.0001)
+	assert.Equal(t, "the requested data was not found", errObj["message"])
 }
 
 // xmlExtensions decodes just the OpenSubsonic extension advertisement of
