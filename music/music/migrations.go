@@ -31,8 +31,7 @@ var migrations embed.FS
 
 type Migrations struct{}
 
-// NewMigrations applies the embedded music migrations. Stub: only the
-// placeholder migration exists; the real migrations land with Phase 2.
+// NewMigrations applies the embedded music migrations.
 func NewMigrations(viper *viper.Viper) (Migrations, error) {
 	uri := viper.GetString("mongo.url")
 	dbName := viper.GetString("mongo.db")

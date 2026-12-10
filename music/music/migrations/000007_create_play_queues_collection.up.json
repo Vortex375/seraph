@@ -1,0 +1,17 @@
+[
+  {
+    "create": "playQueues"
+  },
+  {
+    "createIndexes": "playQueues",
+    "indexes": [
+      {
+        "key": {
+          "userId": 1
+        },
+        "name": "playQueues_userId_idx",
+        "unique": true
+      }
+    ]
+  }
+]
