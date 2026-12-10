@@ -1,0 +1,310 @@
+// Copyright © 2026 Benjamin Schmitz
+
+// This file is part of Seraph <https://github.com/Vortex375/seraph>.
+
+// Seraph is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License
+// as published by the Free Software Foundation,
+// either version 3 of the License, or (at your option)
+// any later version.
+
+// Seraph is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+
+// You should have received a copy of the GNU Affero General Public License
+// along with Seraph.  If not, see <http://www.gnu.org/licenses/>.
+
+package subsonic
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"umbasa.net/seraph/api-gateway/auth"
+	"umbasa.net/seraph/logging"
+	"umbasa.net/seraph/music/music"
+	"umbasa.net/seraph/subsonic/spec"
+)
+
+// fakeAuth is a local stand-in for auth.Auth: it succeeds (reporting a fixed
+// userId) or aborts the request itself the way oidcAuth does, so the handler's
+// error-40 mapping and output suppression are both exercised.
+type fakeAuth struct {
+	userId string
+	fail   bool
+}
+
+func (a fakeAuth) AuthMiddleware(passwordAuth bool, realm string) func(*gin.Context) bool {
+	return func(ctx *gin.Context) bool {
+		if a.fail {
+			ctx.AbortWithStatus(http.StatusForbidden)
+			return false
+		}
+		return true
+	}
+}
+func (a fakeAuth) GetUserId(context.Context) string  { return a.userId }
+func (a fakeAuth) IsSpaceAdmin(context.Context) bool { return false }
+
+type rig struct {
+	engine *gin.Engine
+	calls  []music.MusicSubsonicRequest
+	nc     *nats.Conn
+}
+
+func newRig(t *testing.T, a auth.Auth) *rig {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+
+	natsServer, err := server.NewServer(&server.Options{
+		Host:   "127.0.0.1",
+		Port:   -1,
+		NoLog:  true,
+		NoSigs: true,
+	})
+	require.NoError(t, err)
+	natsServer.Start()
+	t.Cleanup(natsServer.Shutdown)
+
+	nc, err := nats.Connect(natsServer.ClientURL())
+	require.NoError(t, err)
+	t.Cleanup(nc.Close)
+
+	r := &rig{nc: nc}
+	sub, err := nc.Subscribe(music.MusicSubsonicTopic, func(msg *nats.Msg) {
+		req := music.MusicSubsonicRequest{}
+		require.NoError(t, json.Unmarshal(msg.Data, &req))
+		r.calls = append(r.calls, req)
+
+		var res music.MusicSubsonicResponse
+		switch req.Method {
+		case "notFound":
+			res = music.MusicSubsonicResponse{Error: &spec.Error{Code: 70, Message: "the requested data was not found"}}
+		default:
+			res = music.MusicSubsonicResponse{Body: json.RawMessage(`{}`)}
+		}
+		data, err := json.Marshal(&res)
+		require.NoError(t, err)
+		require.NoError(t, msg.Respond(data))
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { sub.Unsubscribe() })
+
+	result := New(Params{Log: logging.New(logging.Params{}), Nc: nc, Auth: a})
+	engine := gin.New()
+	result.Handler.Setup(engine, engine.Group("/api"), engine.Group("/public-api"))
+	r.engine = engine
+	return r
+}
+
+func (r *rig) do(t *testing.T, method, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	target := "/subsonic/rest/" + method
+	if query != "" {
+		target += "?" + query
+	}
+	r.engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	return rec
+}
+
+// xmlEnvelope decodes the XML subsonic-response envelope.
+type xmlEnvelope struct {
+	XMLName xml.Name  `xml:"subsonic-response"`
+	Status  string    `xml:"status,attr"`
+	Error   *xmlError `xml:"error"`
+}
+type xmlError struct {
+	Code    int    `xml:"code,attr"`
+	Message string `xml:"message,attr"`
+}
+
+func decodeXML(t *testing.T, body string) xmlEnvelope {
+	t.Helper()
+	var env xmlEnvelope
+	require.NoError(t, xml.Unmarshal([]byte(body), &env))
+	return env
+}
+
+func decodeJSON(t *testing.T, body string) map[string]any {
+	t.Helper()
+	var out map[string]any
+	require.NoError(t, json.Unmarshal([]byte(body), &out))
+	return out
+}
+
+func TestPingSucceedsWithAuth(t *testing.T) {
+	r := newRig(t, fakeAuth{userId: "user-1"})
+
+	// XML (no f, and f=xml).
+	for _, query := range []string{"v=1.16.1&c=DSub", "v=1.16.1&c=DSub&f=xml"} {
+		rec := r.do(t, "ping", query)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Header().Get("Content-Type"), "xml")
+		env := decodeXML(t, rec.Body.String())
+		assert.Equal(t, "ok", env.Status)
+		assert.Nil(t, env.Error)
+	}
+
+	// JSON.
+	rec := r.do(t, "ping", "v=1.16.1&c=DSub&f=json")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get("Content-Type"), "json")
+	env := decodeJSON(t, rec.Body.String())
+	resp, ok := env["subsonic-response"].(map[string]any)
+	require.True(t, ok, rec.Body.String())
+	assert.Equal(t, "ok", resp["status"])
+	assert.NotContains(t, resp, "error")
+}
+
+func TestForwardedRequestCarriesStrippedMethodUserAndParams(t *testing.T) {
+	r := newRig(t, fakeAuth{userId: "user-42"})
+
+	rec := r.do(t, "ping.view", "v=1.16.1&c=DSub&u=someone&p=secret&t=token&s=abc&apiKey=key&u2=kept")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	require.Len(t, r.calls, 1)
+	call := r.calls[0]
+
+	// The .view suffix is stripped from the forwarded method name.
+	assert.Equal(t, "ping", call.Method)
+
+	// The userId comes from the authenticated session, never from client input.
+	assert.Equal(t, "user-42", call.UserId)
+	assert.Equal(t, "DSub", call.Client)
+
+	// The client's credential parameters are stripped; everything else is
+	// forwarded verbatim.
+	for _, p := range []string{"u", "p", "t", "s", "apiKey"} {
+		assert.NotContains(t, call.Params, p)
+	}
+	assert.Equal(t, []string{"kept"}, call.Params["u2"])
+	assert.Equal(t, []string{"1.16.1"}, call.Params["v"])
+	assert.Equal(t, []string{"DSub"}, call.Params["c"])
+}
+
+func TestMissingVersionGivesError10(t *testing.T) {
+	r := newRig(t, fakeAuth{userId: "user-1"})
+
+	rec := r.do(t, "ping", "c=DSub")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env := decodeXML(t, rec.Body.String())
+	assert.Equal(t, "failed", env.Status)
+	require.NotNil(t, env.Error)
+	assert.Equal(t, 10, env.Error.Code)
+	assert.Empty(t, r.calls, "no call is forwarded for an invalid request")
+
+	// And in the requested JSON format.
+	rec = r.do(t, "ping", "c=DSub&f=json")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp := decodeJSON(t, rec.Body.String())["subsonic-response"].(map[string]any)
+	assert.Equal(t, "failed", resp["status"])
+	errObj := resp["error"].(map[string]any)
+	assert.InDelta(t, float64(10), errObj["code"], 0.0001)
+}
+
+func TestTooOldVersionGivesError20(t *testing.T) {
+	r := newRig(t, fakeAuth{userId: "user-1"})
+
+	rec := r.do(t, "ping", "v=0.9.0&c=DSub")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env := decodeXML(t, rec.Body.String())
+	assert.Equal(t, "failed", env.Status)
+	require.NotNil(t, env.Error)
+	assert.Equal(t, 20, env.Error.Code)
+
+	// Only versions strictly below 1.0.0 are rejected; 1.0.0 exactly succeeds.
+	rec = r.do(t, "ping", "v=1.0.0&c=DSub")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env = decodeXML(t, rec.Body.String())
+	assert.Equal(t, "ok", env.Status)
+	assert.Nil(t, env.Error)
+	require.Len(t, r.calls, 1)
+	assert.Equal(t, "ping", r.calls[0].Method)
+}
+
+func TestFailedAuthGivesError40WithHTTPOk(t *testing.T) {
+	r := newRig(t, fakeAuth{fail: true})
+
+	// The auth middleware aborts with HTTP 403 itself; the handler must
+	// suppress that and serve a failed envelope with HTTP 200 instead.
+	rec := r.do(t, "ping", "v=1.16.1&c=DSub")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Empty(t, rec.Header().Get("WWW-Authenticate"))
+	env := decodeXML(t, rec.Body.String())
+	assert.Equal(t, "failed", env.Status)
+	require.NotNil(t, env.Error)
+	assert.Equal(t, 40, env.Error.Code)
+
+	// In the requested JSON format too.
+	rec = r.do(t, "ping", "v=1.16.1&f=json")
+	require.Equal(t, http.StatusOK, rec.Code)
+	resp := decodeJSON(t, rec.Body.String())["subsonic-response"].(map[string]any)
+	assert.Equal(t, "failed", resp["status"])
+	errObj := resp["error"].(map[string]any)
+	assert.InDelta(t, float64(40), errObj["code"], 0.0001)
+
+	assert.Empty(t, r.calls, "nothing is forwarded when authentication fails")
+}
+
+func TestViewSuffixAndNoBareRest(t *testing.T) {
+	r := newRig(t, fakeAuth{userId: "user-1"})
+
+	// /subsonic/rest/ping.view behaves like /subsonic/rest/ping.
+	plain := r.do(t, "ping", "v=1.16.1&c=DSub&f=json")
+	withView := r.do(t, "ping.view", "v=1.16.1&c=DSub&f=json")
+	require.Equal(t, http.StatusOK, withView.Code, withView.Body.String())
+	assert.Equal(t, plain.Body.String(), withView.Body.String())
+
+	// Nothing is served at /rest.
+	rec := httptest.NewRecorder()
+	r.engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rest/ping?v=1.16.1&c=DSub", nil))
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestStubErrorSurfacesAsFailedEnvelope(t *testing.T) {
+	r := newRig(t, fakeAuth{userId: "user-1"})
+
+	rec := r.do(t, "notFound", "v=1.16.1&c=DSub")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env := decodeXML(t, rec.Body.String())
+	assert.Equal(t, "failed", env.Status)
+	require.NotNil(t, env.Error)
+	assert.Equal(t, 70, env.Error.Code)
+	assert.Equal(t, "the requested data was not found", env.Error.Message)
+}
+
+func TestFormPostBody(t *testing.T) {
+	r := newRig(t, fakeAuth{userId: "user-1"})
+
+	form := url.Values{
+		"v":      {"1.16.1"},
+		"c":      {"DSub"},
+		"apiKey": {"key"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/subsonic/rest/ping", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	r.engine.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env := decodeXML(t, rec.Body.String())
+	assert.Equal(t, "ok", env.Status)
+
+	require.Len(t, r.calls, 1)
+	assert.Equal(t, "ping", r.calls[0].Method)
+	assert.NotContains(t, r.calls[0].Params, "apiKey")
+	assert.Equal(t, []string{"1.16.1"}, r.calls[0].Params["v"])
+}
