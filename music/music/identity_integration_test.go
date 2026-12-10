@@ -37,11 +37,9 @@ package music_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/require"
@@ -79,30 +77,6 @@ func ensureFileChangedStream(t *testing.T, nc *nats.Conn) {
 		Subjects: []string{events.FileChangedTopic},
 	})
 	require.NoError(t, err)
-}
-
-// publishFileChanged publishes a FileChangedEvent for (providerId, path) on
-// the durable file-change stream, exactly as the file-indexer does in
-// production (same shape as gallery's publishFileChanged).
-func publishFileChanged(t *testing.T, nc *nats.Conn, providerId, filePath, change string, size int64, modTime int64, mime string) {
-	t.Helper()
-
-	ev := events.FileChangedEvent{
-		Event:      events.Event{ID: uuid.NewString(), Version: 1},
-		FileID:     uuid.NewString(),
-		ProviderID: providerId,
-		Change:     change,
-		Path:       filePath,
-		Size:       size,
-		ModTime:    modTime,
-		Mime:       mime,
-	}
-	data, err := ev.Marshal()
-	require.NoError(t, err)
-
-	topic := fmt.Sprintf(events.FileChangedTopicPattern, ev.FileID)
-	require.NoError(t, nc.Publish(topic, data))
-	require.NoError(t, nc.Flush())
 }
 
 // seedMusicFolder inserts a MusicFolder document directly into Mongo: the
@@ -143,9 +117,9 @@ func cleanupMusicDocs(t *testing.T, db *mongo.Database, userId, spaceProviderId,
 	})
 }
 
-// findTrack returns the track document with the given _id, or nil when no
+// findTrackById returns the track document with the given _id, or nil when no
 // such document exists.
-func findTrack(t *testing.T, db *mongo.Database, id bson.ObjectID) *music.Track {
+func findTrackById(t *testing.T, db *mongo.Database, id bson.ObjectID) *music.Track {
 	t.Helper()
 
 	var track music.Track
@@ -253,7 +227,7 @@ func TestMoveIdentityRevivesTombstone(t *testing.T) {
 	publishFileChanged(t, nc, physicalProviderId, oldPath, events.FileChangedEventDeleted, 0, 0, "")
 
 	require.Eventually(t, func() bool {
-		tr := findTrack(t, db, originalId)
+		tr := findTrackById(t, db, originalId)
 		return tr != nil && tr.Deleted && tr.DeletedAt > 0
 	}, identityWait, identityTick, "deleted track must become a tombstone with deletedAt set")
 
@@ -262,14 +236,14 @@ func TestMoveIdentityRevivesTombstone(t *testing.T) {
 	publishFileChanged(t, nc, physicalProviderId, newPath, events.FileChangedEventCreated, size, time.Now().Unix(), identityAudioMime)
 
 	require.Eventually(t, func() bool {
-		tr := findTrack(t, db, originalId)
+		tr := findTrackById(t, db, originalId)
 		return tr != nil && !tr.Deleted && tr.DeletedAt == 0 && tr.Path == newPath
 	}, identityWait, identityTick, "created event with the same fingerprint must revive the tombstone at the new path, keeping the same _id")
 
 	// Revival updates the existing document: no second track exists.
 	require.Equal(t, int64(1), countTracks(t, db, physicalProviderId), "reviving must not create a second track document")
 
-	revived := findTrack(t, db, originalId)
+	revived := findTrackById(t, db, originalId)
 	require.NotNil(t, revived)
 	require.Equal(t, newPath, revived.Path)
 	require.Equal(t, size, revived.Size)
@@ -301,7 +275,7 @@ func TestMoveIdentityPurgesAfterSevenDays(t *testing.T) {
 	publishFileChanged(t, nc, physicalProviderId, oldPath, events.FileChangedEventDeleted, 0, 0, "")
 
 	require.Eventually(t, func() bool {
-		tr := findTrack(t, db, tombstoneId)
+		tr := findTrackById(t, db, tombstoneId)
 		return tr != nil && tr.Deleted && tr.DeletedAt > 0
 	}, identityWait, identityTick, "deleted track must become a tombstone before it is backdated")
 
@@ -325,7 +299,7 @@ func TestMoveIdentityPurgesAfterSevenDays(t *testing.T) {
 
 	// The expired tombstone is purged: its document is gone from Mongo.
 	require.Eventually(t, func() bool {
-		return findTrack(t, db, tombstoneId) == nil
+		return findTrackById(t, db, tombstoneId) == nil
 	}, identityWait, identityTick, "tombstones older than 7 days must be purged")
 }
 
@@ -355,11 +329,11 @@ func TestMoveIdentityDifferentSizeNotMatched(t *testing.T) {
 	publishFileChanged(t, nc, physicalProviderId, oldPath, events.FileChangedEventDeleted, 0, 0, "")
 
 	require.Eventually(t, func() bool {
-		tr := findTrack(t, db, tombstoneId)
+		tr := findTrackById(t, db, tombstoneId)
 		return tr != nil && tr.Deleted && tr.DeletedAt > 0
 	}, identityWait, identityTick, "deleted track must become a tombstone before the size-mismatched create arrives")
 
-	tombstone := findTrack(t, db, tombstoneId)
+	tombstone := findTrackById(t, db, tombstoneId)
 	require.NotNil(t, tombstone)
 	deletedAt := tombstone.DeletedAt
 
@@ -374,7 +348,7 @@ func TestMoveIdentityDifferentSizeNotMatched(t *testing.T) {
 
 	// The tombstone is untouched: still a tombstone at the old path with
 	// the original deletedAt, and no documents vanished.
-	untouched := findTrack(t, db, tombstoneId)
+	untouched := findTrackById(t, db, tombstoneId)
 	require.NotNil(t, untouched, "the size-mismatched create must not match or remove the tombstone")
 	require.True(t, untouched.Deleted, "the tombstone must not be revived by a different fingerprint")
 	require.Equal(t, oldPath, untouched.Path)
