@@ -1,0 +1,39 @@
+[
+  {
+    "create": "annotations"
+  },
+  {
+    "createIndexes": "annotations",
+    "indexes": [
+      {
+        "key": {
+          "userId": 1,
+          "itemId": 1
+        },
+        "name": "annotations_userId_itemId_idx",
+        "unique": true
+      },
+      {
+        "key": {
+          "userId": 1,
+          "starredAt": -1
+        },
+        "name": "annotations_userId_starredAt_idx"
+      },
+      {
+        "key": {
+          "userId": 1,
+          "playCount": -1
+        },
+        "name": "annotations_userId_playCount_idx"
+      },
+      {
+        "key": {
+          "userId": 1,
+          "lastPlayedAt": -1
+        },
+        "name": "annotations_userId_lastPlayedAt_idx"
+      }
+    ]
+  }
+]

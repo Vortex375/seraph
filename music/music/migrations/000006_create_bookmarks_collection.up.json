@@ -1,0 +1,18 @@
+[
+  {
+    "create": "bookmarks"
+  },
+  {
+    "createIndexes": "bookmarks",
+    "indexes": [
+      {
+        "key": {
+          "userId": 1,
+          "trackId": 1
+        },
+        "name": "bookmarks_userId_trackId_idx",
+        "unique": true
+      }
+    ]
+  }
+]

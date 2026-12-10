@@ -1,0 +1,18 @@
+[
+  {
+    "create": "coverImages"
+  },
+  {
+    "createIndexes": "coverImages",
+    "indexes": [
+      {
+        "key": {
+          "providerId": 1,
+          "dir": 1
+        },
+        "name": "coverImages_providerId_dir_idx",
+        "unique": true
+      }
+    ]
+  }
+]
