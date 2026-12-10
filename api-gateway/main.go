@@ -29,6 +29,7 @@ import (
 	"umbasa.net/seraph/api-gateway/gallery"
 	"umbasa.net/seraph/api-gateway/gateway"
 	"umbasa.net/seraph/api-gateway/jobs"
+	"umbasa.net/seraph/api-gateway/music"
 	"umbasa.net/seraph/api-gateway/preview"
 	"umbasa.net/seraph/api-gateway/search"
 	"umbasa.net/seraph/api-gateway/services"
@@ -60,6 +61,7 @@ func main() {
 		download.Module,
 		gallery.Module,
 		jobs.Module,
+		music.Module,
 		preview.Module,
 		search.Module,
 		spaces.Module,
