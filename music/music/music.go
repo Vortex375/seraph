@@ -65,6 +65,7 @@ type MusicProvider struct {
 	tracer trace.Tracer
 	nc     *nats.Conn
 	js     jetstream.JetStream
+	db     *mongo.Database
 
 	crudSub    *nats.Subscription
 	subsub     *nats.Subscription
@@ -83,6 +84,7 @@ func New(p Params) (Result, error) {
 			tracer: p.Tracing.TracerProvider.Tracer("music"),
 			nc:     p.Nc,
 			js:     p.Js,
+			db:     p.Db,
 		},
 	}, nil
 }

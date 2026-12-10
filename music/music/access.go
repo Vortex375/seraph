@@ -25,7 +25,6 @@ import (
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
 	"umbasa.net/seraph/messaging"
 	"umbasa.net/seraph/spaces/spaces"
 )
@@ -120,12 +119,8 @@ func joinPhysicalPath(spaceRootPath string, folderPath string) string {
 // was revoked moments ago. Folders that fail to resolve are dropped from
 // the result, which IS the access-control decision: revoking a Space
 // removes the folder from every listing immediately.
-//
-// The folder collection is taken as a parameter because MusicProvider does
-// not hold its MongoDB handles yet (they land with the folder-management
-// work); callers pass db.Collection("musicFolders").
-func (m *MusicProvider) resolveFoldersForUser(ctx context.Context, musicFolders *mongo.Collection, userId string) ([]resolvedFolder, error) {
-	cur, err := musicFolders.Find(ctx, bson.M{"userId": userId})
+func (m *MusicProvider) resolveFoldersForUser(ctx context.Context, userId string) ([]resolvedFolder, error) {
+	cur, err := m.db.Collection(musicFoldersCollection).Find(ctx, bson.M{"userId": userId})
 	if err != nil {
 		return nil, fmt.Errorf("while listing music folders for %s: %w", userId, err)
 	}
@@ -135,12 +130,26 @@ func (m *MusicProvider) resolveFoldersForUser(ctx context.Context, musicFolders 
 		return nil, fmt.Errorf("while listing music folders for %s: %w", userId, err)
 	}
 
+	return m.resolveMusicFolders(ctx, folders, m.resolveSpace), nil
+}
+
+// musicFoldersCollection is the Mongo collection holding the MusicFolder
+// records resolveFoldersForUser queries.
+const musicFoldersCollection = "musicFolders"
+
+// resolveMusicFolders resolves the given folders and drops every one whose
+// resolution fails or comes back empty - the drop IS the access-control
+// decision, applied fresh for this user on this query: revoked access
+// surfaces as an errored or empty SpaceResolveResponse, exactly like the
+// ingestion side (refreshPrefixCache) and the ADD access check (checkAccess).
+//
+// The resolve function is a parameter so unit tests can drive the drop
+// behavior at this seam without a NATS connection; production always passes
+// (*MusicProvider).resolveSpace.
+func (m *MusicProvider) resolveMusicFolders(ctx context.Context, folders []MusicFolder, resolve func(context.Context, spaces.SpaceResolveRequest) (spaces.SpaceResolveResponse, error)) []resolvedFolder {
 	resolved := make([]resolvedFolder, 0, len(folders))
 	for _, f := range folders {
-		res, err := m.resolveSpace(ctx, spaces.SpaceResolveRequest{
-			UserId:          f.UserId,
-			SpaceProviderId: f.SpaceProviderId,
-		})
+		res, err := resolve(ctx, spacesResolveRequest(f))
 		if err != nil {
 			m.log.Warn("failed to resolve music folder for listing; excluding it from this query",
 				"error", err, "userId", f.UserId, "spaceProviderId", f.SpaceProviderId, "path", f.Path)
@@ -163,7 +172,7 @@ func (m *MusicProvider) resolveFoldersForUser(ctx context.Context, musicFolders 
 		})
 	}
 
-	return resolved, nil
+	return resolved
 }
 
 // resolveSpace issues a spaces.SpaceResolveRequest over NATS and decodes
@@ -173,6 +182,17 @@ func (m *MusicProvider) resolveSpace(ctx context.Context, req spaces.SpaceResolv
 	res := spaces.SpaceResolveResponse{}
 	err := messaging.Request(ctx, m.nc, spaces.SpaceResolveTopic, messaging.Json(&req), messaging.Json(&res))
 	return res, err
+}
+
+// spacesResolveRequest builds the SpaceResolveRequest for one Music Folder -
+// the same (UserId, SpaceProviderId) pair every resolution call site sends,
+// extracted so the request shape lives in one place (mirrors gallery's
+// helper of the same name).
+func spacesResolveRequest(f MusicFolder) spaces.SpaceResolveRequest {
+	return spaces.SpaceResolveRequest{
+		UserId:          f.UserId,
+		SpaceProviderId: f.SpaceProviderId,
+	}
 }
 
 // translate maps a physical (providerId, path) to the SPACE coordinates of
@@ -228,20 +248,23 @@ func toPhysical(folders []resolvedFolder, spaceProviderId string, spacePath stri
 // playlist entry, cover art) are checked against the same rule before use.
 //
 // The user's resolved folders are folded into the filter itself, so a
-// caller cannot forget the folder half of the rule. A user with no
-// accessible folders gets a filter that matches nothing (an empty $in on
-// providerId), making "nothing configured" and "all access just revoked"
-// indistinguishable, as required.
-//
-// Like resolveFoldersForUser, the folder collection is a parameter until
-// MusicProvider holds its MongoDB handles; callers pass
-// db.Collection("musicFolders").
-func (m *MusicProvider) visibleTrackFilter(ctx context.Context, musicFolders *mongo.Collection, userId string) (bson.M, error) {
-	folders, err := m.resolveFoldersForUser(ctx, musicFolders, userId)
+// caller cannot forget the folder half of the rule. The pure composition
+// lives in visibleTracksFilter; this method is the request-time entry point
+// that resolves the caller's folders fresh.
+func (m *MusicProvider) visibleTrackFilter(ctx context.Context, userId string) (bson.M, error) {
+	folders, err := m.resolveFoldersForUser(ctx, userId)
 	if err != nil {
 		return nil, err
 	}
+	return visibleTracksFilter(folders), nil
+}
 
+// visibleTracksFilter composes the visibility rule into the Mongo filter
+// over tracks for the given freshly-resolved folders. A user with no
+// accessible folders gets a filter that matches nothing (an empty $in on
+// providerId), making "nothing configured" and "all access just revoked"
+// indistinguishable, as required.
+func visibleTracksFilter(folders []resolvedFolder) bson.M {
 	// One predicate per resolved folder: exact physical provider plus a
 	// path range selecting everything strictly below the folder's physical
 	// root. '/' is byte 0x2F and '0' is 0x30, with no printable string
@@ -249,7 +272,7 @@ func (m *MusicProvider) visibleTrackFilter(ctx context.Context, musicFolders *mo
 	// exactly the set of strings starting with root+"/" - and the folder
 	// root itself is excluded, since a folder is not one of its own files.
 	// A folder resolved to the physical root "/" matches any path.
-	predicates := make([]bson.M, 0, len(folders))
+	predicates := make(bson.A, 0, len(folders))
 	for _, f := range folders {
 		if f.path == "/" {
 			predicates = append(predicates, bson.M{"providerId": f.providerId})
@@ -277,5 +300,5 @@ func (m *MusicProvider) visibleTrackFilter(ctx context.Context, musicFolders *mo
 			bson.M{"tagError": bson.M{"$in": bson.A{"", nil}}},
 			bson.M{"$or": predicates},
 		},
-	}, nil
+	}
 }
