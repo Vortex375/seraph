@@ -79,6 +79,11 @@ type SubsonicResponse struct {
 }
 
 type Response struct {
+	// XMLName pins the XML root element to <subsonic-response> as required by
+	// the Subsonic API; json:"-" keeps it out of JSON output (the JSON wrapper
+	// key comes from SubsonicResponse).
+	XMLName xml.Name `xml:"subsonic-response" json:"-"`
+
 	Status  string `xml:"status,attr"           json:"status"`
 	Version string `xml:"version,attr"          json:"version"`
 	XMLNS   string `xml:"xmlns,attr"            json:"-"`
