@@ -1,0 +1,11 @@
+# The music service (music) has no options of its own: it reads folders and
+# tracks via the spaces and audio-metadata services.
+
+# Configure tracing via OpenTelemetry
+tracing:
+  # OPTIONAL (default: false)
+  # set to true to enable tracing
+  enabled: false
+  # OPTIONAL (default: 'music')
+  # set the service name that appears in the traces
+  serviceName: music
