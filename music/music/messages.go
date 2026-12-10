@@ -58,7 +58,7 @@ const (
 	MusicFolderErrorClassBusy      = "Busy"
 )
 
-// Scan states reported by [MusicFolder.ScanState].
+// Scan states reported by [MusicFolderInfo.ScanState].
 const (
 	// MusicScanStateIdle is a folder with backfill/rescan not running.
 	MusicScanStateIdle = "idle"
@@ -69,10 +69,10 @@ const (
 	MusicScanStateRescanning = "rescanning"
 )
 
-// MusicFolder is a music folder as reported in a
+// MusicFolderInfo is a music folder as reported in a
 // [MusicFolderCrudResponse]: a Space location the user has added as a music
 // folder, plus its scan metadata.
-type MusicFolder struct {
+type MusicFolderInfo struct {
 	Id              string `json:"id"`
 	SpaceProviderId string `json:"spaceProviderId"`
 	Path            string `json:"path"`
@@ -112,9 +112,9 @@ type MusicFolderCrudRequest struct {
 // on success). LIST returns the user's complete set, ADD returns the added
 // (or already present) folder and REMOVE returns the removed folder.
 type MusicFolderCrudResponse struct {
-	Error      string        `json:"error"`
-	ErrorClass string        `json:"errorClass"`
-	Folders    []MusicFolder `json:"folders"`
+	Error      string            `json:"error"`
+	ErrorClass string            `json:"errorClass"`
+	Folders    []MusicFolderInfo `json:"folders"`
 }
 
 // MusicSubsonicTopic is the NATS request/reply subject for
