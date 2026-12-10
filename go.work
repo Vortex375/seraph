@@ -17,6 +17,7 @@ use (
 	./logging
 	./messaging
 	./mongodb
+	./music
 	./service-discovery
 	./shares
 	./spaces
