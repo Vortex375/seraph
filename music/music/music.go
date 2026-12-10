@@ -178,27 +178,6 @@ func (m *MusicProvider) Stop() error {
 	return firstErr
 }
 
-// handleFolderCrud answers MusicFolderCrudRequests. Placeholder until the
-// folder management lands (T019): LIST returns an empty set.
-func (m *MusicProvider) handleFolderCrud(ctx context.Context, req *MusicFolderCrudRequest) *MusicFolderCrudResponse {
-	if req.UserId == "" {
-		return &MusicFolderCrudResponse{
-			Error: "userId is required",
-		}
-	}
-
-	switch req.Operation {
-	case MusicFolderOperationList:
-		return &MusicFolderCrudResponse{
-			Folders: []MusicFolderInfo{},
-		}
-	default:
-		return &MusicFolderCrudResponse{
-			Error: "invalid operation: " + req.Operation,
-		}
-	}
-}
-
 // handleSubsonic executes one Subsonic API call by dispatching to the
 // registered handlers (see subsonic.go). Unregistered and unknown methods
 // report as unsupported.
