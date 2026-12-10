@@ -217,6 +217,21 @@ services:
       SERAPH_AI_ENABLED: true
       SERAPH_LOG_LEVEL: debug
 
+  music:
+    image: seraph
+    restart: always
+    command:
+      - music
+    depends_on:
+      - nats
+      - mongodb
+    networks:
+      - internal
+    environment:
+      SERAPH_NATS_URL: nats://nats:4222
+      SERAPH_MONGO_URL: mongodb://mongodb:27017/
+      SERAPH_LOG_LEVEL: debug
+
   gallery-ai:
     image: seraph
     restart: always
