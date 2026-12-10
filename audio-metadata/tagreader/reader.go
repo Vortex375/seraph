@@ -117,16 +117,23 @@ func (r *Reader) Tags(ctx context.Context, providerId string, path string) audio
 	err := r.withFileRef(ctx, providerId, path, func(ref taglib.FileRef) {
 		tags := taglib.ReadTags(ref)
 		resp = audiometadata.TagsResponse{
-			Title:       tags.Title,
-			Artist:      tags.Artist,
-			Album:       tags.Album,
-			AlbumArtist: tags.AlbumArtist,
-			Genre:       tags.Genre,
-			Year:        tags.Year,
-			TrackNumber: tags.TrackNumber,
-			DiscNumber:  tags.DiscNumber,
-			DurationMs:  tags.DurationMs,
-			HasPicture:  ref.PictureCount() > 0,
+			Title:               tags.Title,
+			Artist:              tags.Artist,
+			Album:               tags.Album,
+			AlbumArtist:         tags.AlbumArtist,
+			Genre:               tags.Genre,
+			Year:                tags.Year,
+			TrackNumber:         tags.TrackNumber,
+			DiscNumber:          tags.DiscNumber,
+			DurationMs:          tags.DurationMs,
+			HasPicture:          ref.PictureCount() > 0,
+			BitRateKbps:         tags.BitRateKbps,
+			SampleRateHz:        tags.SampleRateHz,
+			Channels:            tags.Channels,
+			Compilation:         tags.Compilation,
+			MusicBrainzTrackID:  tags.MusicBrainzTrackID,
+			MusicBrainzAlbumID:  tags.MusicBrainzAlbumID,
+			MusicBrainzArtistID: tags.MusicBrainzArtistID,
 		}
 	})
 	var e *audiometadata.Error

@@ -23,18 +23,25 @@ import (
 	"strings"
 )
 
-// Tags are an audio file's basic tags and length. Empty strings and zeros
-// mean "not set".
+// Tags are an audio file's basic tags, audio properties and length. Empty
+// strings and zeros mean "not set".
 type Tags struct {
-	Title       string
-	Artist      string
-	Album       string
-	AlbumArtist string
-	Genre       string
-	Year        int
-	TrackNumber int
-	DiscNumber  int
-	DurationMs  int64
+	Title               string
+	Artist              string
+	Album               string
+	AlbumArtist         string
+	Genre               string
+	Year                int
+	TrackNumber         int
+	DiscNumber          int
+	DurationMs          int64
+	BitRateKbps         int
+	SampleRateHz        int
+	Channels            int
+	Compilation         bool
+	MusicBrainzTrackID  string
+	MusicBrainzAlbumID  string
+	MusicBrainzArtistID string
 }
 
 // ReadTags reads ref's tags. ref must not be null (see FileRef.IsNull).
@@ -55,10 +62,19 @@ func ReadTags(ref FileRef) Tags {
 	defer DeletePropertyMap(props)
 	tags.AlbumArtist = property(props, "ALBUMARTIST")
 	tags.DiscNumber = leadingNumber(property(props, "DISCNUMBER"))
+	tags.Compilation = isCompilation(firstProperty(props, "TCMP", "COMPILATION", "CPIL", "cpil"))
+	tags.MusicBrainzTrackID = firstProperty(props, "MUSICBRAINZ_TRACKID", "MUSICBRAINZ_RELEASETRACKID")
+	tags.MusicBrainzAlbumID = firstProperty(props, "MUSICBRAINZ_ALBUMID", "MUSICBRAINZ_RELEASEID")
+	tags.MusicBrainzArtistID = firstProperty(props, "MUSICBRAINZ_ARTISTID", "MUSICBRAINZ_RELEASEARTISTID")
 
 	// owned by the file; null for a file type without audio properties
 	if audio := ref.AudioProperties(); audio.Swigcptr() != 0 {
 		tags.DurationMs = int64(audio.LengthInMilliseconds())
+		// TagLib 2.x AudioProperties::bitrate() reports kb/s (verified against
+		// TagLib 2.3.2; the brief's bits/s figure describes TagLib 1.x).
+		tags.BitRateKbps = audio.Bitrate()
+		tags.SampleRateHz = audio.SampleRate()
+		tags.Channels = audio.Channels()
 	}
 	return tags
 }
@@ -80,6 +96,28 @@ func property(props PropertyMap, key string) string {
 	defer DeleteString(sep)
 	first, _, _ := strings.Cut(utf8(values.ToString(sep)), "\n")
 	return first
+}
+
+// firstProperty returns the first non-empty value among keys; "" when all
+// are unset.
+func firstProperty(props PropertyMap, keys ...string) string {
+	for _, key := range keys {
+		if v := property(props, key); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// isCompilation parses the TCMP / COMPILATION / cpil values: "1" or "true"
+// (case-insensitive) is true, everything else false.
+func isCompilation(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1", "true":
+		return true
+	default:
+		return false
+	}
 }
 
 // leadingNumber parses "2" and "2/3" (disc 2 of 3) alike; 0 when not numeric.
