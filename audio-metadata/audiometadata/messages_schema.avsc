@@ -24,7 +24,14 @@
       { "name": "trackNumber", "type": "int", "default": 0 },
       { "name": "discNumber", "type": "int", "default": 0 },
       { "name": "durationMs", "type": "long", "default": 0 },
-      { "name": "hasPicture", "type": "boolean", "default": false }
+      { "name": "hasPicture", "type": "boolean", "default": false },
+      { "name": "bitRateKbps", "type": "int", "default": 0 },
+      { "name": "sampleRateHz", "type": "int", "default": 0 },
+      { "name": "channels", "type": "int", "default": 0 },
+      { "name": "compilation", "type": "boolean", "default": false },
+      { "name": "musicBrainzTrackId", "type": "string", "default": "" },
+      { "name": "musicBrainzAlbumId", "type": "string", "default": "" },
+      { "name": "musicBrainzArtistId", "type": "string", "default": "" }
     ]
   },
   {
