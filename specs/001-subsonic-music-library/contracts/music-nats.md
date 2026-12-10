@@ -50,13 +50,15 @@ Used by `stream`, `download` and `getCoverArt` before serving bytes.
 // response
 {"error": {"code": 70, "message": "…"} | null,
  "providerId": "…", "path": "…",          // physical location to read
- "kind": "file" | "embedded" | "none",    // cover: embedded picture vs folder image; audio: always file
+ "kind": "file" | "none",                 // cover: the audio file with embedded art, or the folder image
  "mime": "audio/flac", "size": 1234, "modTime": 0}
 ```
 
-The access check is the visibility rule in [data-model.md](../data-model.md). For `kind: "embedded"`, the
-gateway fetches the picture with `seraph.audio.picture`. For `kind: "file"`, it opens the file through the
-File Provider client and serves it with `http.ServeContent`.
+The access check is the visibility rule in [data-model.md](../data-model.md). For `purpose: "audio"`, the
+gateway opens the file through the File Provider client and serves it with `http.ServeContent`. For
+`purpose: "cover"`, it sends the returned file to the thumbnailer (`ThumbnailRequest`, as
+`api-gateway/preview` does). The thumbnailer renders embedded art from audio files and scales images.
+`kind: "none"` means the item has no cover art.
 
 ## Consumed
 

@@ -54,7 +54,7 @@ envelope with HTTP 200 when they fail before any bytes are sent.
 | Lists | `getAlbumList`, `getAlbumList2` (types: random, newest, highest, frequent, recent, alphabeticalByName, alphabeticalByArtist, starred, byYear, byGenre), `getRandomSongs`, `getSongsByGenre`, `getNowPlaying`, `getStarred`, `getStarred2` | `musicFolderId` filter supported |
 | Search | `search2`, `search3` | `query=""` lists everything (paged), as clients doing a full sync expect |
 | Playlists | `getPlaylists`, `getPlaylist`, `createPlaylist`, `updatePlaylist`, `deletePlaylist` | own playlists only; `username` param other than self → 50 |
-| Media retrieval | `stream`, `download`, `getCoverArt` | original bytes, HTTP Range (R8); `maxBitRate`, `format`, `timeOffset` ignored; `getCoverArt` `size` honoured for folder images only |
+| Media retrieval | `stream`, `download`, `getCoverArt` | original bytes, HTTP Range (R8); `maxBitRate`, `format`, `timeOffset` ignored; `getCoverArt` via the thumbnailer, `size` honoured |
 | Annotation | `star`, `unstar`, `setRating`, `scrobble` | `scrobble` with `submission=false` → now playing; `true` → play count + last played |
 | Bookmarks | `getBookmarks`, `createBookmark`, `deleteBookmark`, `getPlayQueue`, `savePlayQueue` | |
 

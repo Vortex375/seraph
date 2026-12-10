@@ -152,14 +152,16 @@ bind a key to the user's stored refresh token, as app passwords do, and introspe
   `http.ServeContent`, which handles Range, `If-Modified-Since` and Content-Length.
 - `maxBitRate`, `format` and `timeOffset` are ignored. `transcodeOffset` and the transcoding extensions
   aren't advertised.
-- `getCoverArt` with a track or album id serves the embedded picture through `seraph.audio.picture`
-  (chunked, as the app already uses). If there is none, it serves the folder image through the File
-  Provider. The `size` parameter is honoured for folder images through the thumbnailer's existing
-  preview path. Embedded pictures are served at original size.
+- `getCoverArt` resolves its id to one physical file: the track itself when it has an embedded
+  picture, else the folder image. It then asks the thumbnailer for it with a `ThumbnailRequest`, as
+  `api-gateway/preview` does. The thumbnailer already renders embedded album art from audio files
+  (`thumbnailer/thumbnailer/albumart.go`, which the app's player uses today) and scales images, so `size`
+  is honoured in both cases. Without `size` it uses the app's standard thumbnail size, so pre-warmed
+  thumbnails are hit.
 
 **Rationale**: Transcoding is deferred (FR-015). The handler leaves one seam, the place where it picks
-the reader, which is where a future transcoder slots in. Most embedded art is already small. `// ponytail:
-embedded art served unscaled; route through the thumbnailer if clients choke on large embedded art.`
+the reader, which is where a future transcoder slots in. Cover art reuses the thumbnailer instead of a
+second picture path.
 
 ## R9. audio-metadata fields
 
