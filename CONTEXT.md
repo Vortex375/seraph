@@ -28,6 +28,22 @@ _Avoid_: database, catalogue
 A cached, downscaled rendering of a file at one of a fixed set of sizes.
 _Avoid_: preview (that is the endpoint that serves them), miniature
 
+**Music Folder**:
+A folder in Seraph whose music files make up a user's library. Owned by one
+user, identified by Space and path — the counterpart of a Gallery Source
+Folder, but with no device side. Indexing a Music Folder is read-only:
+Seraph never moves or deletes its files.
+_Avoid_: library folder, source folder, playlist
+
+**Track**:
+One music file in a Music Folder, with its tags and file-format metadata.
+_Avoid_: song, media item, file
+
+**Subsonic API Key**:
+A secret a user issues to one third-party client, named and revocable at any
+time. Never used by the Seraph app itself.
+_Avoid_: password, token, app password
+
 ### Gallery Mode
 
 **Gallery Mode**:
