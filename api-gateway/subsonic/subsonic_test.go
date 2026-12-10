@@ -287,6 +287,104 @@ func TestStubErrorSurfacesAsFailedEnvelope(t *testing.T) {
 	assert.Equal(t, "the requested data was not found", env.Error.Message)
 }
 
+// xmlExtensions decodes just the OpenSubsonic extension advertisement of
+// the subsonic-response envelope. The spec's XML tags collapse the single
+// advertised extension onto one openSubsonicExtensions element carrying the
+// name attribute and its version list.
+type xmlExtensions struct {
+	XMLName xml.Name `xml:"subsonic-response"`
+	Status  string   `xml:"status,attr"`
+	OpenSS  bool     `xml:"openSubsonic,attr"`
+	Ext     struct {
+		Name     string `xml:"name,attr"`
+		Versions int    `xml:"versions"`
+	} `xml:"openSubsonicExtensions"`
+}
+
+// assertExtensions checks that the response advertises exactly formPost v1,
+// in whichever format the envelope was rendered as.
+func assertExtensions(t *testing.T, rec *httptest.ResponseRecorder, json bool) {
+	t.Helper()
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	if json {
+		resp := decodeJSON(t, rec.Body.String())["subsonic-response"].(map[string]any)
+		assert.Equal(t, "ok", resp["status"])
+		assert.Equal(t, true, resp["openSubsonic"])
+		extensions, ok := resp["openSubsonicExtensions"].([]any)
+		require.True(t, ok, rec.Body.String())
+		require.Len(t, extensions, 1)
+		ext := extensions[0].(map[string]any)
+		assert.Equal(t, "formPost", ext["name"])
+		versions, ok := ext["versions"].([]any)
+		require.True(t, ok, rec.Body.String())
+		require.Len(t, versions, 1)
+		assert.InDelta(t, float64(1), versions[0], 0.0001)
+		return
+	}
+	assert.Contains(t, rec.Header().Get("Content-Type"), "xml")
+	var env xmlExtensions
+	require.NoError(t, xml.Unmarshal(rec.Body.Bytes(), &env))
+	assert.Equal(t, "ok", env.Status)
+	assert.True(t, env.OpenSS)
+	assert.Equal(t, "formPost", env.Ext.Name)
+	assert.Equal(t, 1, env.Ext.Versions)
+}
+
+func TestGetOpenSubsonicExtensionsNeedsNoAuth(t *testing.T) {
+	// The call succeeds even though the configured auth would reject it:
+	// getOpenSubsonicExtensions never touches authentication.
+	r := newRig(t, fakeAuth{fail: true})
+
+	rec := r.do(t, "getOpenSubsonicExtensions", "v=1.16.1&c=DSub")
+	assertExtensions(t, rec, false)
+
+	rec = r.do(t, "getOpenSubsonicExtensions", "v=1.16.1&c=DSub&f=json")
+	assertExtensions(t, rec, true)
+
+	assert.Empty(t, r.calls, "nothing is forwarded for getOpenSubsonicExtensions")
+}
+
+func TestGetOpenSubsonicExtensionsStillValidatesCommonParams(t *testing.T) {
+	r := newRig(t, fakeAuth{userId: "user-1"})
+
+	// Missing v: the common-parameter validation runs before the method is
+	// intercepted, so this still yields error 10.
+	rec := r.do(t, "getOpenSubsonicExtensions", "c=DSub")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env := decodeXML(t, rec.Body.String())
+	assert.Equal(t, "failed", env.Status)
+	require.NotNil(t, env.Error)
+	assert.Equal(t, 10, env.Error.Code)
+	assert.Empty(t, r.calls)
+
+	// Malformed v likewise.
+	rec = r.do(t, "getOpenSubsonicExtensions", "v=abc&c=DSub")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env = decodeXML(t, rec.Body.String())
+	assert.Equal(t, "failed", env.Status)
+	require.NotNil(t, env.Error)
+	assert.Equal(t, 10, env.Error.Code)
+	assert.Empty(t, r.calls)
+}
+
+func TestGetOpenSubsonicExtensionsViaViewSuffixAndPostForm(t *testing.T) {
+	r := newRig(t, fakeAuth{fail: true})
+
+	// The .view suffix works like every other method.
+	rec := r.do(t, "getOpenSubsonicExtensions.view", "v=1.16.1&f=json")
+	assertExtensions(t, rec, true)
+
+	// Form-encoded POST delivery (the formPost behaviour itself).
+	form := url.Values{"v": {"1.16.1"}, "c": {"DSub"}}
+	req := httptest.NewRequest(http.MethodPost, "/subsonic/rest/getOpenSubsonicExtensions", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	r.engine.ServeHTTP(rec, req)
+	assertExtensions(t, rec, false)
+
+	assert.Empty(t, r.calls, "nothing is forwarded for getOpenSubsonicExtensions")
+}
+
 func TestFormPostBody(t *testing.T) {
 	r := newRig(t, fakeAuth{userId: "user-1"})
 
