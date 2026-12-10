@@ -34,7 +34,6 @@ import (
 	"go.uber.org/fx"
 	"umbasa.net/seraph/logging"
 	"umbasa.net/seraph/messaging"
-	"umbasa.net/seraph/subsonic/spec"
 	"umbasa.net/seraph/tracing"
 )
 
@@ -198,16 +197,11 @@ func (m *MusicProvider) handleFolderCrud(ctx context.Context, req *MusicFolderCr
 	}
 }
 
-// handleSubsonic executes one Subsonic API call. Placeholder until the
-// Subsonic dispatch lands (T031): every method reports as unsupported.
+// handleSubsonic executes one Subsonic API call by dispatching to the
+// registered handlers (see subsonic.go). Unregistered and unknown methods
+// report as unsupported.
 func (m *MusicProvider) handleSubsonic(ctx context.Context, req *MusicSubsonicRequest) *MusicSubsonicResponse {
-	return &MusicSubsonicResponse{
-		Error: &spec.Error{
-			Code:    0,
-			Message: req.Method + " is not supported by Seraph",
-		},
-		Body: json.RawMessage("{}"),
-	}
+	return dispatchSubsonic(ctx, req.UserId, req.Client, req.Method, toParams(req.Params))
 }
 
 // handleResolve resolves a song, album or artist to the physical file the
