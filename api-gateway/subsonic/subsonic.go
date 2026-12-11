@@ -67,17 +67,19 @@ type Result struct {
 }
 
 type subsonicHandler struct {
-	log  *slog.Logger
-	nc   *nats.Conn
-	auth auth.Auth
+	logger *logging.Logger
+	log    *slog.Logger
+	nc     *nats.Conn
+	auth   auth.Auth
 }
 
 func New(p Params) Result {
 	return Result{
 		Handler: &subsonicHandler{
-			log:  p.Log.GetLogger("subsonic"),
-			nc:   p.Nc,
-			auth: p.Auth,
+			logger: p.Log,
+			log:    p.Log.GetLogger("subsonic"),
+			nc:     p.Nc,
+			auth:   p.Auth,
 		},
 	}
 }
@@ -156,6 +158,16 @@ func (h *subsonicHandler) handle(ctx *gin.Context) {
 	for _, p := range authParams {
 		params.Del(p)
 	}
+
+	// getCoverArt is served by the gateway itself: it resolves the id and
+	// serves the rendered image bytes over HTTP, so it is never forwarded to
+	// the music service (music does not register it in its dispatch table).
+	// Like preview, it runs after the v/c checks and authentication.
+	if method == "getCoverArt" {
+		h.handleGetCoverArt(ctx, params, userId)
+		return
+	}
+
 	req := music.MusicSubsonicRequest{
 		UserId: userId,
 		Client: client,
