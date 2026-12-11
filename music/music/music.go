@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -35,6 +36,7 @@ import (
 	"umbasa.net/seraph/logging"
 	"umbasa.net/seraph/messaging"
 	"umbasa.net/seraph/tracing"
+	"umbasa.net/seraph/util"
 )
 
 // Params are the dependencies the music provider is constructed from.
@@ -71,20 +73,41 @@ type MusicProvider struct {
 	subsub     *nats.Subscription
 	resolveSub *nats.Subscription
 
+	// prefixCache and the durable file-change consumer implement event
+	// ingestion; see ingest.go.
+	prefixCache        *prefixCache
+	prefixRetryPending atomic.Bool
+	ingest             *ingestConsumer
+	ingestCancel       context.CancelFunc
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	// backfillLimiter/backfillCtx bound and cancel the folder backfill; see
+	// backfill.go. backfillLimiter caps how many Music Folders are backfilled
+	// concurrently (backfillParallel) so a burst of ADDs cannot turn into an
+	// unbounded pile of goroutines competing with query serving and live
+	// ingestion. backfillCtx is cancelled on Stop so an in-flight backfill
+	// unblocks promptly instead of leaking past shutdown; wg (shared with
+	// everything else background) is what Stop waits on to know every
+	// backfill goroutine has exited.
+	backfillLimiter util.Limiter
+	backfillCtx     context.Context
+	backfillCancel  context.CancelFunc
 }
 
 // New constructs the music provider.
 func New(p Params) (Result, error) {
 	return Result{
 		MusicProvider: &MusicProvider{
-			log:    p.Logger.GetLogger("music"),
-			tracer: p.Tracing.TracerProvider.Tracer("music"),
-			nc:     p.Nc,
-			js:     p.Js,
-			db:     p.Db,
+			log:             p.Logger.GetLogger("music"),
+			tracer:          p.Tracing.TracerProvider.Tracer("music"),
+			nc:              p.Nc,
+			js:              p.Js,
+			db:              p.Db,
+			prefixCache:     newPrefixCache(),
+			backfillLimiter: util.NewLimiter(backfillParallel),
 		},
 	}, nil
 }
@@ -152,6 +175,41 @@ func (m *MusicProvider) Start() error {
 	}
 	m.resolveSub = resolveSub
 
+	// build the prefix cache once at startup so ingestion can match events
+	// cheaply from the first message; folder ADD keeps it current afterwards
+	// (see folders.go). A refresh that cannot reach the Spaces service
+	// schedules its retry on m.ctx.
+	if err := m.refreshPrefixCache(m.ctx); err != nil {
+		m.log.Error("failed to build initial music folder prefix cache; file-change events are held unacked until a retry succeeds", "error", err)
+	}
+
+	ingestCtx, cancel := context.WithCancel(context.Background())
+	m.ingestCancel = cancel
+	ingest, err := m.startIngestConsumer(ingestCtx)
+	if err != nil {
+		m.log.Error("failed to start file-change ingestion; the music read model will not stay up to date", "error", err)
+	} else {
+		m.ingest = ingest
+	}
+
+	// created before the first resume: an interrupted backfill that is
+	// resumed below runs on this context, cancelled on Stop
+	backfillCtx, backfillCancel := context.WithCancel(context.Background())
+	m.backfillCtx = backfillCtx
+	m.backfillCancel = backfillCancel
+
+	// resume/restart any Music Folder backfill that had not finished when
+	// the service last stopped. Runs in the background like every other
+	// backfill (see startBackfill/runBackfill) so Start returns promptly
+	// regardless of how many folders are still pending.
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		if err := m.resumeIncompleteBackfills(backfillCtx); err != nil {
+			m.log.Error("failed to resume incomplete music folder backfills", "error", err)
+		}
+	}()
+
 	return nil
 }
 
@@ -170,9 +228,22 @@ func (m *MusicProvider) Stop() error {
 	m.subsub = nil
 	m.resolveSub = nil
 
+	if m.ingest != nil {
+		m.ingest.stop()
+		m.ingest = nil
+	}
+	if m.ingestCancel != nil {
+		m.ingestCancel()
+		m.ingestCancel = nil
+	}
+
 	if m.cancel != nil {
 		m.cancel()
 		m.cancel = nil
+	}
+	if m.backfillCancel != nil {
+		m.backfillCancel()
+		m.backfillCancel = nil
 	}
 	m.wg.Wait()
 	return firstErr
