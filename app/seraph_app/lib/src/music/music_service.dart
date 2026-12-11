@@ -67,6 +67,83 @@ int? _asEpochMs(Object? value) {
   return null;
 }
 
+/// The scan states a Music Folder can be in, per
+/// `specs/001-subsonic-music-library/contracts/rest-api.md`: `idle` when no
+/// scan is running, `backfilling` during the initial index, `rescanning`
+/// during a user-triggered re-scan.
+class MusicScanState {
+  const MusicScanState._();
+
+  /// No scan running; [MusicFolder.trackCount] is current.
+  static const String idle = 'idle';
+
+  /// The initial index of the folder is running.
+  static const String backfilling = 'backfilling';
+
+  /// A user-triggered re-scan is running.
+  static const String rescanning = 'rescanning';
+}
+
+/// One Music Folder as listed by `GET /api/music/folders`:
+/// `{id, spaceProviderId, path, trackCount, scanState}`.
+class MusicFolder {
+  /// Builds a folder from the gateway's JSON shape; missing or unknown fields
+  /// degrade to sensible defaults rather than throwing, matching the tolerant
+  /// parsing [ApiKey] uses.
+  factory MusicFolder.fromJson(Map<String, dynamic> json) {
+    final scanState = json['scanState'];
+    return MusicFolder(
+      id: json['id'] as String? ?? '',
+      spaceProviderId: json['spaceProviderId'] as String? ?? '',
+      path: json['path'] as String? ?? '/',
+      trackCount: json['trackCount'] is int ? json['trackCount'] as int : 0,
+      scanState: scanState == MusicScanState.backfilling ||
+              scanState == MusicScanState.rescanning
+          ? scanState as String
+          : MusicScanState.idle,
+    );
+  }
+
+  /// Parses tolerant listings into [MusicFolder]s; entries that are not maps
+  /// are skipped rather than crashing the whole list.
+  static List<MusicFolder> listFromJson(List<dynamic> rawList) => rawList
+      .whereType<Map<String, dynamic>>()
+      .map(MusicFolder.fromJson)
+      .toList();
+
+  const MusicFolder({
+    required this.id,
+    required this.spaceProviderId,
+    required this.path,
+    required this.trackCount,
+    required this.scanState,
+  });
+
+  final String id;
+
+  /// The Space provider holding the folder - Space terms, exactly as picked.
+  final String spaceProviderId;
+
+  /// The folder's path within its space (`/` for the space root).
+  final String path;
+
+  /// Count of visible live tracks under the folder.
+  final int trackCount;
+
+  /// One of [MusicScanState.idle], [MusicScanState.backfilling] or
+  /// [MusicScanState.rescanning].
+  final String scanState;
+
+  /// The path the UI shows for the folder: `/spaceProvider/path`, or
+  /// `/spaceProvider` for the space root.
+  String get displayPath => path == '/' || path.isEmpty
+      ? '/$spaceProviderId'
+      : '/$spaceProviderId$path';
+
+  /// Whether a scan is running for this folder (anything but idle).
+  bool get isScanning => scanState != MusicScanState.idle;
+}
+
 /// Error raised when the server rejects an API-key request (e.g. a 400 for an
 /// empty or over-length key name, or a 404 revoking someone else's key).
 ///
@@ -175,6 +252,74 @@ class MusicService {
     try {
       await dio.delete<dynamic>(
         '/api/subsonic/api-keys/$id',
+        options: Options(headers: await _getRequestHeaders()),
+      );
+    } on DioException catch (e) {
+      _fail(e);
+    }
+  }
+
+  /// Lists the user's Music Folders with per-folder track counts and scan
+  /// state (`GET /api/music/folders`, contract: `contracts/rest-api.md`).
+  Future<List<MusicFolder>> listFolders() async {
+    try {
+      final response = await dio.get<dynamic>(
+        '/api/music/folders',
+        options: Options(headers: await _getRequestHeaders()),
+      );
+      final data = response.data;
+      if (data is List) return MusicFolder.listFromJson(data);
+      if (data is Map && data['folders'] is List) {
+        return MusicFolder.listFromJson(data['folders'] as List);
+      }
+      return [];
+    } on DioException catch (e) {
+      return _fail(e);
+    }
+  }
+
+  /// Adds a Music Folder in Space terms (`POST /api/music/folders`,
+  /// body `{spaceProviderId, path}`, 201 on success). Indexing starts
+  /// server-side; watch [scanState] via [listFolders] to see it progress.
+  Future<MusicFolder> addFolder(String spaceProviderId, String path) async {
+    try {
+      final response = await dio.post<dynamic>(
+        '/api/music/folders',
+        data: {
+          'spaceProviderId': spaceProviderId,
+          'path': path,
+        },
+        options: Options(headers: await _getRequestHeaders()),
+      );
+      final data = response.data;
+      if (data is Map<String, dynamic>) return MusicFolder.fromJson(data);
+      throw const MusicApiException(500, 'Malformed add-folder response');
+    } on DioException catch (e) {
+      return _fail(e);
+    }
+  }
+
+  /// Removes a Music Folder from the user's configuration (204 on success).
+  /// This deletes no files - the music stays in the Space.
+  Future<void> removeFolder(String id) async {
+    try {
+      await dio.delete<dynamic>(
+        '/api/music/folders/$id',
+        options: Options(headers: await _getRequestHeaders()),
+      );
+    } on DioException catch (e) {
+      _fail(e);
+    }
+  }
+
+  /// Triggers a re-scan of the folder (`POST /api/music/folders/:id/rescan`,
+  /// 202 on success; 409 while one is already running -> [MusicApiException]).
+  /// Runs in the background on the server; callers should re-fetch
+  /// [listFolders] to watch [MusicFolder.scanState].
+  Future<void> rescanFolder(String id) async {
+    try {
+      await dio.post<dynamic>(
+        '/api/music/folders/$id/rescan',
         options: Options(headers: await _getRequestHeaders()),
       );
     } on DioException catch (e) {
