@@ -18,8 +18,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('MusicView tabs', () {
-    testWidgets('render the tab lists from the fake responses',
-        (tester) async {
+    testWidgets('render the tab lists from the fake responses', (tester) async {
       final client = _FakeSubsonicClient((method, params) {
         switch (method) {
           case 'getMusicFolders':
@@ -167,6 +166,13 @@ void main() {
       expect(client.callsOf('search3'), hasLength(2));
       expect(find.text('Double Pendulum'), findsOneWidget);
       expect(find.text('Analytical Engine'), findsNothing);
+
+      // Clearing the field returns to the tabs without another query.
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pumpAndSettle();
+      expect(client.callsOf('search3'), hasLength(2));
+      expect(find.text('Double Pendulum'), findsNothing);
+      expect(find.byType(TabBarView), findsOneWidget);
     });
   });
 
