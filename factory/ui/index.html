@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>factory</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --border: #30363d; --text: #e6edf3;
+    --muted: #8b949e; --accent: #58a6ff;
+    --green: #3fb950; --amber: #d29922; --red: #f85149; --orange: #db6d28;
+    --purple: #bc8cff; --teal: #39c5cf; --gray: #6e7681;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--panel);
+           border-bottom: 1px solid var(--border); padding: 10px 16px;
+           display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: baseline; }
+  header h1 { font-size: 15px; margin: 0; color: var(--accent); }
+  header .meta { color: var(--muted); font-size: 12px; }
+  main { padding: 12px 16px 40px; max-width: 1400px; margin: 0 auto; }
+  section { margin-bottom: 22px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em;
+       color: var(--muted); margin: 0 0 8px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel);
+          border: 1px solid var(--border); border-radius: 6px; }
+  th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border);
+           vertical-align: top; }
+  th { color: var(--muted); font-weight: normal; font-size: 12px;
+       position: sticky; top: 52px; background: var(--panel); }
+  tr:last-child td { border-bottom: none; }
+  tr.active { background: #1c2430; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px;
+           font-size: 12px; border: 1px solid; white-space: nowrap; }
+  .b-pending     { color: var(--gray);   border-color: var(--gray); }
+  .b-planning    { color: var(--accent); border-color: var(--accent); }
+  .b-implementing{ color: var(--amber);  border-color: var(--amber); }
+  .b-reviewing   { color: var(--purple); border-color: var(--purple); }
+  .b-accepting   { color: var(--teal);   border-color: var(--teal); }
+  .b-accepted    { color: var(--green);  border-color: var(--green); }
+  .b-escalated   { color: var(--orange); border-color: var(--orange); }
+  .b-blocked     { color: var(--red);    border-color: var(--red); }
+  .b-failed, .b-aborted { color: var(--red); border-color: var(--red); background: #2d1214; }
+  .b-working     { color: var(--amber);  border-color: var(--amber); }
+  .b-spawned     { color: var(--accent); border-color: var(--accent); }
+  .b-idle        { color: var(--gray);   border-color: var(--gray); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { background: var(--panel); border: 1px solid var(--border);
+          border-radius: 6px; padding: 3px 10px; font-size: 12px; color: var(--muted); }
+  .chip b { color: var(--text); }
+  .title { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .err { color: var(--red); }
+  pre.log { background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+            padding: 10px; overflow-x: auto; font-size: 12px; margin: 0;
+            max-height: 340px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+  .banner { background: #2d1214; border: 1px solid var(--red); color: var(--red);
+            padding: 8px 12px; border-radius: 6px; margin-bottom: 14px; display: none; }
+  .dim { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>factory</h1>
+  <span class="meta" id="meta-home">—</span>
+  <span class="meta" id="meta-updated">—</span>
+  <span class="meta" id="meta-poll">polling 3s</span>
+</header>
+<main>
+  <div class="banner" id="banner"></div>
+  <section id="chips"><div class="chips" id="chips-row"></div></section>
+  <section>
+    <h2>Work packages</h2>
+    <table>
+      <thead><tr><th>WP</th><th>phase</th><th>gen/rev</th><th>title</th><th>branch / integration</th><th>note</th></tr></thead>
+      <tbody id="wps"></tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Agents <span class="sub" id="agents-count"></span></h2>
+    <table>
+      <thead><tr><th>session</th><th>role</th><th>wp</th><th>state</th><th>last activity</th><th>pid</th></tr></thead>
+      <tbody id="agents"></tbody>
+    </table>
+  </section>
+  <section id="incidents-section" style="display:none">
+    <h2>Incidents</h2>
+    <table>
+      <thead><tr><th>time</th><th>kind</th><th>detail</th></tr></thead>
+      <tbody id="incidents"></tbody>
+    </table>
+  </section>
+  <section id="report-section" style="display:none">
+    <h2>Report</h2>
+    <details><summary>REPORT.md</summary><pre class="log" id="report"></pre></details>
+  </section>
+  <section>
+    <h2>Supervisor log <span class="sub">(tail)</span></h2>
+    <pre class="log" id="log"></pre>
+  </section>
+</main>
+<script>
+const ACTIVE = new Set(["planning", "implementing", "reviewing", "accepting", "escalated", "blocked"]);
+const TERMINAL = new Set(["accepted", "aborted", "failed"]);
+const PHASE_ORDER = ["blocked", "escalated", "planning", "implementing", "reviewing", "accepting", "pending", "aborted", "failed", "accepted"];
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => (
+  { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function ago(iso) {
+  if (!iso) return "—";
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 60) return Math.round(s) + "s ago";
+  if (s < 3600) return Math.round(s / 60) + "m ago";
+  if (s < 86400) return Math.round(s / 3600) + "h " + Math.round((s % 3600) / 60) + "m ago";
+  return Math.round(s / 86400) + "d ago";
+}
+
+const badge = (v) => `<span class="badge b-${esc(v)}">${esc(v)}</span>`;
+
+function render(s) {
+  const banner = document.getElementById("banner");
+  document.getElementById("meta-home").textContent = s.home;
+  if (s.error) {
+    banner.style.display = "block";
+    banner.textContent = s.error;
+  } else {
+    banner.style.display = "none";
+  }
+  document.getElementById("meta-updated").textContent =
+    s.registry ? "state updated " + ago(s.registry.updatedAt) : "no state yet";
+
+  const reg = s.registry ?? { wps: {}, agents: {}, incidents: [] };
+  const wps = Object.values(reg.wps);
+  const agents = Object.values(reg.agents);
+
+  // summary chips
+  const counts = {};
+  for (const w of wps) counts[w.phase ?? "pending"] = (counts[w.phase ?? "pending"] ?? 0) + 1;
+  const live = agents.filter((a) => a.state === "working" || a.state === "spawned").length;
+  const chip = (label, n) => `<span class="chip">${label} <b>${n}</b></span>`;
+  document.getElementById("chips-row").innerHTML =
+    chip("total", wps.length) +
+    PHASE_ORDER.filter((p) => counts[p]).map((p) => chip(p, counts[p])).join("") +
+    chip("live agents", live);
+  document.title = (counts.implementing || counts.planning || counts.reviewing || counts.accepting ? "▶ " : "") +
+    `${wps.length - (counts.accepted ?? 0)}/${wps.length} wps — factory`;
+
+  // WP table: active/problem first, then pending, accepted last
+  const rank = (w) => {
+    const p = w.phase ?? "pending";
+    const i = PHASE_ORDER.indexOf(p);
+    return (i < 0 ? 99 : i);
+  };
+  const sorted = [...wps].sort((a, b) => rank(a) - rank(b) || String(a.id).localeCompare(String(b.id)));
+  document.getElementById("wps").innerHTML = sorted.map((w) => {
+    const p = w.phase ?? "pending";
+    const note = w.escalationReason ? `<span class="err">${esc(w.escalationReason)}</span>`
+      : w.error ? `<span class="err">${esc(String(w.error).slice(0, 160))}</span>`
+      : w.lastBugs ? `<span class="sub">${(w.lastBugs ?? []).length} open bug(s)</span>` : "";
+    const active = ACTIVE.has(p) ? " class=\"active\"" : "";
+    return `<tr${active}>
+      <td>${esc(w.id)}</td>
+      <td>${badge(p)}</td>
+      <td class="sub">${w.implGen ?? "-"} / ${w.reviewRound ?? 0}/${w.acceptRound ?? 0}</td>
+      <td class="title" title="${esc(w.title)}">${esc(w.title)}</td>
+      <td class="sub">${esc(w.branch ?? "")}${w.integration ? "<br>" + esc(w.integration) : ""}</td>
+      <td>${note}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="6" class="dim">no work packages yet</td></tr>`;
+
+  // agents: live first, then by last activity
+  const stateRank = (a) => ({ working: 0, spawned: 1, idle: 2 })[a.state] ?? 3;
+  const sortedAgents = [...agents].sort((a, b) =>
+    stateRank(a) - stateRank(b) || String(b.lastActivity ?? "").localeCompare(String(a.lastActivity ?? "")));
+  const shown = sortedAgents.slice(0, 40);
+  document.getElementById("agents-count").textContent =
+    `(${live} live, ${agents.length} total${agents.length > shown.length ? ", showing " + shown.length : ""})`;
+  document.getElementById("agents").innerHTML = shown.map((a) => {
+    const active = a.state === "working" || a.state === "spawned";
+    return `<tr${active ? " class=\"active\"" : ""}>
+      <td title="${esc(a.sessionId)}">${esc(String(a.sessionId).slice(0, 28))}</td>
+      <td>${esc(a.role ?? "?")}</td>
+      <td>${esc(a.wp ?? "—")}</td>
+      <td>${badge(a.state ?? "?")}</td>
+      <td class="sub">${ago(a.lastActivity ?? a.spawnedAt)}</td>
+      <td class="sub">${esc(a.pid ?? "")}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="6" class="dim">no agents yet</td></tr>`;
+
+  // incidents
+  const inc = reg.incidents ?? [];
+  document.getElementById("incidents-section").style.display = inc.length ? "block" : "none";
+  document.getElementById("incidents").innerHTML = inc.slice(-15).reverse().map((i) => {
+    const detail = Object.fromEntries(Object.entries(i).filter(([k]) => !["ts", "kind"].includes(k)));
+    const cls = i.kind === "merge_conflict" || i.kind === "pipeline_error" ? "err" : "sub";
+    return `<tr><td class="sub">${esc(i.ts)}</td><td>${badge(i.kind)}</td><td class="${cls}">${esc(JSON.stringify(detail))}</td></tr>`;
+  }).join("");
+
+  // report
+  const rep = document.getElementById("report-section");
+  rep.style.display = s.report ? "block" : "none";
+  if (s.report) document.getElementById("report").textContent = s.report;
+
+  // log tail (preserve scroll position unless already at bottom)
+  const logEl = document.getElementById("log");
+  const atBottom = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 30;
+  logEl.textContent = (s.log ?? []).join("\n");
+  if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+}
+
+let fails = 0;
+async function tick() {
+  try {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    render(await r.json());
+    fails = 0;
+    document.getElementById("meta-poll").textContent = "polling 3s";
+  } catch (e) {
+    fails++;
+    document.getElementById("meta-poll").textContent = "poll failed: " + e.message;
+  }
+}
+setInterval(tick, 3000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+tick();
+</script>
+</body>
+</html>
