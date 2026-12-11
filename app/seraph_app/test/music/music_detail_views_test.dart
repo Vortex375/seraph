@@ -54,7 +54,9 @@ void main() {
       });
 
       await tester.pumpWidget(
-        MaterialApp(home: ArtistDetailView(artistId: 'ar-1', client: client)),
+        MaterialApp(
+          home: ArtistDetailView(artistId: 'ar-1', client: client),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -63,8 +65,9 @@ void main() {
       expect(find.text('Album Two'), findsOneWidget);
     });
 
-    testWidgets('play-all hands over every album song, flattened in order',
-        (tester) async {
+    testWidgets('play-all hands over every album song, flattened in order', (
+      tester,
+    ) async {
       final playedAll = <List<TrackChild>>[];
       final client = _artistClient();
 
@@ -87,13 +90,16 @@ void main() {
   });
 
   group('AlbumDetailView', () {
-    testWidgets('renders tracks in server order and shows the cover',
-        (tester) async {
+    testWidgets('renders tracks in server order and shows the cover', (
+      tester,
+    ) async {
       final adapter = _CoverArtAdapter();
       final client = _albumClient(dio: Dio()..httpClientAdapter = adapter);
 
       await tester.pumpWidget(
-        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+        MaterialApp(
+          home: AlbumDetailView(albumId: 'al-1', client: client),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -111,8 +117,9 @@ void main() {
       expect(find.byType(Image), findsOneWidget);
     });
 
-    testWidgets('play actions invoke the callbacks with right tracks/index',
-        (tester) async {
+    testWidgets('play actions invoke the callbacks with right tracks/index', (
+      tester,
+    ) async {
       final playedAll = <List<TrackChild>>[];
       final played = <(List<TrackChild>, int)>[];
       final nextUp = <TrackChild>[];
@@ -147,12 +154,15 @@ void main() {
       expect(nextUp.single.id, 't2');
     });
 
-    testWidgets('star toggle calls star then unstar and flips the icon',
-        (tester) async {
+    testWidgets('star toggle calls star then unstar and flips the icon', (
+      tester,
+    ) async {
       final client = _albumClient();
 
       await tester.pumpWidget(
-        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+        MaterialApp(
+          home: AlbumDetailView(albumId: 'al-1', client: client),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -172,13 +182,119 @@ void main() {
     });
   });
 
+  group('Add to playlist', () {
+    testWidgets('the album page adds the whole album with albumId', (
+      tester,
+    ) async {
+      final client = _addToListClient();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AlbumDetailView(albumId: 'al-1', client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The app bar action (track rows have their own further down).
+      final appBarAdd = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byTooltip('Add to playlist'),
+      );
+      await tester.tap(appBarAdd);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Morning Mix'));
+      await tester.pumpAndSettle();
+
+      final updates = [
+        for (var i = 0; i < client.calls.length; i++)
+          if (client.calls[i] == 'updatePlaylist') client.callParams[i],
+      ];
+      expect(updates, [
+        {'id': 'pl-1', 'albumId': 'al-1'},
+      ]);
+      expect(find.text('Added to "Morning Mix"'), findsOneWidget);
+    });
+
+    testWidgets('a track row adds the track with songId', (tester) async {
+      final client = _addToListClient();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AlbumDetailView(albumId: 'al-1', client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The 'Second' track row's own action button.
+      final secondRow = find.ancestor(
+        of: find.text('Second'),
+        matching: find.byType(ListTile),
+      );
+      await tester.tap(find.descendant(
+        of: secondRow,
+        matching: find.byTooltip('Add to playlist'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Morning Mix'));
+      await tester.pumpAndSettle();
+
+      final updates = [
+        for (var i = 0; i < client.calls.length; i++)
+          if (client.calls[i] == 'updatePlaylist') client.callParams[i],
+      ];
+      expect(updates, [
+        {'id': 'pl-1', 'songId': 't2'},
+      ]);
+    });
+
+    testWidgets('the New playlist option creates before adding', (
+      tester,
+    ) async {
+      final client = _addToListClient();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AlbumDetailView(albumId: 'al-1', client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byTooltip('Add to playlist'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('New playlist\u2026'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Mix');
+      await tester.tap(find.text('Create'));
+      await tester.pumpAndSettle();
+
+      expect(client.callParams[client.calls.indexOf('createPlaylist')], {
+        'name': 'Mix',
+      });
+      final updates = [
+        for (var i = 0; i < client.calls.length; i++)
+          if (client.calls[i] == 'updatePlaylist') client.callParams[i],
+      ];
+      expect(updates, [
+        {'id': 'pl-new', 'albumId': 'al-1'},
+      ]);
+    });
+  });
+
   group('FolderDetailView', () {
     testWidgets('tapping a directory row loads its children', (tester) async {
       final client = _folderClient();
 
       await tester.pumpWidget(
         MaterialApp(
-            home: FolderDetailView(directoryId: 'root', client: client)),
+          home: FolderDetailView(directoryId: 'root', client: client),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -198,8 +314,9 @@ void main() {
       expect(find.text('Alpha'), findsOneWidget);
     });
 
-    testWidgets('play actions use the folder audio tracks in order',
-        (tester) async {
+    testWidgets('play actions use the folder audio tracks in order', (
+      tester,
+    ) async {
       final playedAll = <List<TrackChild>>[];
       final played = <(List<TrackChild>, int)>[];
       final nextUp = <TrackChild>[];
@@ -235,14 +352,17 @@ void main() {
   });
 
   group('error handling', () {
-    testWidgets('a SubsonicException renders an error state, not a crash',
-        (tester) async {
+    testWidgets('a SubsonicException renders an error state, not a crash', (
+      tester,
+    ) async {
       final client = _FakeSubsonicClient((method, params) {
         throw const SubsonicException(70, "Couldn't find album");
       });
 
       await tester.pumpWidget(
-        MaterialApp(home: AlbumDetailView(albumId: 'missing', client: client)),
+        MaterialApp(
+          home: AlbumDetailView(albumId: 'missing', client: client),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -274,38 +394,36 @@ _FakeSubsonicClient _artistClient() => _FakeSubsonicClient((method, params) {
       });
     });
 
-_FakeSubsonicClient _albumClient({Dio? dio}) => _FakeSubsonicClient(
-      (method, params) {
-        if (method != 'getAlbum') {
-          // star/unstar and anything else: a plain ok reply.
-          return _ok({});
-        }
-        expect(params, {'id': 'al-1'});
-        return _ok({
-          'album': {
-            'id': 'al-1',
-            'name': 'Greatest',
-            'artist': 'Ada Lovelace',
-            'year': 1999,
-            'songCount': 3,
-            'duration': 400,
-            'coverArt': 'cover-1',
-            'song': [
-              {
-                'id': 't1',
-                'title': 'First',
-                'track': 1,
-                'duration': 100,
-                'artist': 'Ada Lovelace',
-              },
-              {'id': 't2', 'title': 'Second', 'track': 2},
-              {'id': 't3', 'title': 'Third', 'track': 3},
-            ],
-          },
-        });
-      },
-      dio: dio,
-    );
+_FakeSubsonicClient _albumClient({Dio? dio}) =>
+    _FakeSubsonicClient((method, params) {
+      if (method != 'getAlbum') {
+        // star/unstar and anything else: a plain ok reply.
+        return _ok({});
+      }
+      expect(params, {'id': 'al-1'});
+      return _ok({
+        'album': {
+          'id': 'al-1',
+          'name': 'Greatest',
+          'artist': 'Ada Lovelace',
+          'year': 1999,
+          'songCount': 3,
+          'duration': 400,
+          'coverArt': 'cover-1',
+          'song': [
+            {
+              'id': 't1',
+              'title': 'First',
+              'track': 1,
+              'duration': 100,
+              'artist': 'Ada Lovelace',
+            },
+            {'id': 't2', 'title': 'Second', 'track': 2},
+            {'id': 't3', 'title': 'Third', 'track': 3},
+          ],
+        },
+      });
+    }, dio: dio);
 
 _FakeSubsonicClient _folderClient() => _FakeSubsonicClient((method, params) {
       expect(method, 'getMusicDirectory');
@@ -338,6 +456,55 @@ _FakeSubsonicClient _folderClient() => _FakeSubsonicClient((method, params) {
       }
     });
 
+// --- fixtures (playlist) ------------------------------------------------------
+
+/// An album client that also answers the playlist calls of the
+/// Add-to-playlist sheet and flow.
+_FakeSubsonicClient _addToListClient() => _FakeSubsonicClient((method, params) {
+      switch (method) {
+        case 'getPlaylists':
+          return _ok({
+            'playlists': {
+              'playlist': [
+                {'id': 'pl-1', 'name': 'Morning Mix', 'songCount': 5},
+              ],
+            },
+          });
+        case 'createPlaylist':
+          return _ok({
+            'playlist': {'id': 'pl-new', 'name': '${params?['name']}'},
+          });
+        case 'updatePlaylist':
+          return _ok({});
+        default:
+          return _albumResponder(method, params);
+      }
+    });
+
+Map<String, dynamic> _albumResponder(
+  String method,
+  Map<String, dynamic>? params,
+) {
+  if (method != 'getAlbum') {
+    // star/unstar and anything else: a plain ok reply.
+    return _ok({});
+  }
+  expect(params, {'id': 'al-1'});
+  return _ok({
+    'album': {
+      'id': 'al-1',
+      'name': 'Greatest',
+      'artist': 'Ada Lovelace',
+      'songCount': 3,
+      'song': [
+        {'id': 't1', 'title': 'First', 'track': 1},
+        {'id': 't2', 'title': 'Second', 'track': 2},
+        {'id': 't3', 'title': 'Third', 'track': 3},
+      ],
+    },
+  });
+}
+
 // --- fakes ------------------------------------------------------------------
 
 /// A [SubsonicClient] whose `call` is answered by [responder] and recorded;
@@ -351,7 +518,9 @@ class _FakeSubsonicClient extends SubsonicClient {
         );
 
   final Map<String, dynamic> Function(
-      String method, Map<String, dynamic>? params) _responder;
+    String method,
+    Map<String, dynamic>? params,
+  ) _responder;
 
   /// Every `call` method name, in order.
   final List<String> calls = [];
@@ -414,10 +583,7 @@ class _FakeSettingsController implements SettingsController {
 /// Fakes just enough of [LoginController] for the `AuthHeaders` extension to
 /// hand out a Bearer header, mirroring `test/music/subsonic_client_test.dart`.
 class _FakeLoginController extends GetxController implements LoginController {
-  _FakeLoginController()
-      : _currentUser = Rx<OidcUser?>(
-          _FakeUser('token-abc'),
-        );
+  _FakeLoginController() : _currentUser = Rx<OidcUser?>(_FakeUser('token-abc'));
 
   final Rx<OidcUser?> _currentUser;
   final Rx<bool> _isInitialized = true.obs;

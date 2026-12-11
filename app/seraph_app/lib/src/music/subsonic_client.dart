@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
+import 'package:seraph_app/src/music/music_models.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 
 /// The Subsonic API version requested from the server.
@@ -94,6 +95,57 @@ class SubsonicClient {
     }
 
     return Map<String, dynamic>.from(envelope);
+  }
+
+  /// The caller's playlists (`getPlaylists`), newest first, as [Playlist]
+  /// models (without entries; use [getPlaylist] for those).
+  Future<List<Playlist>> getPlaylists() async {
+    final result = await call('getPlaylists');
+    return SubsonicEnvelope.fromJson(result).playlists;
+  }
+
+  /// One playlist with its entries (`getPlaylist`); null when the server
+  /// sent no `playlist` object.
+  Future<Playlist?> getPlaylist(String id) async {
+    final result = await call('getPlaylist', {'id': id});
+    return SubsonicEnvelope.fromJson(result).playlist;
+  }
+
+  /// Creates a new playlist named [name] (`createPlaylist`) and returns the
+  /// playlist the server echoed back.
+  ///
+  /// Throws a [StateError] when a successful response carries no `playlist`,
+  /// since callers need the new playlist's id to add entries to it.
+  Future<Playlist> createPlaylist(String name) async {
+    final result = await call('createPlaylist', {'name': name});
+    final playlist = SubsonicEnvelope.fromJson(result).playlist;
+    if (playlist == null) {
+      throw StateError('createPlaylist returned no playlist');
+    }
+    return playlist;
+  }
+
+  /// Updates a playlist (`updatePlaylist`), one operation per call:
+  /// add [songId] or [albumId], or remove the entry [songIdToRemove].
+  ///
+  /// Exactly one of [songId], [albumId] and [songIdToRemove] should be given
+  /// per call; the server treats them as separate operations.
+  Future<void> updatePlaylist({
+    required String id,
+    String? songId,
+    String? albumId,
+    String? songIdToRemove,
+  }) async {
+    final params = <String, dynamic>{'id': id};
+    if (songId != null) params['songId'] = songId;
+    if (albumId != null) params['albumId'] = albumId;
+    if (songIdToRemove != null) params['songIdToRemove'] = songIdToRemove;
+    await call('updatePlaylist', params);
+  }
+
+  /// Deletes the playlist [id] (`deletePlaylist`).
+  Future<void> deletePlaylist(String id) async {
+    await call('deletePlaylist', {'id': id});
   }
 
   /// URL of a cover-art image for [id], to be fetched with a header-carrying
