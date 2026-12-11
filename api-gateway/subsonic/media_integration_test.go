@@ -58,6 +58,19 @@ func thumbName(width, height int) string {
 	return fmt.Sprintf("thumb-%d-%d.jpg", width, height)
 }
 
+// audioPath is the physical file behind the seeded song id; audioContent is
+// its deterministic content. The file is larger than 2000 bytes so byte-range
+// assertions (bytes=1000-1999) are meaningful.
+const audioPath = "audio/track-4096.mp3"
+
+func audioContent() []byte {
+	content := make([]byte, 4096)
+	for i := range content {
+		content[i] = byte((i * 7) % 251)
+	}
+	return content
+}
+
 type mediaRig struct {
 	engine *gin.Engine
 	nc     *nats.Conn
@@ -96,6 +109,8 @@ func newMediaRig(t *testing.T) *mediaRig {
 	tmpDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, thumbName(thumbnailer.DefaultWarmSize, thumbnailer.DefaultWarmSize)), []byte("jpeg-512-bytes"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, thumbName(300, 300)), []byte("jpeg-300-bytes"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "audio"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, audioPath), audioContent(), 0o644))
 
 	provider, err := fileprovider.NewFileProviderServer(fileprovider.ServerParams{
 		Nc:      nc,
@@ -157,6 +172,27 @@ func newMediaRig(t *testing.T) *mediaRig {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = thumbSub.Unsubscribe() })
 
+	// Stub seraph.music.subsonic exactly like the real music service's
+	// dispatch: a method the service does not register itself is reported as
+	// unsupported (error 0, "<method> is not supported by Seraph", FR-014).
+	// Today stream/download are still forwarded by the gateway and land here;
+	// once they are served by the gateway itself (T073) they never hit this
+	// stub.
+	subsonicSub, err := nc.Subscribe(music.MusicSubsonicTopic, func(msg *nats.Msg) {
+		req := music.MusicSubsonicRequest{}
+		require.NoError(t, json.Unmarshal(msg.Data, &req))
+
+		res := music.MusicSubsonicResponse{
+			Error: &spec.Error{Code: 0, Message: req.Method + " is not supported by Seraph"},
+			Body:  json.RawMessage("{}"),
+		}
+		data, err := json.Marshal(&res)
+		require.NoError(t, err)
+		require.NoError(t, msg.Respond(data))
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = subsonicSub.Unsubscribe() })
+
 	result := New(Params{Log: logger, Nc: nc, Auth: fakeAuth{userId: "user-42"}})
 	engine := gin.New()
 	result.Handler.Setup(engine, engine.Group("/api"), engine.Group("/public-api"))
@@ -176,11 +212,35 @@ func (r *mediaRig) setResolve(res func(music.MusicResolveRequest) music.MusicRes
 	r.resolve = res
 }
 
-func (r *mediaRig) get(t *testing.T, query string) *httptest.ResponseRecorder {
+// get performs one authenticated GET against /subsonic/rest/<method>. The
+// method is arbitrary so both the cover-art and the stream/download tests
+// share this rig.
+func (r *mediaRig) get(t *testing.T, method, query string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	r.engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/subsonic/rest/getCoverArt?"+query, nil))
+	target := "/subsonic/rest/" + method
+	if query != "" {
+		target += "?" + query
+	}
+	r.engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
 	return rec
+}
+
+// seedAudioResolve makes the resolve stub answer every request with the
+// seeded audio file (kind "file", mime audio/mpeg, size and modTime from the
+// response model), the verdict the stream/download tests need.
+func (r *mediaRig) seedAudioResolve() {
+	content := audioContent()
+	r.setResolve(func(music.MusicResolveRequest) music.MusicResolveResponse {
+		return music.MusicResolveResponse{
+			Kind:       music.MusicResolveKindFile,
+			ProviderId: mediaProviderID,
+			Path:       audioPath,
+			Mime:       "audio/mpeg",
+			Size:       int64(len(content)),
+			ModTime:    1735689600000,
+		}
+	})
 }
 
 // TestGetCoverArtServesRenderedCoverArt is the happy path: a resolvable,
@@ -190,7 +250,7 @@ func TestGetCoverArtServesRenderedCoverArt(t *testing.T) {
 
 	// Credential parameters must never steer the resolve: the userId comes
 	// from the authenticated session only.
-	rec := r.get(t, "v=1.16.1&c=DSub&id=song-1&u=someone&p=secret&t=token&s=abc&apiKey=key")
+	rec := r.get(t, "getCoverArt", "v=1.16.1&c=DSub&id=song-1&u=someone&p=secret&t=token&s=abc&apiKey=key")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "max-age=604800", rec.Header().Get("Cache-Control"))
 	assert.Equal(t, thumbnailer.ContentType, rec.Header().Get("Content-Type"))
@@ -211,7 +271,7 @@ func TestGetCoverArtServesRenderedCoverArt(t *testing.T) {
 
 	// The .view suffix behaves like everywhere else; the happy path still
 	// serves bytes.
-	rec = r.get(t, "v=1.16.1&id=song-1.view")
+	rec = r.get(t, "getCoverArt", "v=1.16.1&id=song-1.view")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "jpeg-512-bytes", rec.Body.String())
 }
@@ -222,12 +282,12 @@ func TestGetCoverArtServesRenderedCoverArt(t *testing.T) {
 func TestGetCoverArtSizeHonouredAndDefault(t *testing.T) {
 	r := newMediaRig(t)
 
-	rec := r.get(t, "v=1.16.1&id=album-1&size=300")
+	rec := r.get(t, "getCoverArt", "v=1.16.1&id=album-1&size=300")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "jpeg-300-bytes", rec.Body.String())
 
 	// Unparseable size: the 512 default, not an error.
-	rec = r.get(t, "v=1.16.1&id=album-1&size=abc")
+	rec = r.get(t, "getCoverArt", "v=1.16.1&id=album-1&size=abc")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "jpeg-512-bytes", rec.Body.String())
 
@@ -243,7 +303,7 @@ func TestGetCoverArtSizeHonouredAndDefault(t *testing.T) {
 func TestGetCoverArtKindNoneGivesErrorEnvelope(t *testing.T) {
 	r := newMediaRig(t)
 
-	rec := r.get(t, "v=1.16.1&id=album-1&kind=none")
+	rec := r.get(t, "getCoverArt", "v=1.16.1&id=album-1&kind=none")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	env := decodeXML(t, rec.Body.String())
 	assert.Equal(t, "failed", env.Status)
@@ -254,7 +314,7 @@ func TestGetCoverArtKindNoneGivesErrorEnvelope(t *testing.T) {
 	assert.Empty(t, thumbCalls, "no thumbnail is rendered when the client asks for none")
 
 	// In the requested JSON format too.
-	rec = r.get(t, "v=1.16.1&id=album-1&kind=none&f=json")
+	rec = r.get(t, "getCoverArt", "v=1.16.1&id=album-1&kind=none&f=json")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	resp := decodeJSON(t, rec.Body.String())["subsonic-response"].(map[string]any)
 	assert.Equal(t, "failed", resp["status"])
@@ -272,7 +332,7 @@ func TestGetCoverArtForeignIdGivesError70(t *testing.T) {
 		}
 	})
 
-	rec := r.get(t, "v=1.16.1&id=foreign-1")
+	rec := r.get(t, "getCoverArt", "v=1.16.1&id=foreign-1")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	env := decodeXML(t, rec.Body.String())
 	assert.Equal(t, "failed", env.Status)
@@ -292,7 +352,7 @@ func TestGetCoverArtForeignIdGivesError70(t *testing.T) {
 	r2.setResolve(func(music.MusicResolveRequest) music.MusicResolveResponse {
 		return music.MusicResolveResponse{Kind: music.MusicResolveKindNone}
 	})
-	rec = r2.get(t, "v=1.16.1&id=song-without-art")
+	rec = r2.get(t, "getCoverArt", "v=1.16.1&id=song-without-art")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	env = decodeXML(t, rec.Body.String())
 	assert.Equal(t, "failed", env.Status)
@@ -304,7 +364,7 @@ func TestGetCoverArtForeignIdGivesError70(t *testing.T) {
 func TestGetCoverArtMissingIdGivesError10(t *testing.T) {
 	r := newMediaRig(t)
 
-	rec := r.get(t, "v=1.16.1&c=DSub")
+	rec := r.get(t, "getCoverArt", "v=1.16.1&c=DSub")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	env := decodeXML(t, rec.Body.String())
 	assert.Equal(t, "failed", env.Status)
@@ -316,7 +376,7 @@ func TestGetCoverArtMissingIdGivesError10(t *testing.T) {
 	assert.Empty(t, thumbCalls)
 
 	// In the requested JSON format too.
-	rec = r.get(t, "v=1.16.1&c=DSub&f=json")
+	rec = r.get(t, "getCoverArt", "v=1.16.1&c=DSub&f=json")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	resp := decodeJSON(t, rec.Body.String())["subsonic-response"].(map[string]any)
 	assert.Equal(t, "failed", resp["status"])
@@ -350,4 +410,144 @@ func TestGetCoverArtRequiresAuth(t *testing.T) {
 	assert.Equal(t, "failed", env.Status)
 	require.NotNil(t, env.Error)
 	assert.Equal(t, 40, env.Error.Code)
+}
+
+// ---------------------------------------------------------------------------
+// User Story 2: stream and download (R8, FR-012, FR-015).
+// ---------------------------------------------------------------------------
+
+// TestStreamRangeReturns206 is the happy path for HTTP Range streaming
+// (FR-012): "Range: bytes=1000-1999" is answered with HTTP 206, exactly the
+// requested 1000 bytes of the source file, and a Content-Range header. The
+// resolve runs under the authenticated user (never the client's u/p/t/s
+// parameters) with purpose "audio".
+func TestStreamRangeReturns206(t *testing.T) {
+	r := newMediaRig(t)
+	r.seedAudioResolve()
+	content := audioContent()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/subsonic/rest/stream?v=1.16.1&c=DSub&id=song-1&u=someone&p=secret&t=token&s=abc&apiKey=key", nil)
+	req.Header.Set("Range", "bytes=1000-1999")
+	r.engine.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusPartialContent, rec.Code, rec.Body.String())
+	assert.Len(t, rec.Body.Bytes(), 1000)
+	assert.Equal(t, content[1000:2000], rec.Body.Bytes())
+	assert.Equal(t, fmt.Sprintf("bytes 1000-1999/%d", len(content)), rec.Header().Get("Content-Range"))
+	assert.Contains(t, rec.Header().Get("Content-Type"), "audio/mpeg")
+
+	resolveCalls, _ := r.calls()
+	require.Len(t, resolveCalls, 1)
+	assert.Equal(t, "user-42", resolveCalls[0].UserId)
+	assert.Equal(t, "song-1", resolveCalls[0].Id)
+	assert.Equal(t, music.MusicResolvePurposeAudio, resolveCalls[0].Purpose)
+
+	// The .view suffix reaches the same handler; Range still applies.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/subsonic/rest/stream.view?v=1.16.1&id=song-1", nil)
+	req.Header.Set("Range", "bytes=0-99")
+	r.engine.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusPartialContent, rec.Code, rec.Body.String())
+	assert.Equal(t, content[:100], rec.Body.Bytes())
+}
+
+// TestDownloadReturnsFullFile: download serves the complete original file
+// bytes with HTTP 200 and the mime from the resolve response.
+func TestDownloadReturnsFullFile(t *testing.T) {
+	r := newMediaRig(t)
+	r.seedAudioResolve()
+
+	rec := r.get(t, "download", "v=1.16.1&c=DSub&id=song-1&u=someone&p=secret&t=token&s=abc&apiKey=key")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, audioContent(), rec.Body.Bytes())
+	assert.Contains(t, rec.Header().Get("Content-Type"), "audio/mpeg")
+
+	resolveCalls, _ := r.calls()
+	require.Len(t, resolveCalls, 1)
+	assert.Equal(t, "user-42", resolveCalls[0].UserId)
+	assert.Equal(t, "song-1", resolveCalls[0].Id)
+	assert.Equal(t, music.MusicResolvePurposeAudio, resolveCalls[0].Purpose)
+
+	// The .view suffix behaves like everywhere else.
+	rec = r.get(t, "download.view", "v=1.16.1&id=song-1")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, audioContent(), rec.Body.Bytes())
+}
+
+// TestStreamIgnoresMaxBitRateAndFormat is FR-015: maxBitRate and format are
+// ignored - the original bytes come back unchanged, with no transcoding
+// performed or advertised.
+func TestStreamIgnoresMaxBitRateAndFormat(t *testing.T) {
+	r := newMediaRig(t)
+	r.seedAudioResolve()
+
+	rec := r.get(t, "stream", "v=1.16.1&id=song-1&maxBitRate=64&format=mp3")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, audioContent(), rec.Body.Bytes())
+
+	rec = r.get(t, "download", "v=1.16.1&id=song-1&maxBitRate=320&format=flc")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, audioContent(), rec.Body.Bytes())
+}
+
+// TestStreamForeignIdGivesError70: a resolve error (foreign or invisible id)
+// is surfaced as a Subsonic error envelope with HTTP 200 and zero audio
+// bytes, on both byte endpoints.
+func TestStreamForeignIdGivesError70(t *testing.T) {
+	r := newMediaRig(t)
+	r.setResolve(func(music.MusicResolveRequest) music.MusicResolveResponse {
+		return music.MusicResolveResponse{
+			Error: &spec.Error{Code: 70, Message: "the requested data was not found"},
+		}
+	})
+
+	rec := r.get(t, "stream", "v=1.16.1&id=foreign-1")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env := decodeXML(t, rec.Body.String())
+	assert.Equal(t, "failed", env.Status)
+	require.NotNil(t, env.Error)
+	assert.Equal(t, 70, env.Error.Code)
+	assert.Equal(t, "the requested data was not found", env.Error.Message)
+	assert.NotContains(t, string(rec.Body.Bytes()), string(audioContent()), "no audio bytes are served on failure")
+
+	resolveCalls, _ := r.calls()
+	require.Len(t, resolveCalls, 1)
+	assert.Equal(t, "foreign-1", resolveCalls[0].Id)
+	assert.Equal(t, music.MusicResolvePurposeAudio, resolveCalls[0].Purpose)
+
+	// download fails the same way: HTTP 200 + failed envelope, no bytes.
+	rec = r.get(t, "download", "v=1.16.1&id=foreign-1")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env = decodeXML(t, rec.Body.String())
+	assert.Equal(t, "failed", env.Status)
+	require.NotNil(t, env.Error)
+	assert.Equal(t, 70, env.Error.Code)
+	assert.NotContains(t, string(rec.Body.Bytes()), string(audioContent()))
+}
+
+// TestStreamMissingIdGivesError10: without an id nothing is resolved and the
+// required-parameter error is returned.
+func TestStreamMissingIdGivesError10(t *testing.T) {
+	r := newMediaRig(t)
+
+	rec := r.get(t, "stream", "v=1.16.1&c=DSub")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env := decodeXML(t, rec.Body.String())
+	assert.Equal(t, "failed", env.Status)
+	require.NotNil(t, env.Error)
+	assert.Equal(t, 10, env.Error.Code)
+
+	resolveCalls, _ := r.calls()
+	assert.Empty(t, resolveCalls, "no resolve runs without an id")
+
+	rec = r.get(t, "download", "v=1.16.1&c=DSub")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env = decodeXML(t, rec.Body.String())
+	assert.Equal(t, "failed", env.Status)
+	require.NotNil(t, env.Error)
+	assert.Equal(t, 10, env.Error.Code)
+
+	resolveCalls, _ = r.calls()
+	assert.Empty(t, resolveCalls)
 }
