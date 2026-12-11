@@ -284,3 +284,283 @@ func TestResolveCoverForeignIdIsNotFound(t *testing.T) {
 	require.NotNil(t, res.Error)
 	require.Equal(t, 70, res.Error.Code)
 }
+
+// The tests below extend T043 with the cases the cover-art tests do not
+// cover (added by the T048 implementor, written red-first against the
+// placeholder like the rest of this file): purpose "audio" on a visible
+// track, cover resolution of an "ar-" artist id via its first album, and
+// the malformed-id / unknown-purpose error surface.
+
+// requireResolveNotFound asserts the response is the plain "not found or
+// not visible" error of the resolve contract: Subsonic error 70 - never 50,
+// which would confirm the id exists - with no file reported.
+func requireResolveNotFound(t *testing.T, res *music.MusicResolveResponse) {
+	t.Helper()
+
+	require.NotNil(t, res.Error, "expected a resolve error, got kind %q", res.Kind)
+	require.Equal(t, 70, res.Error.Code,
+		"expected error 70 (not found / not visible, never 50), got code %d", res.Error.Code)
+	require.Empty(t, res.ProviderId, "an error response must carry no providerId")
+	require.Empty(t, res.Path, "an error response must carry no path")
+	require.Equal(t, music.MusicResolveKindNone, res.Kind,
+		"an error response must carry no file")
+}
+
+// seedResolveCustomTrack inserts a Track document with full control over
+// the fields the resolver selects on. The seedResolveTrack above fixes the
+// ArtistId and leaves Year/Disc at their zero values, which the
+// artist-cover tests need to vary.
+type resolveCustomTrackSeed struct {
+	id         bson.ObjectID
+	providerId string
+	filePath   string
+	mime       string
+	size       int64
+	modTime    int64
+	hasPicture bool
+	albumId    string
+	artistId   string
+	year       int
+	disc       int
+	track      int
+}
+
+func seedResolveCustomTrack(t *testing.T, db *mongo.Database, s resolveCustomTrackSeed) {
+	t.Helper()
+
+	_, err := db.Collection("tracks").InsertOne(context.Background(), bson.M{
+		"_id":        s.id,
+		"providerId": s.providerId,
+		"path":       s.filePath,
+		"dir":        path.Dir(s.filePath),
+		"size":       s.size,
+		"modTime":    s.modTime,
+		"mime":       s.mime,
+		"suffix":     "mp3",
+		"title":      s.id.Hex(),
+		"hasPicture": s.hasPicture,
+		"albumId":    s.albumId,
+		"artistId":   s.artistId,
+		"year":       s.year,
+		"disc":       s.disc,
+		"track":      s.track,
+		"createdAt":  s.modTime,
+	})
+	require.NoError(t, err)
+}
+
+// TestResolveAudioReturnsVisibleTrackFile covers purpose "audio" on a
+// visible track: the response names the track's PHYSICAL file with its
+// mime, size and modTime (contracts/music-nats.md: the gateway opens the
+// file through the File Provider and serves it).
+func TestResolveAudioReturnsVisibleTrackFile(t *testing.T) {
+	requireIntegration(t)
+
+	songId := bson.NewObjectID()
+	physicalPath := "/mounted/music/albums/audio/song.flac"
+	const modTime = int64(1700000000000)
+	const size = int64(4321)
+
+	nc, _ := startResolveProvider(t, map[string][]string{"pino": {"music"}}, func(db *mongo.Database) {
+		seedResolveFolder(t, db, "pino", "music", "/albums")
+		seedResolveCustomTrack(t, db, resolveCustomTrackSeed{
+			id:         songId,
+			providerId: "physical-music",
+			filePath:   physicalPath,
+			mime:       "audio/flac",
+			size:       size,
+			modTime:    modTime,
+			albumId:    "al-000000000000000000e5",
+			artistId:   "ar-000000000000000000f5",
+			year:       2020,
+			disc:       1,
+			track:      1,
+		})
+	})
+
+	res := resolveCall(t, nc, "pino", songId.Hex(), music.MusicResolvePurposeAudio)
+
+	require.Nil(t, res.Error, "audio resolve must succeed, got %+v", res.Error)
+	require.Equal(t, music.MusicResolveKindFile, res.Kind)
+	require.Equal(t, "physical-music", res.ProviderId)
+	require.Equal(t, physicalPath, res.Path)
+	require.Equal(t, "audio/flac", res.Mime)
+	require.Equal(t, size, res.Size)
+	require.Equal(t, modTime, res.ModTime)
+}
+
+// TestResolveAudioForeignOrUnknownIdIsNotFound covers purpose "audio" on
+// ids that are not visible or never existed: a foreign user's song id, a
+// song id that never existed, an album id (audio resolves songs only) and
+// a tombstoned track - all plain error 70, the foreign one
+// indistinguishable from the missing one.
+func TestResolveAudioForeignOrUnknownIdIsNotFound(t *testing.T) {
+	requireIntegration(t)
+
+	var foreignId, deadId bson.ObjectID
+
+	nc, _ := startResolveProvider(t, map[string][]string{"pino": {"music"}}, func(db *mongo.Database) {
+		seedResolveFolder(t, db, "pino", "music", "/albums")
+		// Another user's folder and their track: not visible to pino.
+		seedResolveFolder(t, db, "other", "other", "/secret")
+		foreignId = bson.NewObjectID()
+		seedResolveCustomTrack(t, db, resolveCustomTrackSeed{
+			id:         foreignId,
+			providerId: "physical-other",
+			filePath:   "/mounted/other/secret/song.mp3",
+			mime:       "audio/mpeg",
+			size:       1,
+			modTime:    1700000000000,
+			albumId:    "al-000000000000000000a6",
+			artistId:   "ar-000000000000000000b6",
+		})
+		// A tombstoned track under pino's own folder: deleted tracks are
+		// never visible (data-model Visibility rule).
+		deadId = bson.NewObjectID()
+		_, err := db.Collection("tracks").InsertOne(context.Background(), bson.M{
+			"_id":        deadId,
+			"providerId": "physical-music",
+			"path":       "/mounted/music/albums/dead/song.mp3",
+			"dir":        "/mounted/music/albums/dead",
+			"size":       1,
+			"modTime":    1700000000000,
+			"mime":       "audio/mpeg",
+			"deleted":    true,
+			"deletedAt":  time.Now().UnixMilli(),
+		})
+		require.NoError(t, err)
+	})
+
+	// The album id of pino's world is not a song: audio resolves songs only.
+	requireResolveNotFound(t, resolveCall(t, nc, "pino", "al-000000000000000000e5", music.MusicResolvePurposeAudio))
+
+	// A tombstoned track under the caller's own folder: plain 70.
+	requireResolveNotFound(t, resolveCall(t, nc, "pino", deadId.Hex(), music.MusicResolvePurposeAudio))
+
+	// A foreign song id: plain 70 ...
+	foreign := resolveCall(t, nc, "pino", foreignId.Hex(), music.MusicResolvePurposeAudio)
+	requireResolveNotFound(t, foreign)
+
+	// ... indistinguishable from a song id that never existed.
+	missing := resolveCall(t, nc, "pino", "ffffffffffffffffffffffff", music.MusicResolvePurposeAudio)
+	requireResolveNotFound(t, missing)
+	require.Equal(t, foreign.Error.Code, missing.Error.Code,
+		"a foreign id and a missing id must not be distinguishable")
+}
+
+// TestResolveCoverArtistUsesFirstAlbumCover covers the "ar-" artist id:
+// the cover is the FIRST album's cover (lowest year among the artist's
+// visible albums, ties broken by albumId - data-model Derived views:
+// "Artist: coverArt = artistId (first album's cover)"), NOT the newest
+// album that happens to carry embedded art.
+func TestResolveCoverArtistUsesFirstAlbumCover(t *testing.T) {
+	requireIntegration(t)
+
+	nc, _ := startResolveProvider(t, map[string][]string{"pino": {"music"}}, func(db *mongo.Database) {
+		seedResolveFolder(t, db, "pino", "music", "/albums")
+		// The artist's FIRST album (year 2010): no embedded art, no folder
+		// image - the artist cover is therefore kind "none".
+		seedResolveCustomTrack(t, db, resolveCustomTrackSeed{
+			id:         bson.NewObjectID(),
+			providerId: "physical-music",
+			filePath:   "/mounted/music/albums/older/01.mp3",
+			mime:       "audio/mpeg",
+			size:       1,
+			modTime:    1700000000000,
+			albumId:    "al-000000000000000000c7",
+			artistId:   "ar-000000000000000000d7",
+			year:       2010,
+			disc:       1,
+			track:      1,
+		})
+		// The artist's LATER album (year 2020) carries embedded art, but
+		// it is not the first album and must not provide the cover.
+		seedResolveCustomTrack(t, db, resolveCustomTrackSeed{
+			id:         bson.NewObjectID(),
+			providerId: "physical-music",
+			filePath:   "/mounted/music/albums/later/01.mp3",
+			mime:       "audio/flac",
+			size:       1,
+			modTime:    1700000000000,
+			hasPicture: true,
+			albumId:    "al-000000000000000000e7",
+			artistId:   "ar-000000000000000000d7",
+			year:       2020,
+			disc:       1,
+			track:      1,
+		})
+	})
+
+	res := resolveCall(t, nc, "pino", "ar-000000000000000000d7", music.MusicResolvePurposeCover)
+
+	require.Nil(t, res.Error, "artist cover resolve must succeed, got %+v", res.Error)
+	require.Equal(t, music.MusicResolveKindNone, res.Kind,
+		"the artist cover follows the first album (lowest year), which has no art")
+	require.Empty(t, res.ProviderId)
+	require.Empty(t, res.Path)
+}
+
+// TestResolveCoverArtistFirstAlbumFolderImage: when the artist's first
+// album has no embedded art but a folder image in its first track's
+// directory, the artist cover is that image (mime inferred from the
+// extension - CoverImage stores no mime).
+func TestResolveCoverArtistFirstAlbumFolderImage(t *testing.T) {
+	requireIntegration(t)
+
+	artistDir := "/mounted/music/albums/solo"
+	imagePath := artistDir + "/cover.webp"
+
+	nc, _ := startResolveProvider(t, map[string][]string{"pino": {"music"}}, func(db *mongo.Database) {
+		seedResolveFolder(t, db, "pino", "music", "/albums")
+		seedResolveCustomTrack(t, db, resolveCustomTrackSeed{
+			id:         bson.NewObjectID(),
+			providerId: "physical-music",
+			filePath:   artistDir + "/01.mp3",
+			mime:       "audio/mpeg",
+			size:       1,
+			modTime:    1700000000000,
+			albumId:    "al-000000000000000000f8",
+			artistId:   "ar-000000000000000000a8",
+			year:       2005,
+			disc:       1,
+			track:      1,
+		})
+		seedResolveCoverImage(t, db, "physical-music", artistDir, imagePath)
+	})
+
+	res := resolveCall(t, nc, "pino", "ar-000000000000000000a8", music.MusicResolvePurposeCover)
+
+	require.Nil(t, res.Error, "artist cover resolve must succeed, got %+v", res.Error)
+	require.Equal(t, music.MusicResolveKindFile, res.Kind)
+	require.Equal(t, "physical-music", res.ProviderId)
+	require.Equal(t, imagePath, res.Path)
+	require.Equal(t, "image/webp", res.Mime)
+}
+
+// TestResolveMalformedIdsAndUnknownPurposeAreNotFound: malformed ids,
+// directory ids and purpose values other than "audio"/"cover" are plain
+// error 70 - never an internal error (the contract defines only 70;
+// probing resistance is the priority).
+func TestResolveMalformedIdsAndUnknownPurposeAreNotFound(t *testing.T) {
+	requireIntegration(t)
+
+	nc, _ := startResolveProvider(t, map[string][]string{"pino": {"music"}}, func(db *mongo.Database) {
+		seedResolveFolder(t, db, "pino", "music", "/albums")
+	})
+
+	for _, id := range []string{
+		"not-an-id",                   // not an id at all
+		"al-xyz",                      // bad album prefix hex
+		"ar-0000",                     // too short
+		"al-0000000000",               // 10 hex, an album id needs 20
+		bson.NewObjectID().Hex()[:23], // 23 hex, a song id needs 24
+		"d:whatever",                  // directory ids are not resolvable
+	} {
+		for _, purpose := range []string{music.MusicResolvePurposeAudio, music.MusicResolvePurposeCover} {
+			requireResolveNotFound(t, resolveCall(t, nc, "pino", id, purpose))
+		}
+	}
+
+	// A bogus purpose is also a plain 70.
+	requireResolveNotFound(t, resolveCall(t, nc, "pino", bson.NewObjectID().Hex(), "video"))
+}

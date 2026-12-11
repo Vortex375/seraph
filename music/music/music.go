@@ -295,12 +295,11 @@ func (m *MusicProvider) handleSubsonic(ctx context.Context, req *MusicSubsonicRe
 }
 
 // handleResolve resolves a song, album or artist to the physical file the
-// gateway should serve. Placeholder until resolution lands (T031): always
-// reports kind "none".
+// gateway should serve (T048): purpose "audio" the track's own file,
+// purpose "cover" the CoverImage-rule file or kind "none". Every miss is a
+// plain Subsonic error 70 - see resolve.go.
 func (m *MusicProvider) handleResolve(ctx context.Context, req *MusicResolveRequest) *MusicResolveResponse {
-	return &MusicResolveResponse{
-		Kind: MusicResolveKindNone,
-	}
+	return m.resolveMusic(ctx, req)
 }
 
 // respond marshals resp and replies on msg, falling back to an error field
