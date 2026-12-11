@@ -20,9 +20,34 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+const (
+	// apiKeyRandomBytes is the entropy of a generated key body: the key is
+	// seraph_ + base64url(32 random bytes) (contracts/rest-api.md).
+	apiKeyRandomBytes = 32
+	// apiKeyPrefixChars is how many characters after the prefix are stored in
+	// ApiKey.Prefix, to tell keys apart in the list.
+	apiKeyPrefixChars = 8
+	// apiKeyNameMaxChars bounds ApiKey.Name (data-model.md SubsonicApiKey.name:
+	// 1-100 chars, counted in runes after trimming).
+	apiKeyNameMaxChars = 100
+	// lastUsedThrottle bounds how often ApiKey.LastUsedAt is bumped; enforced
+	// with a conditional update so it holds across gateway instances.
+	lastUsedThrottle = time.Minute
 )
 
 // SubsonicApiKeyPrefix prefixes every generated Subsonic API key
@@ -33,10 +58,10 @@ const SubsonicApiKeyPrefix = "seraph_"
 // data-model.md SubsonicApiKey. Hash is the hex SHA-256 of the full key;
 // the key itself is never stored and never listed.
 type ApiKey struct {
-	Id         bson.ObjectID `bson:"_id"`
+	Id         bson.ObjectID `bson:"_id,omitempty"`
 	UserId     string        `bson:"userId"`
 	Name       string        `bson:"name"`
-	Hash       string        `bson:"hash"`
+	Hash       string        `bson:"hash" json:"-"`
 	Prefix     string        `bson:"prefix"`
 	CreatedAt  int64         `bson:"createdAt"`
 	LastUsedAt int64         `bson:"lastUsedAt"`
@@ -80,32 +105,97 @@ func NewApiKeyStore(db *mongo.Database) ApiKeyStore {
 	}
 }
 
-// The implementations below are unimplemented stubs kept so the integration
-// tests in apikeys_integration_test.go compile; task T070 turns them green.
+// hashApiKey returns the hex SHA-256 of a full key, the only form of a key
+// that is ever stored.
+func hashApiKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
+}
 
 func (store *apiKeyStore) Create(ctx context.Context, userId string, name string) (ApiKey, error) {
-	// TODO(T070): generate the key from crypto/rand (seraph_ +
-	// base64url(32 bytes)), validate the name (1-100 chars), store the SHA-256
-	// hex as hash and the first 8 characters after the prefix as prefix, and
-	// return the raw key exactly once. Never log the key.
-	return ApiKey{}, nil
+	name = strings.TrimSpace(name)
+	if nameLen := utf8.RuneCountInString(name); nameLen < 1 || nameLen > apiKeyNameMaxChars {
+		return ApiKey{}, fmt.Errorf("invalid api key name: must be 1-%d characters long, got %d",
+			apiKeyNameMaxChars, nameLen)
+	}
+
+	buf := make([]byte, apiKeyRandomBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return ApiKey{}, fmt.Errorf("generate api key: %w", err)
+	}
+	key := SubsonicApiKeyPrefix + base64.RawURLEncoding.EncodeToString(buf)
+
+	doc := ApiKey{
+		UserId:    userId,
+		Name:      name,
+		Hash:      hashApiKey(key),
+		Prefix:    key[len(SubsonicApiKeyPrefix) : len(SubsonicApiKeyPrefix)+apiKeyPrefixChars],
+		CreatedAt: time.Now().UnixMilli(),
+		Key:       key,
+	}
+
+	res, err := store.keys.InsertOne(ctx, doc)
+	if err != nil {
+		return ApiKey{}, fmt.Errorf("insert api key: %w", err)
+	}
+	doc.Id, _ = res.InsertedID.(bson.ObjectID)
+
+	// The raw key is returned exactly once, here, and never stored (Key has
+	// bson:"-") or logged.
+	return doc, nil
 }
 
 func (store *apiKeyStore) List(ctx context.Context, userId string) ([]ApiKey, error) {
-	// TODO(T070): return the user's keys without the raw key. Never log keys.
-	return nil, nil
+	cursor, err := store.keys.Find(ctx,
+		bson.M{"userId": userId},
+		options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}))
+	if err != nil {
+		return nil, fmt.Errorf("list api keys: %w", err)
+	}
+	defer cursor.Close(ctx)
+
+	var keys []ApiKey
+	if err := cursor.All(ctx, &keys); err != nil {
+		return nil, fmt.Errorf("list api keys: %w", err)
+	}
+	for i := range keys {
+		// Defense in depth: the raw key is never stored, so it can never be
+		// read back; make sure it stays empty even if a stray field appears.
+		keys[i].Key = ""
+	}
+	return keys, nil
 }
 
 func (store *apiKeyStore) Delete(ctx context.Context, userId string, id bson.ObjectID) (bool, error) {
-	// TODO(T070): delete the document scoped to userId; report false (not
-	// found) when the user owns no such key. Revoking removes the document so
-	// the next lookup misses (FR-013a).
-	return false, nil
+	res, err := store.keys.DeleteOne(ctx, bson.M{"_id": id, "userId": userId})
+	if err != nil {
+		return false, fmt.Errorf("delete api key: %w", err)
+	}
+	// An unknown id and another user's key are indistinguishable: the filter
+	// simply matches nothing, and the route layer maps false to 404.
+	return res.DeletedCount > 0, nil
 }
 
 func (store *apiKeyStore) Lookup(ctx context.Context, key string) (string, bool, error) {
-	// TODO(T070): find the key by hashing it (SHA-256 hex) against the unique
-	// hash index, and update lastUsedAt at most once a minute. Never log the
-	// key.
-	return "", false, nil
+	var doc ApiKey
+	err := store.keys.FindOne(ctx, bson.M{"hash": hashApiKey(key)}).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("lookup api key: %w", err)
+	}
+
+	// Bump lastUsedAt at most once a minute. The conditional filter makes the
+	// throttle hold across gateway instances: the update only matches while the
+	// stored lastUsedAt is older than the window (or still 0/unset).
+	now := time.Now()
+	_, err = store.keys.UpdateOne(ctx,
+		bson.M{"_id": doc.Id, "lastUsedAt": bson.M{"$lte": now.Add(-lastUsedThrottle).UnixMilli()}},
+		bson.M{"$set": bson.M{"lastUsedAt": now.UnixMilli()}})
+	if err != nil {
+		return "", false, fmt.Errorf("touch api key: %w", err)
+	}
+
+	return doc.UserId, true, nil
 }
