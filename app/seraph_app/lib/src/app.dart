@@ -13,6 +13,7 @@ import 'package:seraph_app/src/initial_binding.dart';
 import 'package:seraph_app/src/localization/app_localizations.dart';
 import 'package:seraph_app/src/media_player/audio_player_view.dart';
 import 'package:seraph_app/src/music/api_keys_view.dart';
+import 'package:seraph_app/src/music/music_folders_view.dart';
 import 'package:seraph_app/src/music/music_view.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 import 'package:seraph_app/src/media_player/history_view.dart';
@@ -81,6 +82,10 @@ class MyApp extends StatelessWidget {
         GetPage(
           name: kMusicViewRouteName,
           page: () => MusicView(client: Get.find<SubsonicClient>()),
+        ),
+        GetPage(
+          name: kMusicFoldersRouteName,
+          page: () => const MusicFoldersView(),
         ),
         GetPage(
           name: GalleryPeopleView.routeName,
