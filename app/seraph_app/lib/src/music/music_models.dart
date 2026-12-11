@@ -61,6 +61,7 @@ class SubsonicEnvelope {
     this.directory,
     this.searchResultTwo,
     this.searchResultThree,
+    this.starredTwo,
     this.playlists = const [],
     this.playlist,
     this.genres = const [],
@@ -107,6 +108,9 @@ class SubsonicEnvelope {
 
   /// `searchResult3` (search3).
   final SearchResultThree? searchResultThree;
+
+  /// `starred2` (getStarred2); the same artist/album/song shape as search3.
+  final SearchResultThree? starredTwo;
 
   /// `playlists` (getPlaylists).
   final List<Playlist> playlists;
@@ -156,6 +160,10 @@ class SubsonicEnvelope {
       ),
       searchResultThree: _asModel<SearchResultThree>(
         json['searchResult3'],
+        SearchResultThree.fromJson,
+      ),
+      starredTwo: _asModel<SearchResultThree>(
+        json['starred2'],
         SearchResultThree.fromJson,
       ),
       playlists: _playlistList(_wrapperList(json['playlists'], 'playlist')),

@@ -1,5 +1,6 @@
-// The Music page: Artists, Albums, Years, Genres and Folders tabs, a `search3`
-// field debounced as the user types, a Playlists entry in the app bar and the
+// The Music page: Starred, Artists, Albums, Years, Genres and Folders tabs,
+// an app-bar search button that swaps the title for a debounced `search3`
+// field (like the gallery), a Playlists entry in the app bar and the
 // empty-library prompt that points at the Music Folders screen. Every play
 // action goes through [MusicPlayback], which hands Space paths to the
 // app's audio player.
@@ -49,6 +50,9 @@ class _MusicViewState extends State<MusicView> {
 
   bool _foldersChecked = false;
   bool _libraryEmpty = false;
+
+  /// Whether the app bar shows the search field (gallery-style toggle).
+  bool _searching = false;
 
   /// The committed (debounced) search query; empty shows the tabs.
   String _searchQuery = '';
@@ -109,6 +113,19 @@ class _MusicViewState extends State<MusicView> {
     });
   }
 
+  /// Gallery-style search toggle: the magnifier swaps the app-bar title for
+  /// the search field; closing it clears the query and shows the tabs again.
+  void _toggleSearch() {
+    setState(() {
+      _searching = !_searching;
+      if (!_searching) {
+        _searchDebounceTimer?.cancel();
+        _searchController.clear();
+        _searchQuery = '';
+      }
+    });
+  }
+
   late final MusicPlayback _playback = Get.find<MusicPlayback>();
 
   void _playAll(List<TrackChild> tracks) => _playback.playAll(tracks);
@@ -157,13 +174,29 @@ class _MusicViewState extends State<MusicView> {
       );
     }
     return DefaultTabController(
-      length: 5,
+      length: 6,
       child: Scaffold(
         bottomNavigationBar: const MediaBottomBar(),
         appBar: seraphAppBar(
           context,
           routeName: kMusicViewRouteName,
+          title: _searching
+              ? TextField(
+                  controller: _searchController,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: 'Search music',
+                    border: InputBorder.none,
+                  ),
+                  onChanged: _onSearchChanged,
+                )
+              : null,
           actions: [
+            IconButton(
+              icon: Icon(_searching ? Icons.close : Icons.search),
+              tooltip: _searching ? 'Close search' : 'Search music',
+              onPressed: _toggleSearch,
+            ),
             IconButton(
               icon: const Icon(Icons.key),
               tooltip: 'API keys',
@@ -189,6 +222,7 @@ class _MusicViewState extends State<MusicView> {
             isScrollable: true,
             tabAlignment: TabAlignment.start,
             tabs: [
+              Tab(text: 'Starred'),
               Tab(text: 'Artists'),
               Tab(text: 'Albums'),
               Tab(text: 'Years'),
@@ -197,46 +231,33 @@ class _MusicViewState extends State<MusicView> {
             ],
           ),
         ),
-        body: Column(
-          children: [
-            TextField(
-              controller: _searchController,
-              decoration: const InputDecoration(
-                hintText: 'Search music',
-                prefixIcon: Icon(Icons.search),
+        body: _searchQuery.isEmpty
+            ? TabBarView(
+                children: [
+                  _StarredTab(actions: _actions),
+                  _ArtistsTab(actions: _actions),
+                  _PagedAlbumList(
+                    actions: _actions,
+                    type: 'alphabeticalByName',
+                  ),
+                  _PagedAlbumList(
+                    actions: _actions,
+                    type: 'byYear',
+                    // Newest first; the protocol wants both bounds.
+                    extra: {'fromYear': DateTime.now().year, 'toYear': 0},
+                  ),
+                  _GenresTab(actions: _actions),
+                  _FoldersTab(
+                    actions: _actions,
+                    musicFoldersRoute: widget.musicFoldersRoute,
+                  ),
+                ],
+              )
+            : _SearchResults(
+                query: _searchQuery,
+                actions: _actions,
+                onPlaySong: (song) => _play([song], 0),
               ),
-              onChanged: _onSearchChanged,
-            ),
-            Expanded(
-              child: _searchQuery.isEmpty
-                  ? TabBarView(
-                      children: [
-                        _ArtistsTab(actions: _actions),
-                        _PagedAlbumList(
-                          actions: _actions,
-                          type: 'alphabeticalByName',
-                        ),
-                        _PagedAlbumList(
-                          actions: _actions,
-                          type: 'byYear',
-                          // Newest first; the protocol wants both bounds.
-                          extra: {'fromYear': DateTime.now().year, 'toYear': 0},
-                        ),
-                        _GenresTab(actions: _actions),
-                        _FoldersTab(
-                          actions: _actions,
-                          musicFoldersRoute: widget.musicFoldersRoute,
-                        ),
-                      ],
-                    )
-                  : _SearchResults(
-                      query: _searchQuery,
-                      client: widget.client,
-                      onPlaySong: (song) => _play([song], 0),
-                    ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -272,10 +293,14 @@ class _EmptyLibraryPrompt extends StatelessWidget {
 /// A lazily-loading, state-kept tab body: calls [load] on first build and
 /// keeps the result while the page lives.
 class _LazyTabView<T> extends StatefulWidget {
-  const _LazyTabView({required this.load, required this.builder});
+  const _LazyTabView({required this.load, required this.builder, this.isEmpty});
 
-  final Future<List<T>> Function() load;
-  final Widget Function(BuildContext context, List<T> items) builder;
+  final Future<T> Function() load;
+  final Widget Function(BuildContext context, T data) builder;
+
+  /// Reports the loaded data as empty (shows "Nothing here yet."); defaults
+  /// to empty-list detection.
+  final bool Function(T data)? isEmpty;
 
   @override
   State<_LazyTabView<T>> createState() => _LazyTabViewState<T>();
@@ -283,7 +308,7 @@ class _LazyTabView<T> extends StatefulWidget {
 
 class _LazyTabViewState<T> extends State<_LazyTabView<T>>
     with AutomaticKeepAliveClientMixin {
-  late final Future<List<T>> _future = widget.load();
+  late final Future<T> _future = widget.load();
 
   @override
   bool get wantKeepAlive => true;
@@ -291,7 +316,7 @@ class _LazyTabViewState<T> extends State<_LazyTabView<T>>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return FutureBuilder<List<T>>(
+    return FutureBuilder<T>(
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
@@ -300,11 +325,16 @@ class _LazyTabViewState<T> extends State<_LazyTabView<T>>
         if (!snapshot.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
-        final items = snapshot.data!;
-        if (items.isEmpty) {
+        final data = snapshot.data;
+        if (data == null) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final empty = widget.isEmpty?.call(data) ??
+            (data is List && data.isEmpty);
+        if (empty) {
           return const Center(child: Text('Nothing here yet.'));
         }
-        return widget.builder(context, items);
+        return widget.builder(context, data);
       },
     );
   }
@@ -328,6 +358,142 @@ class _Actions {
   final Future<void> Function(Album album) playAlbum;
 }
 
+/// Opens the artist's albums in [ArtistDetailView].
+void _openArtist(BuildContext context, _Actions actions, String artistId) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => ArtistDetailView(
+        artistId: artistId,
+        client: actions.client,
+        onPlayAll: actions.playAll,
+        onPlay: actions.play,
+        onPlayNext: actions.playNext,
+      ),
+    ),
+  );
+}
+
+/// Opens the album's track list in [AlbumDetailView].
+void _openAlbum(BuildContext context, _Actions actions, String albumId) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => AlbumDetailView(
+        albumId: albumId,
+        client: actions.client,
+        onPlayAll: actions.playAll,
+        onPlay: actions.play,
+        onPlayNext: actions.playNext,
+      ),
+    ),
+  );
+}
+
+/// The album row shared by the album lists, search results and the Starred
+/// tab: cover art, name, artist/year subtitle, a play button, and a tap that
+/// opens the album.
+Widget _albumTile(BuildContext context, _Actions actions, Album album) {
+  final artistName = album.artist.isNotEmpty ? album.artist : album.displayArtist;
+  final subtitle = [
+    if (artistName.isNotEmpty) artistName,
+    if (album.year != null) '${album.year}',
+  ].join(' · ');
+  return ListTile(
+    leading: SubsonicCoverArt(
+      client: actions.client,
+      coverArtId: album.coverArt,
+      size: 48,
+    ),
+    title: Text(album.name),
+    subtitle: subtitle.isNotEmpty ? Text(subtitle) : null,
+    trailing: IconButton(
+      tooltip: 'Play album',
+      icon: const Icon(Icons.play_arrow),
+      onPressed: () => actions.playAlbum(album),
+    ),
+    onTap: album.id == null ? null : () => _openAlbum(context, actions, album.id!),
+  );
+}
+
+/// A track row: cover art, title, artist subtitle; a tap plays the track.
+Widget _trackTile(
+  BuildContext context,
+  _Actions actions,
+  TrackChild track, {
+  VoidCallback? onTap,
+}) {
+  return ListTile(
+    leading: SubsonicCoverArt(
+      client: actions.client,
+      coverArtId: track.coverArt,
+      size: 40,
+    ),
+    title: Text(track.title),
+    subtitle: track.artist.isNotEmpty ? Text(track.artist) : null,
+    onTap: onTap ?? () => actions.play([track], 0),
+  );
+}
+
+/// The Starred tab (the default): the user's starred albums and tracks from
+/// `getStarred2`, plus the recently played albums the server derives from
+/// scrobbles (`getAlbumList2` type=recent).
+class _StarredTab extends StatelessWidget {
+  const _StarredTab({required this.actions});
+
+  final _Actions actions;
+
+  Future<_StarredData> _load() async {
+    final results = await Future.wait([
+      actions.client.call('getStarred2'),
+      actions.client.call('getAlbumList2', {'type': 'recent', 'size': 20}),
+    ]);
+    return _StarredData(
+      starred: SubsonicEnvelope.fromJson(results[0]).starredTwo ??
+          const SearchResultThree(),
+      recent: SubsonicEnvelope.fromJson(results[1]).albumsTwo,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _LazyTabView<_StarredData>(
+      load: _load,
+      isEmpty: (data) => data.starred.albums.isEmpty &&
+          data.starred.songs.isEmpty &&
+          data.recent.isEmpty,
+      builder: (context, data) {
+        return ListView(
+          children: [
+            if (data.starred.albums.isNotEmpty) ...[
+              const _SearchSection('Starred albums'),
+              for (final album in data.starred.albums)
+                _albumTile(context, actions, album),
+            ],
+            if (data.starred.songs.isNotEmpty) ...[
+              const _SearchSection('Starred tracks'),
+              for (final track in data.starred.songs)
+                _trackTile(context, actions, track),
+            ],
+            if (data.recent.isNotEmpty) ...[
+              const _SearchSection('Recently played'),
+              for (final album in data.recent)
+                _albumTile(context, actions, album),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// The `getStarred2` listing plus the recent-albums page the Starred tab
+/// shows.
+class _StarredData {
+  const _StarredData({required this.starred, required this.recent});
+
+  final SearchResultThree starred;
+  final List<Album> recent;
+}
+
 /// The Artists tab: `getArtists`, flattened across indexes; a row opens the
 /// artist's albums in [ArtistDetailView].
 class _ArtistsTab extends StatelessWidget {
@@ -337,7 +503,7 @@ class _ArtistsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _LazyTabView<Artist>(
+    return _LazyTabView<List<Artist>>(
       load: () async {
         final result = await actions.client.call('getArtists');
         final artists = SubsonicEnvelope.fromJson(result).artists;
@@ -356,19 +522,7 @@ class _ArtistsTab extends StatelessWidget {
                 : null,
             onTap: artist.id == null
                 ? null
-                : () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => ArtistDetailView(
-                          artistId: artist.id!,
-                          client: actions.client,
-                          onPlayAll: actions.playAll,
-                          onPlay: actions.play,
-                          onPlayNext: actions.playNext,
-                        ),
-                      ),
-                    );
-                  },
+                : () => _openArtist(context, actions, artist.id!),
           );
         },
       ),
@@ -478,44 +632,10 @@ class _PagedAlbumListState extends State<_PagedAlbumList>
                   );
           }
           final album = _albums[index];
-          final artistName =
-              album.artist.isNotEmpty ? album.artist : album.displayArtist;
-          final subtitle = [
-            if (artistName.isNotEmpty) artistName,
-            if (album.year != null) '${album.year}',
-          ].join(' · ');
           final showYear = widget.type == 'byYear' &&
               album.year != null &&
               (index == 0 || _albums[index - 1].year != album.year);
-          final tile = ListTile(
-            leading: SubsonicCoverArt(
-              client: actions.client,
-              coverArtId: album.coverArt,
-              size: 48,
-            ),
-            title: Text(album.name),
-            subtitle: subtitle.isNotEmpty ? Text(subtitle) : null,
-            trailing: IconButton(
-              tooltip: 'Play album',
-              icon: const Icon(Icons.play_arrow),
-              onPressed: () => actions.playAlbum(album),
-            ),
-            onTap: album.id == null
-                ? null
-                : () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => AlbumDetailView(
-                          albumId: album.id!,
-                          client: actions.client,
-                          onPlayAll: actions.playAll,
-                          onPlay: actions.play,
-                          onPlayNext: actions.playNext,
-                        ),
-                      ),
-                    );
-                  },
-          );
+          final tile = _albumTile(context, actions, album);
           if (!showYear) return tile;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -538,7 +658,7 @@ class _GenresTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _LazyTabView<Genre>(
+    return _LazyTabView<List<Genre>>(
       load: () async {
         final result = await actions.client.call('getGenres');
         return SubsonicEnvelope.fromJson(result).genres;
@@ -583,7 +703,7 @@ class _FoldersTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _LazyTabView<_MusicFolder>(
+    return _LazyTabView<List<_MusicFolder>>(
       load: () async {
         final result = await actions.client.call('getMusicFolders');
         return _MusicViewState._parseFolders(result);
@@ -633,16 +753,17 @@ class _MusicFolder {
 }
 
 /// The `search3` results for the committed query: artists, albums and songs
-/// in three sections; a song row plays it.
+/// in three sections; a song row plays it, artist and album rows open their
+/// detail pages.
 class _SearchResults extends StatefulWidget {
   const _SearchResults({
     required this.query,
-    required this.client,
+    required this.actions,
     required this.onPlaySong,
   });
 
   final String query;
-  final SubsonicClient client;
+  final _Actions actions;
   final void Function(TrackChild song) onPlaySong;
 
   @override
@@ -662,7 +783,7 @@ class _SearchResultsState extends State<_SearchResults> {
   }
 
   Future<SearchResultThree> _load() async {
-    final result = await widget.client.call('search3', {
+    final result = await widget.actions.client.call('search3', {
       'query': widget.query,
       'artistCount': 20,
       'albumCount': 20,
@@ -684,6 +805,7 @@ class _SearchResultsState extends State<_SearchResults> {
           return const Center(child: CircularProgressIndicator());
         }
         final results = snapshot.data!;
+        final actions = widget.actions;
         return ListView(
           children: [
             if (results.artists.isNotEmpty) ...[
@@ -692,27 +814,23 @@ class _SearchResultsState extends State<_SearchResults> {
                 ListTile(
                   leading: const Icon(Icons.person),
                   title: Text(artist.name),
+                  onTap: artist.id == null
+                      ? null
+                      : () => _openArtist(context, actions, artist.id!),
                 ),
             ],
             if (results.albums.isNotEmpty) ...[
               const _SearchSection('Albums'),
               for (final album in results.albums)
-                ListTile(
-                  leading: const Icon(Icons.album),
-                  title: Text(album.name),
-                  subtitle: album.artist.isNotEmpty ? Text(album.artist) : null,
-                ),
+                _albumTile(context, actions, album),
             ],
             if (results.songs.isNotEmpty) ...[
               const _SearchSection('Songs'),
               for (final song in results.songs)
-                ListTile(
-                  leading: SubsonicCoverArt(
-                    client: widget.client,
-                    coverArtId: song.coverArt,
-                    size: 40,
-                  ),
-                  title: Text(song.title),
+                _trackTile(
+                  context,
+                  actions,
+                  song,
                   onTap: () => widget.onPlaySong(song),
                 ),
             ],

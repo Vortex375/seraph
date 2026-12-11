@@ -84,6 +84,8 @@ void main() {
                 ],
               },
             });
+          case 'getStarred2':
+            return _ok({'starred2': {}});
           default:
             throw StateError('unexpected call: $method');
         }
@@ -92,17 +94,27 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
       await tester.pumpAndSettle();
 
-      // Artists tab is the initial one.
+      // The Starred tab is the initial one; it fetches starred + recent.
+      expect(client.callsOf('getStarred2'), hasLength(1));
+      expect(
+        client.callParamsOf('getAlbumList2').single?['type'],
+        'recent',
+      );
+
+      // Switching tabs issues the matching call and renders its list.
+      await tester.tap(find.text('Artists'));
+      await tester.pumpAndSettle();
       expect(find.text('Ada Lovelace'), findsOneWidget);
       expect(client.callsOf('getArtists'), hasLength(1));
 
-      // Switching tabs issues the matching call and renders its list.
       await tester.tap(find.text('Albums'));
       await tester.pumpAndSettle();
       expect(find.text('Album One'), findsOneWidget);
       expect(find.text('Album Two'), findsOneWidget);
       expect(
-        client.callParamsOf('getAlbumList2').first,
+        client
+            .callParamsOf('getAlbumList2')
+            .singleWhere((p) => p?['type'] == 'alphabeticalByName'),
         {'type': 'alphabeticalByName', 'size': 50, 'offset': 0},
       );
 
@@ -173,6 +185,11 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
       await tester.pumpAndSettle();
       expect(client.callsOf('search3'), isEmpty);
+      // No search field until the app-bar button opens it.
+      expect(find.byType(TextField), findsNothing);
+
+      await tester.tap(find.byTooltip('Search music'));
+      await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'ada');
       // Debounced: nothing has gone out yet.
@@ -201,6 +218,154 @@ void main() {
       expect(client.callsOf('search3'), hasLength(2));
       expect(find.text('Double Pendulum'), findsNothing);
       expect(find.byType(TabBarView), findsOneWidget);
+
+      // Closing the search removes the field and keeps the tabs.
+      await tester.enterText(find.byType(TextField), 'ada');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Close search'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('Ada Lovelace'), findsNothing);
+      expect(find.byType(TabBarView), findsOneWidget);
+    });
+  });
+
+  group('MusicView Starred tab', () {
+    Map<String, dynamic> respond(String method, Map<String, dynamic>? params) {
+      switch (method) {
+        case 'getMusicFolders':
+          return _ok({
+            'musicFolders': {
+              'musicFolder': [
+                {'id': 1, 'name': 'Music'},
+              ],
+            },
+          });
+        case 'getStarred2':
+          return _ok({
+            'starred2': {
+              'album': [
+                {'id': 'al-9', 'name': 'Starred Album', 'artist': 'Ada'},
+              ],
+              'song': [
+                {'id': 't9', 'title': 'Starred Song', 'artist': 'Ada'},
+              ],
+            },
+          });
+        case 'getAlbumList2':
+          expect(params?['type'], 'recent');
+          return _ok({
+            'albumList2': {
+              'album': [
+                {'id': 'al-8', 'name': 'Recent Album'},
+              ],
+            },
+          });
+        case 'getAlbum':
+          return _ok({
+            'album': {'id': params?['id'], 'name': 'Starred Album', 'song': []},
+          });
+        default:
+          return _ok({});
+      }
+    }
+
+    testWidgets('is the default and lists starred and recently played items',
+        (tester) async {
+      final client = _FakeSubsonicClient(respond);
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Starred albums'), findsOneWidget);
+      expect(find.text('Starred Album'), findsOneWidget);
+      expect(find.text('Starred tracks'), findsOneWidget);
+      expect(find.text('Starred Song'), findsOneWidget);
+      expect(find.text('Recently played'), findsOneWidget);
+      expect(find.text('Recent Album'), findsOneWidget);
+
+      // A starred album opens its detail page.
+      await tester.tap(find.text('Starred Album'));
+      await tester.pumpAndSettle();
+      expect(client.callsOf('getAlbum'), ['al-9']);
+    });
+
+    testWidgets('shows the empty state when nothing is starred or played',
+        (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        if (method == 'getMusicFolders') {
+          return _ok({
+            'musicFolders': {
+              'musicFolder': [
+                {'id': 1, 'name': 'Music'},
+              ],
+            },
+          });
+        }
+        return _ok({});
+      });
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Nothing here yet.'), findsOneWidget);
+      expect(client.callsOf('getStarred2'), hasLength(1));
+    });
+  });
+
+  group('MusicView search navigation', () {
+    testWidgets('artist and album results open their detail pages',
+        (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getMusicFolders':
+            return _ok({
+              'musicFolders': {
+                'musicFolder': [
+                  {'id': 1, 'name': 'Music'},
+                ],
+              },
+            });
+          case 'search3':
+            return _ok({
+              'searchResult3': {
+                'artist': [
+                  {'id': 'ar-1', 'name': 'Ada Lovelace'},
+                ],
+                'album': [
+                  {'id': 'al-1', 'name': 'Greatest Hits', 'artist': 'Ada'},
+                ],
+              },
+            });
+          case 'getArtist':
+            return _ok({
+              'artist': {'id': 'ar-1', 'name': 'Ada Lovelace', 'album': []},
+            });
+          case 'getAlbum':
+            return _ok({
+              'album': {'id': 'al-1', 'name': 'Greatest Hits', 'song': []},
+            });
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Search music'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'ada');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Ada Lovelace'));
+      await tester.pumpAndSettle();
+      expect(client.callsOf('getArtist'), ['ar-1']);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Greatest Hits'));
+      await tester.pumpAndSettle();
+      expect(client.callsOf('getAlbum'), ['al-1']);
     });
   });
 
@@ -327,11 +492,18 @@ void main() {
       await tester.tap(find.text('Albums'));
       await tester.pumpAndSettle();
 
-      expect(client.callParamsOf('getAlbumList2'), hasLength(1));
+      int pages() => client
+          .callParamsOf('getAlbumList2')
+          .where((p) => p?['type'] == 'alphabeticalByName')
+          .length;
+      expect(pages(), 1);
       await tester.drag(find.byType(ListView).last, const Offset(0, -3000));
       await tester.pumpAndSettle();
 
-      final calls = client.callParamsOf('getAlbumList2');
+      final calls = client
+          .callParamsOf('getAlbumList2')
+          .where((p) => p?['type'] == 'alphabeticalByName')
+          .toList();
       expect(calls, hasLength(2));
       expect(calls.last?['offset'], 50);
       expect(calls.last?['size'], 50);
