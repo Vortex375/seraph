@@ -31,12 +31,11 @@ import (
 	"umbasa.net/seraph/spaces/spaces"
 )
 
-// This file implements Music Folder CRUD (LIST, ADD, REMOVE) over
+// This file implements Music Folder CRUD (LIST, ADD, REMOVE, RESCAN) over
 // seraph.music.folder.crud (see contracts/music-nats.md), ported from
 // gallery/gallery/gallery.go's handleSourceFolderCrud/addSourceFolder/
-// removeSourceFolder/checkAccess/normalizePath. RESCAN is deliberately not
-// implemented yet: the dispatcher's default branch reports it as an invalid
-// operation so T036 can slot in the real handler.
+// removeSourceFolder/checkAccess/normalizePath. RESCAN (rescanFolder) starts
+// the background File Provider walk of rescan.go; the walk itself lives there.
 
 // tracksCollection is the Mongo collection holding Track documents, the
 // collection countTracksUnderPrefix counts in.
@@ -61,12 +60,78 @@ func (m *MusicProvider) handleFolderCrud(ctx context.Context, req *MusicFolderCr
 		return m.addFolder(ctx, req)
 	case MusicFolderOperationRemove:
 		return m.removeFolder(ctx, req)
+	case MusicFolderOperationRescan:
+		return m.rescanFolder(ctx, req)
 	default:
-		// RESCAN is a separate work package (T036); until then it falls
-		// through here and is reported as unknown.
 		return &MusicFolderCrudResponse{
 			Error: "invalid operation: " + req.Operation,
 		}
+	}
+}
+
+// rescanFolder handles the RESCAN operation: it looks up the folder (scoped
+// to the requesting user, like every other CRUD operation), starts the
+// background walk (rescan.go) - or refuses with Busy when one is already
+// running, per the music contract - and returns immediately: the
+// request/reply itself never waits on the walk, which can take an arbitrary
+// amount of time over a large folder. LIST afterwards reports the folder as
+// scanState "rescanning" while the walk runs (musicScanState maps
+// RescanRunning to it) and back to its previous state once the flag clears.
+func (m *MusicProvider) rescanFolder(ctx context.Context, req *MusicFolderCrudRequest) *MusicFolderCrudResponse {
+	if req.Folder.Id == "" {
+		return &MusicFolderCrudResponse{
+			Error:      "id is required for RESCAN operation",
+			ErrorClass: MusicFolderErrorClassInvalid,
+		}
+	}
+
+	id, err := bson.ObjectIDFromHex(req.Folder.Id)
+	if err != nil {
+		return &MusicFolderCrudResponse{
+			Error:      fmt.Errorf("invalid id: %w", err).Error(),
+			ErrorClass: MusicFolderErrorClassInvalid,
+		}
+	}
+
+	// the userId scope is what stops a user rescanning another user's folder
+	// by guessing its id
+	folder, err := m.loadMusicFolderForUser(ctx, id, req.UserId)
+	if err != nil {
+		return &MusicFolderCrudResponse{Error: err.Error()}
+	}
+	if folder == nil {
+		return &MusicFolderCrudResponse{
+			Error:      "no such music folder: " + req.Folder.Id,
+			ErrorClass: MusicFolderErrorClassNotFound,
+		}
+	}
+
+	started, err := m.startRescan(ctx, *folder)
+	if err != nil {
+		return &MusicFolderCrudResponse{Error: err.Error()}
+	}
+	if !started {
+		// markRescanRunning found rescanRunning already true: a rescan of this
+		// folder is in flight (this one or an earlier one). The music contract
+		// refuses the duplicate with Busy rather than gallery's
+		// piggyback-on-the-running-walk behaviour.
+		return &MusicFolderCrudResponse{
+			Error:      "a rescan of this music folder is already running",
+			ErrorClass: MusicFolderErrorClassBusy,
+		}
+	}
+
+	// the walk owns the folder from here on; report it as rescanning
+	folder.RescanRunning = true
+
+	info, err := m.musicFolderInfo(ctx, *folder)
+	if err != nil {
+		// the rescan IS running; only its projection failed
+		return &MusicFolderCrudResponse{Error: err.Error()}
+	}
+
+	return &MusicFolderCrudResponse{
+		Folders: []MusicFolderInfo{info},
 	}
 }
 
