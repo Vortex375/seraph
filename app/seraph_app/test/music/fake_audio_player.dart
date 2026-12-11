@@ -14,6 +14,15 @@ class FakeAudioPlayer extends GetxController implements AudioPlayerController {
   final completed = RxBool(false);
 
   @override
+  final open = RxBool(false);
+
+  @override
+  final playing = RxBool(false);
+
+  @override
+  final buffering = RxBool(false);
+
+  @override
   final currentMediaItem = Rx<MediaItem?>(null);
 
   /// Every `setPlaylist` call as (Space paths, start index).
@@ -34,6 +43,12 @@ class FakeAudioPlayer extends GetxController implements AudioPlayerController {
 
   @override
   Future<void> play() async {}
+
+  @override
+  Future<void> pause() async {}
+
+  @override
+  Future<void> closePlayer() async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

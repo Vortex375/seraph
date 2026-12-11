@@ -6,6 +6,8 @@ import 'package:oidc/oidc.dart';
 import 'package:seraph_app/src/app.dart';
 import 'package:seraph_app/src/app_bar/app_bar.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
+import 'package:seraph_app/src/music/music_detail_views.dart';
 import 'package:seraph_app/src/music/music_playback.dart';
 import 'package:seraph_app/src/gallery/gallery_view.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
@@ -135,6 +137,63 @@ void main() {
       expect(find.byType(MusicView), findsNothing);
     });
   }
+
+  testWidgets('the mini player stays on the Music page and its sub-pages', (
+    tester,
+  ) async {
+    Get.put<SubsonicClient>(_FakeSubsonicClient(responder: (method, params) {
+      switch (method) {
+        case 'getMusicFolders':
+          return {
+            'status': 'ok',
+            'musicFolders': {
+              'musicFolder': [
+                {'id': 1, 'name': 'Music'},
+              ],
+            },
+          };
+        case 'getAlbumList2':
+          return {
+            'status': 'ok',
+            'albumList2': {
+              'album': [
+                {'id': 'al-1', 'name': 'Greatest'},
+              ],
+            },
+          };
+        case 'getAlbum':
+          return {
+            'status': 'ok',
+            'album': {'id': 'al-1', 'name': 'Greatest', 'song': []},
+          };
+        default:
+          return {'status': 'ok'};
+      }
+    }));
+    player.open(true);
+    await tester.pumpWidget(
+      GetMaterialApp(home: const SizedBox.shrink(), getPages: musicPages()),
+    );
+    Get.toNamed<void>(kMusicViewRouteName);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MediaBottomBar), findsOneWidget);
+    expect(find.byIcon(Icons.close), findsOneWidget);
+
+    await tester.tap(find.text('Albums'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Greatest'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlbumDetailView), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlbumDetailView),
+        matching: find.byType(MediaBottomBar),
+      ),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('playing from the real /music route queues Space paths', (
     tester,

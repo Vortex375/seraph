@@ -20,6 +20,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/music/music_models.dart';
 import 'package:seraph_app/src/music/music_playlists_view.dart';
@@ -110,6 +111,7 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
   Widget build(BuildContext context) {
     final artist = _artist;
     return Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: AppBar(
         title: Text(
           artist != null && artist.name.isNotEmpty ? artist.name : 'Artist',
@@ -287,6 +289,7 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
   Widget build(BuildContext context) {
     final album = _album;
     return Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: AppBar(
         title: Text(
           album != null && album.name.isNotEmpty ? album.name : 'Album',
@@ -498,6 +501,7 @@ class _FolderDetailViewState extends State<FolderDetailView> {
   Widget build(BuildContext context) {
     final current = _current;
     return Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: AppBar(
         leading: _history.length > 1
             ? IconButton(

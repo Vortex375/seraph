@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 import 'package:seraph_app/src/app_bar/app_bar.dart';
 import 'package:seraph_app/src/music/music_detail_views.dart';
 import 'package:seraph_app/src/music/music_models.dart';
@@ -138,12 +139,14 @@ class _MusicViewState extends State<MusicView> {
   Widget build(BuildContext context) {
     if (!_foldersChecked) {
       return Scaffold(
+        bottomNavigationBar: const MediaBottomBar(),
         appBar: seraphAppBar(context, routeName: kMusicViewRouteName),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
     if (_libraryEmpty) {
       return Scaffold(
+        bottomNavigationBar: const MediaBottomBar(),
         appBar: seraphAppBar(context, routeName: kMusicViewRouteName),
         body: _EmptyLibraryPrompt(
           onAddFolder: () {
@@ -155,6 +158,7 @@ class _MusicViewState extends State<MusicView> {
     return DefaultTabController(
       length: 5,
       child: Scaffold(
+        bottomNavigationBar: const MediaBottomBar(),
         appBar: seraphAppBar(
           context,
           routeName: kMusicViewRouteName,
@@ -544,6 +548,7 @@ class _GenresTab extends StatelessWidget {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => Scaffold(
+                    bottomNavigationBar: const MediaBottomBar(),
                     appBar: AppBar(title: Text(genre.name)),
                     body: _PagedAlbumList(
                       actions: actions,

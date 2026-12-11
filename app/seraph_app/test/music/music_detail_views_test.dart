@@ -9,8 +9,11 @@ import 'package:oidc/oidc.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/music/music_detail_views.dart';
 import 'package:seraph_app/src/music/music_models.dart';
+import 'package:seraph_app/src/media_player/audio_player_controller.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
+
+import 'fake_audio_player.dart';
 
 /// A 1x1 transparent PNG, used as the "cover art" bytes the fake cover-art
 /// endpoint answers with.
@@ -26,6 +29,10 @@ Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  // The pages carry the shared mini player, which reads the audio player.
+  setUp(() => Get.put<AudioPlayerController>(FakeAudioPlayer()));
+  tearDown(Get.reset);
 
   group('ArtistDetailView', () {
     testWidgets('lists the albums of the getArtist response', (tester) async {

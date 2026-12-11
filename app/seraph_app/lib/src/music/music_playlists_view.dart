@@ -20,6 +20,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 import 'package:seraph_app/src/music/music_detail_views.dart';
 import 'package:seraph_app/src/music/music_models.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
@@ -143,6 +144,7 @@ class _MusicPlaylistsViewState extends State<MusicPlaylistsView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: AppBar(
         title: const Text('Playlists'),
         actions: [
@@ -323,6 +325,7 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
     final playlist = _playlist;
     final entries = playlist?.entries ?? const <TrackChild>[];
     return Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: AppBar(
         title: Text(
           playlist != null && playlist.name.isNotEmpty
