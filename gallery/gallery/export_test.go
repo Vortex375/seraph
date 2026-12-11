@@ -33,6 +33,22 @@ func SetPrefixCacheRetryInterval(d time.Duration) func() {
 	return func() { prefixCacheRetryInterval = prev }
 }
 
+// SetBackfillRetryInterval shortens the backfill resolution retry for tests
+// and returns a func restoring the previous value.
+func SetBackfillRetryInterval(d time.Duration) func() {
+	prev := backfillRetryInterval
+	backfillRetryInterval = d
+	return func() { backfillRetryInterval = prev }
+}
+
+// SetRescanRetryInterval shortens the rescan resolution retry for tests and
+// returns a func restoring the previous value.
+func SetRescanRetryInterval(d time.Duration) func() {
+	prev := rescanRetryInterval
+	rescanRetryInterval = d
+	return func() { rescanRetryInterval = prev }
+}
+
 // RunPhotoReplay runs one photo replay pass synchronously.
 func (g *GalleryProvider) RunPhotoReplay(ctx context.Context) error {
 	return g.runPhotoReplay(ctx)

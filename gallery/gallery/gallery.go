@@ -118,6 +118,16 @@ type GalleryProvider struct {
 	backfillCtx     context.Context
 	backfillCancel  context.CancelFunc
 
+	// backfillRetryPending guards scheduleBackfillRetry (backfill.go): the
+	// set of Gallery Source Folder ids with a delayed backfill retry already
+	// scheduled, so a transient Space-resolution failure stacks at most one
+	// retry timer per folder.
+	backfillRetryPending sync.Map
+
+	// rescanRetryPending guards scheduleRescanRetry (rescan.go) the same
+	// way backfillRetryPending guards the backfill retry.
+	rescanRetryPending sync.Map
+
 	// rescanLimiter caps how many Gallery Source Folder rescans (rescan.go)
 	// run concurrently, mirroring backfillLimiter - a burst of RESCAN
 	// requests (or a startup resuming several interrupted rescans) must not
@@ -524,12 +534,20 @@ func (g *GalleryProvider) addSourceFolder(ctx context.Context, req *GallerySourc
 	// folder including this one; the explicit write here covers the ordering
 	// case where that refresh failed or raced this ADD, so the folder is
 	// never left without a prefix its own REMOVE would need.
-	if p, ok := g.resolveFolderPrefix(ctx, folder); ok {
+	if p, ok, transient := g.resolveFolderPrefix(ctx, folder); ok {
 		if err := g.cachePhysicalPrefix(ctx, folder.Id, p); err != nil {
 			g.log.Error("failed to cache resolved physical prefix on gallery source folder", "error", err, "folderId", folder.Id.Hex())
 		}
 		g.startBackfill(folder.Id, p)
 		g.startSeqBump(p)
+	} else if transient {
+		// The access check above resolved this same Space moments ago, so a
+		// transport error here means spaces went away mid-ADD: schedule a
+		// retry rather than leaving the folder un-backfilled until the next
+		// restart. (The prefix cache and seq bump self-heal - refreshPrefixCache
+		// retries on its own and every backfilled photo dispatches a change
+		// event - so the retry only needs to re-drive the backfill.)
+		g.scheduleBackfillRetry(folder.Id)
 	}
 
 	return &GallerySourceFolderCrudResponse{

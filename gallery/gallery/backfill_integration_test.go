@@ -780,3 +780,68 @@ func TestBackfillDoesNotDowngradeALiveHealedItem(t *testing.T) {
 		assert.Equal(t, int64(1), count)
 	})
 }
+
+// TestBackfillRetriesWhenSpaceResolutionFailsTransiently covers the startup
+// race where the gallery service comes up before spaces: resume at Start
+// finds an incomplete backfill, the resolve REQUEST fails with a transport
+// error ("no responders available for request"), and the backfill must NOT
+// be dropped until the next restart - the scheduled retry drives it to
+// completion once spaces answers. A folder whose Space answers but does not
+// resolve is still skipped without a retry (the permanent case), which the
+// other tests' "no access" paths already exercise.
+func TestBackfillRetriesWhenSpaceResolutionFailsTransiently(t *testing.T) {
+	requireIntegration(t)
+
+	restore := gallery.SetBackfillRetryInterval(200 * time.Millisecond)
+	t.Cleanup(restore)
+
+	// Bring the provider up WITHOUT a spaces responder, with an incomplete
+	// backfill already on record. The folder is seeded directly because an
+	// ADD would correctly be refused while the Space does not resolve - this
+	// stands in for a folder added before the outage/restart.
+	provider, nc, db := getGalleryProvider(t)
+	clearSourceFolders(t, db)
+	clearPhotos(t, db)
+
+	folderId := bson.NewObjectID()
+	_, err := db.Collection("gallerySourceFolders").InsertOne(context.Background(), bson.M{
+		"_id":             folderId,
+		"userId":          "pino",
+		"spaceProviderId": "photos",
+		"path":            "/holidays",
+		"backfillDone":    false,
+		"backfillCursor":  "",
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, provider.Start())
+	t.Cleanup(func() {
+		provider.Stop()
+		nc.Close()
+	})
+
+	stub := newStubFileIndex(t, nc, 0)
+	stub.set("physical-photos", "/mounted/photos/holidays", withProvider("physical-photos", []events.FileIndexListEntry{
+		fileEntry("/mounted/photos/holidays/a.jpg", 100, time.Date(2015, 6, 1, 0, 0, 0, 0, time.UTC).Unix(), "image/jpeg"),
+	}))
+
+	// Let the first (doomed) resolution attempt at Start happen - and likely
+	// a retry or two - then bring spaces up: the next scheduled retry must
+	// now drive the backfill to completion with no restart and no user
+	// action.
+	time.Sleep(500 * time.Millisecond)
+	count, err := db.Collection("galleryPhotos").CountDocuments(context.Background(), bson.M{"providerId": "physical-photos"})
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), count, "no photo may appear while the Space does not resolve")
+	subscribeSpaceResolve(t, nc, map[string][]string{
+		"pino": {"photos"},
+	})
+
+	waitForPhotoCount(t, db, "physical-photos", 1)
+	waitForCondition(t, func() bool {
+		var f gallery.GallerySourceFolder
+		err := db.Collection("gallerySourceFolders").FindOne(context.Background(), bson.M{"_id": folderId}).Decode(&f)
+		require.NoError(t, err)
+		return f.BackfillDone
+	}, "backfill never completed after spaces became available")
+}

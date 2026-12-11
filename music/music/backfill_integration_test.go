@@ -547,7 +547,80 @@ func TestInterruptedBackfillResumesWithoutDuplicateTracks(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Test 3: rescan finds a file the index missed
+// Test 3: transient space-resolution failure retries the backfill
+// ---------------------------------------------------------------------------
+
+// TestBackfillRetriesWhenSpaceResolutionFailsTransiently covers the startup
+// race where the music service comes up before spaces: resume at Start finds
+// an incomplete backfill, the resolve REQUEST fails with a transport error
+// ("no responders available for request"), and the backfill must NOT be
+// dropped until the next restart - the scheduled retry drives it to
+// completion once spaces answers. A folder whose Space answers but does not
+// resolve is still skipped without a retry (the permanent case), which the
+// other tests' "folder removed / no access" paths already exercise.
+func TestBackfillRetriesWhenSpaceResolutionFailsTransiently(t *testing.T) {
+	requireIntegration(t)
+
+	restore := music.SetBackfillRetryInterval(200 * time.Millisecond)
+	t.Cleanup(restore)
+
+	// Bring the provider up WITHOUT a spaces responder, with an incomplete
+	// backfill already on record. The folder is seeded directly because an
+	// ADD would correctly be refused while the Space does not resolve - this
+	// stands in for a folder added before the outage/restart.
+	provider, nc, db := getMusicProvider(t)
+	clearMusicState(t, db)
+
+	folderOid := bson.NewObjectID()
+	_, err := db.Collection("musicFolders").InsertOne(context.Background(), bson.M{
+		"_id":                folderOid,
+		"userId":             backfillUserId,
+		"spaceProviderId":    backfillSpaceId,
+		"path":               "/jazz",
+		"physicalProviderId": backfillPhysicalPid,
+		"physicalPath":       backfillPhysicalRoot + "/jazz",
+		"backfillDone":       false,
+		"backfillCursor":     "",
+		"rescanRunning":      false,
+		"createdAt":          time.Now().UnixMilli(),
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, provider.Start())
+	t.Cleanup(func() {
+		provider.Stop()
+		nc.Close()
+	})
+
+	stub := newMusicStubFileIndex(t, nc, 2)
+	trackPath := backfillPhysicalRoot + "/late/a.mp3"
+	stub.set(backfillPhysicalPid, backfillPhysicalRoot, stampMusicTrackProvider(backfillPhysicalPid, []events.FileIndexListEntry{
+		musicTrackEntry(trackPath, 1, 1700000000000),
+	}))
+	fakeAudioTags(t, nc, map[string]audiometadata.TagsResponse{
+		backfillPhysicalPid + "/" + trackPath: {Title: "A", Artist: "Late", Album: "Retry"},
+	})
+
+	// Let the first (doomed) resolution attempt at Start happen - and likely
+	// a retry or two - then bring spaces up: the next scheduled retry must
+	// now drive the backfill to completion with no restart and no user
+	// action.
+	time.Sleep(500 * time.Millisecond)
+	assert.Equal(t, int64(0), countMusicTracks(t, db, backfillPhysicalPid),
+		"no track may appear while the Space does not resolve")
+	subscribeSpaceResolve(t, nc, map[string][]string{
+		backfillUserId: {backfillSpaceId},
+	})
+
+	waitForMusicTrackCount(t, db, backfillPhysicalPid, 1)
+	waitForMusicCondition(t, func() bool {
+		done, present := musicFolderFlag(t, db, folderOid, "backfillDone")
+		return present && done
+	}, "MusicFolder.backfillDone never became true after spaces became available")
+}
+
+// ---------------------------------------------------------------------------
+// Test 4: rescan finds a file the index missed
 // ---------------------------------------------------------------------------
 
 // musicStubFileIndexer is a minimal stand-in for the real file-indexer
@@ -752,4 +825,80 @@ func TestRescanFindsTrackMissingFromFileIndex(t *testing.T) {
 		running, present := musicFolderFlag(t, db, folderOid, "rescanRunning")
 		return present && !running
 	}, "rescan never finished (rescanRunning stayed true)")
+}
+
+// TestRescanRetriesWhenSpaceResolutionFailsTransiently covers the same
+// startup race as TestBackfillRetriesWhenSpaceResolutionFailsTransiently,
+// for the rescan path: the provider starts before spaces, the resumed
+// rescan's resolve REQUEST fails with a transport error, and the scheduled
+// retry - not a restart, not a new RESCAN request - must still drive the
+// walk once spaces answers, keeping rescanRunning set the whole time.
+func TestRescanRetriesWhenSpaceResolutionFailsTransiently(t *testing.T) {
+	requireIntegration(t)
+
+	restoreRescan := music.SetRescanRetryInterval(200 * time.Millisecond)
+	t.Cleanup(restoreRescan)
+	restorePrefix := music.SetPrefixCacheRetryInterval(200 * time.Millisecond)
+	t.Cleanup(restorePrefix)
+
+	// Bring the provider up WITHOUT a spaces responder, with an interrupted
+	// rescan on record (rescanRunning=true, as a crash mid-walk leaves it).
+	// backfillDone is true so the backfill resume does not interfere.
+	provider, nc, db := getMusicProvider(t)
+	clearMusicState(t, db)
+
+	folderOid := bson.NewObjectID()
+	_, err := db.Collection("musicFolders").InsertOne(context.Background(), bson.M{
+		"_id":                folderOid,
+		"userId":             backfillUserId,
+		"spaceProviderId":    backfillSpaceId,
+		"path":               "/jazz",
+		"physicalProviderId": backfillPhysicalPid,
+		"physicalPath":       backfillPhysicalRoot + "/jazz",
+		"backfillDone":       true,
+		"backfillCursor":     "",
+		"rescanRunning":      true,
+		"createdAt":          time.Now().UnixMilli(),
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, provider.Start())
+	t.Cleanup(func() {
+		provider.Stop()
+		nc.Close()
+	})
+
+	dir := startMusicRescanFileProvider(t, backfillPhysicalPid)
+	indexer := newMusicStubFileIndexer(t, nc)
+
+	missedPath := backfillPhysicalRoot + "/jazz/late-rescan.mp3"
+	writeMusicFixture(t, dir, missedPath, []byte("not really mp3 bytes; the tags responder does not look at contents"))
+	fakeAudioTags(t, nc, map[string]audiometadata.TagsResponse{
+		backfillPhysicalPid + "/" + missedPath: {Title: "Late", Artist: "Retry", Album: "Startup Race"},
+	})
+
+	// The resumed rescan cannot resolve yet; a retry is pending and the
+	// folder keeps reporting "rescan running" rather than dropping the
+	// request.
+	time.Sleep(500 * time.Millisecond)
+	assert.Nil(t, findMusicTrack(t, db, backfillPhysicalPid, missedPath),
+		"no track may appear while the Space does not resolve")
+	running, present := musicFolderFlag(t, db, folderOid, "rescanRunning")
+	require.True(t, present)
+	assert.True(t, running, "rescanRunning must stay set while the rescan is waiting to retry")
+
+	// Spaces comes up: the scheduled retry drives the walk, which discovers
+	// the file through the real File Provider tree, and the flag clears.
+	subscribeSpaceResolve(t, nc, map[string][]string{
+		backfillUserId: {backfillSpaceId},
+	})
+
+	track := waitForMusicTrack(t, db, backfillPhysicalPid, missedPath)
+	assert.Equal(t, "Late", track.Title)
+	assert.Positive(t, indexer.fileInfoEventCount(), "the retried rescan must walk the real File Provider tree")
+
+	waitForMusicCondition(t, func() bool {
+		running, present := musicFolderFlag(t, db, folderOid, "rescanRunning")
+		return present && !running
+	}, "rescanRunning never cleared after spaces became available")
 }

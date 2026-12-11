@@ -49,6 +49,15 @@ const backfillParallel = 2
 const backfillAckTimeout = 5 * time.Second
 const backfillReplyTimeout = 30 * time.Second
 
+// backfillRetryInterval is how long a backfill whose Space cannot be
+// resolved yet - the resolve REQUEST itself failed, e.g. the spaces service
+// had no responder up during the startup race - waits before trying again.
+// A folder whose Space answers but does not resolve (deleted or
+// inaccessible) is NOT retried: there is nothing to page for it. A var, like
+// ingest.go's prefixCacheRetryInterval, so the integration tests can shorten
+// it.
+var backfillRetryInterval = 30 * time.Second
+
 // THE METADATA TENSION (see ticket 08's rationale) and how this file
 // resolves it:
 //
@@ -122,6 +131,13 @@ func (g *GalleryProvider) startBackfill(folderId bson.ObjectID, p prefix) {
 // duplicates: every page, resumed or not, goes through the same upsert this
 // ticket demonstrates is safe under interleaving (see
 // TestBackfillInterleavedWithLiveEventsProducesOneItem).
+//
+// A folder whose Space answers but does not resolve is dropped with a
+// warning: there is nothing to page for a folder that points at a deleted
+// or inaccessible Space. A folder whose resolve REQUEST fails - the spaces
+// service had no responder up yet, the classic startup race this function
+// runs right into - is NOT dropped: it schedules a retry (see
+// scheduleBackfillRetry) instead of waiting for the next restart.
 func (g *GalleryProvider) resumeIncompleteBackfills(ctx context.Context) error {
 	cur, err := g.sourceFolders.Find(ctx, bson.M{"backfillDone": bson.M{"$ne": true}})
 	if err != nil {
@@ -134,8 +150,11 @@ func (g *GalleryProvider) resumeIncompleteBackfills(ctx context.Context) error {
 	}
 
 	for _, f := range folders {
-		p, ok := g.resolveFolderPrefix(ctx, f)
+		p, ok, transient := g.resolveFolderPrefix(ctx, f)
 		if !ok {
+			if transient {
+				g.scheduleBackfillRetry(f.Id)
+			}
 			continue
 		}
 		g.startBackfill(f.Id, p)
@@ -144,19 +163,87 @@ func (g *GalleryProvider) resumeIncompleteBackfills(ctx context.Context) error {
 	return nil
 }
 
+// scheduleBackfillRetry re-runs one Gallery Source Folder's backfill after
+// backfillRetryInterval, at most one pending retry per folder at a time; a
+// retry whose resolution still fails transiently schedules the next one (via
+// retryBackfill), so a spaces service that comes up late is picked up
+// without a gallery restart, and one that never comes up costs one NATS
+// request per interval and nothing else. The retry timer runs on
+// backfillCtx: Stop cancels a pending retry like an in-flight walk, and a
+// folder REMOVEd while its retry is pending is a no-op when the retry fires
+// (retryBackfill finds no folder). Mirrors ingest.go's
+// schedulePrefixCacheRetry.
+func (g *GalleryProvider) scheduleBackfillRetry(folderId bson.ObjectID) {
+	ctx := g.backfillCtx
+	if ctx == nil {
+		return
+	}
+	if _, loaded := g.backfillRetryPending.LoadOrStore(folderId, true); loaded {
+		// a retry for this folder is already pending
+		return
+	}
+	g.wg.Add(1)
+	go func() {
+		defer g.wg.Done()
+		select {
+		case <-time.After(backfillRetryInterval):
+		case <-ctx.Done():
+			g.backfillRetryPending.Delete(folderId)
+			return
+		}
+		g.backfillRetryPending.Delete(folderId)
+		g.retryBackfill(folderId)
+	}()
+}
+
+// retryBackfill is the scheduled-retry counterpart of
+// resumeIncompleteBackfills for one folder: it re-reads the folder (it may
+// have been REMOVEd or have finished meanwhile), re-resolves its Space and
+// either launches the backfill, schedules the next retry on another
+// transient failure, or gives up on a permanent one.
+func (g *GalleryProvider) retryBackfill(folderId bson.ObjectID) {
+	ctx := g.backfillCtx
+	folder, err := g.loadSourceFolder(ctx, folderId)
+	if err != nil {
+		g.log.Error("backfill retry: failed to load gallery source folder; giving up", "error", err, "folderId", folderId.Hex())
+		return
+	}
+	if folder == nil || folder.BackfillDone {
+		// removed or finished since the retry was scheduled: nothing to do
+		return
+	}
+	p, ok, transient := g.resolveFolderPrefix(ctx, *folder)
+	if !ok {
+		if transient {
+			g.scheduleBackfillRetry(folderId)
+		}
+		return
+	}
+	g.startBackfill(folderId, p)
+}
+
 // resolveFolderPrefix resolves one Gallery Source Folder's Space coordinates
 // to its current physical (providerId, path) prefix, logging and reporting
 // ok=false exactly like refreshPrefixCache does for a folder that no longer
-// resolves.
-func (g *GalleryProvider) resolveFolderPrefix(ctx context.Context, f GallerySourceFolder) (prefix, bool) {
+// resolves. It distinguishes the two failure shapes: a TRANSPORT error (the
+// resolve request itself failed - transient=true - e.g. the spaces service
+// had no responder up yet, so a later retry may succeed) and a Space that
+// ANSWERS but does not resolve (errored or empty resolution - permanent,
+// retrying is pointless). Both are warned about once here.
+func (g *GalleryProvider) resolveFolderPrefix(ctx context.Context, f GallerySourceFolder) (p prefix, ok, transient bool) {
 	req := spacesResolveRequest(f)
 	res, err := g.resolveSpace(ctx, req)
-	if err != nil || res.Error != "" || res.ProviderId == "" {
-		g.log.Warn("gallery source folder does not resolve; skipping its backfill",
-			"userId", f.UserId, "spaceProviderId", f.SpaceProviderId, "path", f.Path)
-		return prefix{}, false
+	if err != nil {
+		g.log.Warn("failed to resolve gallery source folder; will retry",
+			"error", err, "userId", f.UserId, "spaceProviderId", f.SpaceProviderId, "path", f.Path)
+		return prefix{}, false, true
 	}
-	return prefix{providerId: res.ProviderId, path: joinPhysicalPath(res.Path, f.Path)}, true
+	if res.Error != "" || res.ProviderId == "" {
+		g.log.Warn("gallery source folder does not resolve; skipping",
+			"userId", f.UserId, "spaceProviderId", f.SpaceProviderId, "path", f.Path)
+		return prefix{}, false, false
+	}
+	return prefix{providerId: res.ProviderId, path: joinPhysicalPath(res.Path, f.Path)}, true, false
 }
 
 // runBackfill drives the paged File Index prefix query to completion for one

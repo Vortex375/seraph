@@ -129,6 +129,12 @@ type MusicProvider struct {
 	backfillCtx     context.Context
 	backfillCancel  context.CancelFunc
 
+	// backfillRetryPending guards scheduleBackfillRetry (backfill.go): the
+	// set of Music Folder ids with a delayed backfill retry already
+	// scheduled, so a transient Space-resolution failure stacks at most one
+	// retry timer per folder.
+	backfillRetryPending sync.Map
+
 	// rescanLimiter/rescanCtx bound and cancel the folder rescans
 	// (rescan.go), mirroring backfillLimiter/backfillCtx: rescanLimiter caps
 	// how many Music Folders are rescanned concurrently (rescanParallel) so
@@ -139,6 +145,12 @@ type MusicProvider struct {
 	rescanLimiter util.Limiter
 	rescanCtx     context.Context
 	rescanCancel  context.CancelFunc
+
+	// rescanRetryPending guards scheduleRescanRetry (rescan.go): the set of
+	// Music Folder ids with a delayed rescan retry already scheduled, so a
+	// transient Space-resolution failure stacks at most one retry timer per
+	// folder.
+	rescanRetryPending sync.Map
 }
 
 // New constructs the music provider.

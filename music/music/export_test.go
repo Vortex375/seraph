@@ -18,6 +18,8 @@
 
 package music
 
+import "time"
+
 // Seams for the external integration tests, which seed Track documents
 // directly and must compute the same ids and tokens the ingest pipeline does.
 var (
@@ -29,3 +31,30 @@ var (
 const (
 	CurrentTagVersion = currentTagVersion
 )
+
+// SetBackfillRetryInterval overrides backfillRetryInterval for a test and
+// returns a restore function, so a retry-on-transient-resolution-failure
+// test does not have to wait out the production interval.
+func SetBackfillRetryInterval(d time.Duration) func() {
+	prev := backfillRetryInterval
+	backfillRetryInterval = d
+	return func() { backfillRetryInterval = prev }
+}
+
+// SetRescanRetryInterval overrides rescanRetryInterval for a test and
+// returns a restore function, so a retry-on-transient-resolution-failure
+// test does not have to wait out the production interval.
+func SetRescanRetryInterval(d time.Duration) func() {
+	prev := rescanRetryInterval
+	rescanRetryInterval = d
+	return func() { rescanRetryInterval = prev }
+}
+
+// SetPrefixCacheRetryInterval overrides prefixCacheRetryInterval for a test
+// and returns a restore function, so a test whose events only flow once the
+// prefix cache recovers does not have to wait out the production interval.
+func SetPrefixCacheRetryInterval(d time.Duration) func() {
+	prev := prefixCacheRetryInterval
+	prefixCacheRetryInterval = d
+	return func() { prefixCacheRetryInterval = prev }
+}

@@ -64,6 +64,15 @@ const backfillParallel = 2
 const backfillAckTimeout = 5 * time.Second
 const backfillReplyTimeout = 30 * time.Second
 
+// backfillRetryInterval is how long a backfill whose Space cannot be
+// resolved yet - the resolve REQUEST itself failed, e.g. the spaces service
+// had no responder up during the startup race - waits before trying again.
+// A folder whose Space answers but does not resolve (deleted or
+// inaccessible) is NOT retried: there is nothing to page for it. A var, like
+// ingest.go's prefixCacheRetryInterval, so the integration tests can shorten
+// it.
+var backfillRetryInterval = 30 * time.Second
+
 // startBackfill launches the initial backfill of one newly-added Music
 // Folder in the background and returns immediately - the ADD request/reply
 // this is called from must not block on it, and must never fail because of
@@ -91,10 +100,15 @@ func (m *MusicProvider) startBackfill(ctx context.Context, folder MusicFolder, p
 // keyed on (providerId, path) (see ingest.go), which updates the existing
 // document in place instead of inserting a second one.
 //
-// A folder whose Space no longer resolves is dropped with a warning, as
-// gallery does: there is nothing to page for a folder that points at a
-// deleted or inaccessible Space, and backfillDone stays false so a later
-// restart can pick it up again.
+// A folder whose Space answers but does not resolve is dropped with a
+// warning, as gallery does: there is nothing to page for a folder that
+// points at a deleted or inaccessible Space, and backfillDone stays false so
+// a later restart can pick it up again. A folder whose resolve REQUEST fails
+// - the spaces service had no responder up yet, the classic startup race -
+// is NOT dropped: resumeIncompleteBackfills itself runs at Start, when a
+// sibling service is the most likely to be unavailable, so a transient
+// failure schedules a retry (see scheduleBackfillRetry) instead of waiting
+// for the next restart.
 func (m *MusicProvider) resumeIncompleteBackfills(ctx context.Context) error {
 	cur, err := m.db.Collection(musicFoldersCollection).Find(ctx, bson.M{"backfillDone": bson.M{"$ne": true}})
 	if err != nil {
@@ -107,8 +121,12 @@ func (m *MusicProvider) resumeIncompleteBackfills(ctx context.Context) error {
 	}
 
 	for _, f := range folders {
-		if _, _, ok := m.backfillWalkPrefix(ctx, f); !ok {
-			// does not resolve anymore: warned and skipped inside
+		if _, _, ok, transient := m.backfillWalkPrefix(ctx, f); !ok {
+			// permanent failures are warned and skipped inside; a transient
+			// one (spaces not reachable yet) gets a delayed retry
+			if transient {
+				m.scheduleBackfillRetry(f.Id)
+			}
 			continue
 		}
 		m.startBackfill(context.Background(), f, resolvedFolder{})
@@ -117,11 +135,46 @@ func (m *MusicProvider) resumeIncompleteBackfills(ctx context.Context) error {
 	return nil
 }
 
+// scheduleBackfillRetry re-runs one Music Folder's backfill after
+// backfillRetryInterval, at most one pending retry per folder at a time; a
+// retry whose resolution still fails transiently schedules the next one (via
+// runBackfill), so a spaces service that comes up late is picked up without
+// a music restart, and one that never comes up costs one NATS request per
+// interval and nothing else. The retry timer runs on backfillCtx: Stop
+// cancels a pending retry like an in-flight walk, and a folder REMOVEd while
+// its retry is pending is a no-op when the retry fires (runBackfill finds no
+// folder). Mirrors ingest.go's schedulePrefixCacheRetry.
+func (m *MusicProvider) scheduleBackfillRetry(folderId bson.ObjectID) {
+	ctx := m.backfillCtx
+	if ctx == nil {
+		return
+	}
+	if _, loaded := m.backfillRetryPending.LoadOrStore(folderId, true); loaded {
+		// a retry for this folder is already pending
+		return
+	}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		select {
+		case <-time.After(backfillRetryInterval):
+		case <-ctx.Done():
+			m.backfillRetryPending.Delete(folderId)
+			return
+		}
+		m.backfillRetryPending.Delete(folderId)
+		m.startBackfill(ctx, MusicFolder{Id: folderId}, resolvedFolder{})
+	}()
+}
+
 // backfillWalkPrefix resolves one Music Folder's Space (the access.go
 // resolve pattern, like gallery's resolveFolderPrefix) and returns the
-// (providerId, path) prefix the backfill pages the File Index for. A folder
-// whose Space no longer resolves - a transport error, an errored or empty
-// resolution - is reported as ok=false after a warning.
+// (providerId, path) prefix the backfill pages the File Index for. It
+// distinguishes the two failure shapes: a TRANSPORT error (the resolve
+// request itself failed - transient=true - e.g. the spaces service had no
+// responder up yet, so a later retry may succeed) and a Space that ANSWERS
+// but does not resolve (errored or empty resolution - permanent, retrying is
+// pointless). Both are warned about once here.
 //
 // The walk pages the Space's physical MOUNT root rather than the folder's
 // sub-path within it: Tracks are provider-scoped shared infrastructure kept
@@ -132,19 +185,19 @@ func (m *MusicProvider) resumeIncompleteBackfills(ctx context.Context) error {
 // sub-path. The folder's cached PhysicalProviderId/PhysicalPath keep their
 // documented purposes - scoping the folder's track count and the ingestion
 // prefix cache - and are not the index query.
-func (m *MusicProvider) backfillWalkPrefix(ctx context.Context, f MusicFolder) (string, string, bool) {
+func (m *MusicProvider) backfillWalkPrefix(ctx context.Context, f MusicFolder) (providerId, path string, ok, transient bool) {
 	res, err := m.resolveSpace(ctx, spacesResolveRequest(f))
 	if err != nil {
-		m.log.Warn("failed to resolve music folder for backfill; skipping its backfill",
+		m.log.Warn("failed to resolve music folder for backfill; will retry",
 			"error", err, "userId", f.UserId, "spaceProviderId", f.SpaceProviderId, "path", f.Path)
-		return "", "", false
+		return "", "", false, true
 	}
 	if res.Error != "" || res.ProviderId == "" {
 		m.log.Warn("music folder does not resolve; skipping its backfill",
 			"userId", f.UserId, "spaceProviderId", f.SpaceProviderId, "path", f.Path)
-		return "", "", false
+		return "", "", false, false
 	}
-	return res.ProviderId, res.Path, true
+	return res.ProviderId, res.Path, true, false
 }
 
 // runBackfill drives the paged File Index prefix query to completion for one
@@ -157,7 +210,10 @@ func (m *MusicProvider) backfillWalkPrefix(ctx context.Context, f MusicFolder) (
 // Index transport or reply error the walk stops with backfillDone left false
 // and the last persisted cursor, so Start resumes it; entries that fail
 // individually are logged and skipped for this pass - one unreadable file
-// never stalls the rest of the folder.
+// never stalls the rest of the folder. A Space that cannot be resolved yet
+// (a transient transport error, e.g. the spaces service is still starting)
+// schedules a delayed retry instead of waiting for that resume; a Space that
+// answers but does not resolve is skipped until the next restart.
 func (m *MusicProvider) runBackfill(ctx context.Context, folderId bson.ObjectID) {
 	folder, err := m.loadMusicFolder(ctx, folderId)
 	if err != nil {
@@ -177,8 +233,14 @@ func (m *MusicProvider) runBackfill(ctx context.Context, folderId bson.ObjectID)
 		return
 	}
 
-	providerId, walkPath, ok := m.backfillWalkPrefix(ctx, *folder)
+	providerId, walkPath, ok, transient := m.backfillWalkPrefix(ctx, *folder)
 	if !ok {
+		if transient {
+			// The spaces service may simply not be up yet (the startup race
+			// resumeIncompleteBackfills runs into): retry after
+			// backfillRetryInterval instead of waiting for the next restart.
+			m.scheduleBackfillRetry(folderId)
+		}
 		return
 	}
 

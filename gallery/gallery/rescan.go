@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -183,26 +184,81 @@ func (g *GalleryProvider) resumeIncompleteRescans(ctx context.Context) error {
 	return nil
 }
 
+// rescanRetryInterval is how long a rescan whose Space cannot be resolved
+// yet - the resolve REQUEST itself failed, e.g. the spaces service had no
+// responder up during the startup race resumeIncompleteRescans runs into -
+// waits before trying again. A var, like backfill.go's
+// backfillRetryInterval, so the integration tests can shorten it.
+var rescanRetryInterval = 30 * time.Second
+
+// scheduleRescanRetry re-runs one Gallery Source Folder's rescan after
+// rescanRetryInterval, at most one pending retry per folder at a time; a
+// retry whose resolution still fails transiently schedules the next one (via
+// runRescan), so a spaces service that comes up late is picked up without a
+// restart. RescanRunning stays set the whole time, so the folder keeps
+// reporting "rescan running" and a crash-restart still resumes it. The retry
+// timer runs on backfillCtx (which rescans share - see the rescanLimiter
+// docs): Stop cancels a pending retry like an in-flight walk, and a folder
+// REMOVEd while its retry is pending is a no-op when the retry fires
+// (runRescan finds no folder). Mirrors backfill.go's scheduleBackfillRetry.
+func (g *GalleryProvider) scheduleRescanRetry(folderId bson.ObjectID) {
+	ctx := g.backfillCtx
+	if ctx == nil {
+		return
+	}
+	if _, loaded := g.rescanRetryPending.LoadOrStore(folderId, true); loaded {
+		// a retry for this folder is already pending
+		return
+	}
+	g.wg.Add(1)
+	go func() {
+		defer g.wg.Done()
+		select {
+		case <-time.After(rescanRetryInterval):
+		case <-ctx.Done():
+			g.rescanRetryPending.Delete(folderId)
+			return
+		}
+		g.rescanRetryPending.Delete(folderId)
+		g.wg.Add(1)
+		go func() {
+			defer g.wg.Done()
+			if !g.rescanLimiter.Begin(ctx) {
+				// shutting down: RescanRunning stays set, the next Start's
+				// resumeIncompleteRescans picks the rescan up
+				return
+			}
+			defer g.rescanLimiter.End()
+			g.runRescan(ctx, folderId)
+		}()
+	}()
+}
+
 // runRescan drives one folder's genuine File Provider re-scan to completion:
 // a recursive walk (walkRescan) that makes file-indexer catch up with
 // reality, followed by a pass that heals any MetadataPending photo left
 // behind by backfill (healPendingMetadata) - see this file's package docs
 // and healPendingMetadata's docs for why both steps belong to one rescan.
 //
-// It always clears RescanRunning on the way out, walk error or not: a rescan
-// that failed partway is not retried automatically (unlike backfill, there is
-// no cursor to resume from), but it must not leave the folder stuck reporting
-// "running" forever - the user can simply trigger RESCAN again.
+// It clears RescanRunning on the way out, walk error or not: a rescan that
+// failed partway is not retried automatically (unlike backfill, there is no
+// cursor to resume from), but it must not leave the folder stuck reporting
+// "running" forever - the user can simply trigger RESCAN again. The one
+// exception is a Space that cannot be resolved YET (a transient transport
+// error, e.g. spaces is still starting when resumeIncompleteRescans runs):
+// that schedules a delayed retry and keeps RescanRunning set until the
+// retry - or a restart's resume - drives the walk, rather than dropping a
+// rescan the user asked for.
 func (g *GalleryProvider) runRescan(ctx context.Context, folderId bson.ObjectID) {
-	defer g.clearRescanRunning(context.Background(), folderId)
-
 	folder, err := g.loadSourceFolder(ctx, folderId)
 	if err != nil {
 		g.log.Error("failed to load gallery source folder for rescan; giving up", "error", err, "folderId", folderId.Hex())
+		g.clearRescanRunning(context.Background(), folderId)
 		return
 	}
 	if folder == nil {
-		// removed since RESCAN was requested: nothing to do
+		// removed since RESCAN was requested: nothing to do (the document
+		// carrying RescanRunning is gone, so there is no flag to clear)
 		return
 	}
 
@@ -211,12 +267,21 @@ func (g *GalleryProvider) runRescan(ctx context.Context, folderId bson.ObjectID)
 	defer job.Close()
 	job.Progress(0, -1, "Resolving folder")
 
-	p, ok := g.resolveFolderPrefix(ctx, *folder)
+	p, ok, transient := g.resolveFolderPrefix(ctx, *folder)
 	if !ok {
 		// resolveFolderPrefix already logged why
-		job.Fail(errors.New("folder does not resolve to a Space"))
+		if transient {
+			// keep RescanRunning set: the pending retry (or, after a
+			// restart, resumeIncompleteRescans) still owns the walk
+			g.scheduleRescanRetry(folderId)
+			job.Fail(errors.New("folder does not resolve yet; rescan will retry"))
+		} else {
+			job.Fail(errors.New("folder does not resolve to a Space"))
+			g.clearRescanRunning(context.Background(), folderId)
+		}
 		return
 	}
+	defer g.clearRescanRunning(context.Background(), folderId)
 
 	var jobErr error
 	job.Progress(0, -1, "Walking folder")

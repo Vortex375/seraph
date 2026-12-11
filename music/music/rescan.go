@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -172,25 +173,79 @@ func (m *MusicProvider) resumeIncompleteRescans(ctx context.Context) error {
 	return nil
 }
 
+// rescanRetryInterval is how long a rescan whose Space cannot be resolved
+// yet - the resolve REQUEST itself failed, e.g. the spaces service had no
+// responder up during the startup race resumeIncompleteRescans runs into -
+// waits before trying again. A var, like backfill.go's
+// backfillRetryInterval, so the integration tests can shorten it.
+var rescanRetryInterval = 30 * time.Second
+
+// scheduleRescanRetry re-runs one Music Folder's rescan after
+// rescanRetryInterval, at most one pending retry per folder at a time; a
+// retry whose resolution still fails transiently schedules the next one (via
+// runRescan), so a spaces service that comes up late is picked up without a
+// restart. RescanRunning stays set the whole time, so the folder keeps
+// reporting "rescan running" and a crash-restart still resumes it. The retry
+// timer runs on rescanCtx: Stop cancels a pending retry like an in-flight
+// walk, and a folder REMOVEd while its retry is pending is a no-op when the
+// retry fires (runRescan finds no folder). Mirrors backfill.go's
+// scheduleBackfillRetry.
+func (m *MusicProvider) scheduleRescanRetry(folderId bson.ObjectID) {
+	ctx := m.rescanCtx
+	if ctx == nil {
+		return
+	}
+	if _, loaded := m.rescanRetryPending.LoadOrStore(folderId, true); loaded {
+		// a retry for this folder is already pending
+		return
+	}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		select {
+		case <-time.After(rescanRetryInterval):
+		case <-ctx.Done():
+			m.rescanRetryPending.Delete(folderId)
+			return
+		}
+		m.rescanRetryPending.Delete(folderId)
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			if !m.rescanLimiter.Begin(ctx) {
+				// shutting down: RescanRunning stays set, the next Start's
+				// resumeIncompleteRescans picks the rescan up
+				return
+			}
+			defer m.rescanLimiter.End()
+			m.runRescan(ctx, folderId)
+		}()
+	}()
+}
+
 // runRescan drives one folder's genuine File Provider re-scan to completion:
 // a recursive walk (walkRescan) that makes file-indexer catch up with
 // reality, followed by a pass that tombstones any live Track the walk did
 // not see on disk (tombstoneMissing).
 //
-// It always clears RescanRunning on the way out, walk error or not: a rescan
-// that failed partway is not retried automatically (there is no cursor to
-// resume from), but it must not leave the folder stuck reporting "running"
-// forever - the user can simply trigger RESCAN again.
+// It clears RescanRunning on the way out, walk error or not: a rescan that
+// failed partway is not retried automatically (there is no cursor to resume
+// from), but it must not leave the folder stuck reporting "running" forever -
+// the user can simply trigger RESCAN again. The one exception is a Space that
+// cannot be resolved YET (a transient transport error, e.g. spaces is still
+// starting when resumeIncompleteRescans runs): that schedules a delayed
+// retry and keeps RescanRunning set until the retry - or a restart's resume -
+// drives the walk, rather than dropping a rescan the user asked for.
 func (m *MusicProvider) runRescan(ctx context.Context, folderId bson.ObjectID) {
-	defer m.clearRescanRunning(context.Background(), folderId)
-
 	folder, err := m.loadMusicFolder(ctx, folderId)
 	if err != nil {
 		m.log.Error("failed to load music folder for rescan; giving up", "error", err, "folderId", folderId.Hex())
+		m.clearRescanRunning(context.Background(), folderId)
 		return
 	}
 	if folder == nil {
-		// removed since RESCAN was requested: nothing to do
+		// removed since RESCAN was requested: nothing to do (the document
+		// carrying RescanRunning is gone, so there is no flag to clear)
 		return
 	}
 
@@ -199,12 +254,21 @@ func (m *MusicProvider) runRescan(ctx context.Context, folderId bson.ObjectID) {
 	defer job.Close()
 	job.Progress(0, -1, "Resolving folder")
 
-	p, ok := m.resolveRescanPrefix(ctx, *folder)
+	p, ok, transient := m.resolveRescanPrefix(ctx, *folder)
 	if !ok {
 		// resolveRescanPrefix already logged why
-		job.Fail(errors.New("folder does not resolve to a Space"))
+		if transient {
+			// keep RescanRunning set: the pending retry (or, after a
+			// restart, resumeIncompleteRescans) still owns the walk
+			m.scheduleRescanRetry(folderId)
+			job.Fail(errors.New("folder does not resolve yet; rescan will retry"))
+		} else {
+			job.Fail(errors.New("folder does not resolve to a Space"))
+			m.clearRescanRunning(context.Background(), folderId)
+		}
 		return
 	}
+	defer m.clearRescanRunning(context.Background(), folderId)
 
 	var jobErr error
 	job.Progress(0, -1, "Walking folder")
@@ -234,19 +298,30 @@ func (m *MusicProvider) runRescan(ctx context.Context, folderId bson.ObjectID) {
 // access revoked since the folder was configured). The walk and the
 // tombstone pass both run against this freshly resolved prefix, so a rescan
 // never walks a stale location.
-func (m *MusicProvider) resolveRescanPrefix(ctx context.Context, f MusicFolder) (resolvedFolder, bool) {
+//
+// It distinguishes the two failure shapes: a TRANSPORT error (the resolve
+// request itself failed - transient=true - e.g. the spaces service had no
+// responder up yet, so a later retry may succeed) and a Space that ANSWERS
+// but does not resolve (errored or empty resolution - permanent, retrying is
+// pointless). Both are warned about once here.
+func (m *MusicProvider) resolveRescanPrefix(ctx context.Context, f MusicFolder) (p resolvedFolder, ok, transient bool) {
 	res, err := m.resolveSpace(ctx, spacesResolveRequest(f))
-	if err != nil || res.Error != "" || res.ProviderId == "" {
+	if err != nil {
+		m.log.Warn("failed to resolve music folder for rescan; will retry",
+			"error", err, "userId", f.UserId, "spaceProviderId", f.SpaceProviderId, "path", f.Path)
+		return resolvedFolder{}, false, true
+	}
+	if res.Error != "" || res.ProviderId == "" {
 		m.log.Warn("music folder does not resolve; skipping its rescan",
 			"userId", f.UserId, "spaceProviderId", f.SpaceProviderId, "path", f.Path)
-		return resolvedFolder{}, false
+		return resolvedFolder{}, false, false
 	}
 	return resolvedFolder{
 		providerId:      res.ProviderId,
 		path:            joinPhysicalPath(res.Path, f.Path),
 		spaceProviderId: f.SpaceProviderId,
 		spacePath:       f.Path,
-	}, true
+	}, true, false
 }
 
 // walkRescan recursively lists p's physical directory tree through the File
