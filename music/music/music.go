@@ -26,6 +26,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -93,6 +94,15 @@ type MusicProvider struct {
 	// spaceschanged.go.
 	spacesChanged       *spacesChangedConsumer
 	spacesChangedCancel context.CancelFunc
+
+	// nowPlaying is the process-local store behind getNowPlaying (see
+	// annotations.go): scrobble submission=false records into it, entries
+	// expire after the track duration + 1 minute, and it is never persisted -
+	// losing it on restart matches what every other Subsonic server does.
+	// nowFunc is the injectable clock the expiry is computed against (see
+	// SetNowFunc); nil means the real clock.
+	nowPlaying nowPlayingStore
+	nowFunc    func() time.Time
 
 	ctx    context.Context
 	cancel context.CancelFunc

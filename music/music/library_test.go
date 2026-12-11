@@ -480,6 +480,9 @@ func TestBuildSubsonicHandlersRegistersBrowseMethods(t *testing.T) {
 		// T074 bookmark and play-queue handlers:
 		"getBookmarks", "createBookmark", "deleteBookmark",
 		"getPlayQueue", "savePlayQueue",
+		// T046 annotation handlers:
+		"star", "unstar", "setRating", "scrobble",
+		"getStarred", "getStarred2", "getNowPlaying",
 		// and the system methods stay registered:
 		"ping", "getLicense", "getUser",
 	} {
@@ -487,8 +490,8 @@ func TestBuildSubsonicHandlersRegistersBrowseMethods(t *testing.T) {
 			t.Errorf("%s must be registered in the dispatch table", method)
 		}
 	}
-	if len(table) != 26 {
-		t.Errorf("dispatch table has %d entries, want exactly 26", len(table))
+	if len(table) != 33 {
+		t.Errorf("dispatch table has %d entries, want exactly 33", len(table))
 	}
 }
 
