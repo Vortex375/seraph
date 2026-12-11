@@ -214,7 +214,10 @@ func (r *mediaRig) setResolve(res func(music.MusicResolveRequest) music.MusicRes
 
 // get performs one authenticated GET against /subsonic/rest/<method>. The
 // method is arbitrary so both the cover-art and the stream/download tests
-// share this rig.
+// share this rig. The request carries a bearer Authorization header: under
+// the R7 classification (contracts/subsonic-api.md "Authentication") a
+// credential-less request is rejected with error 10 before the auth
+// middleware runs.
 func (r *mediaRig) get(t *testing.T, method, query string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -222,7 +225,9 @@ func (r *mediaRig) get(t *testing.T, method, query string) *httptest.ResponseRec
 	if query != "" {
 		target += "?" + query
 	}
-	r.engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.Header.Set("Authorization", "Bearer test-token")
+	r.engine.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -249,8 +254,11 @@ func TestGetCoverArtServesRenderedCoverArt(t *testing.T) {
 	r := newMediaRig(t)
 
 	// Credential parameters must never steer the resolve: the userId comes
-	// from the authenticated session only.
-	rec := r.get(t, "getCoverArt", "v=1.16.1&c=DSub&id=song-1&u=someone&p=secret&t=token&s=abc&apiKey=key")
+	// from the authenticated session only. Combinations (u+p, u+t+s,
+	// apiKey + anything) are rejected by the R7 classification before the
+	// request runs, so a lone u is sent here; stripping itself is covered
+	// by TestForwardedRequestCarriesStrippedMethodUserAndParams.
+	rec := r.get(t, "getCoverArt", "v=1.16.1&c=DSub&id=song-1&u=someone")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "max-age=604800", rec.Header().Get("Cache-Control"))
 	assert.Equal(t, thumbnailer.ContentType, rec.Header().Get("Content-Type"))
@@ -404,7 +412,11 @@ func TestGetCoverArtRequiresAuth(t *testing.T) {
 	result.Handler.Setup(engine, engine.Group("/api"), engine.Group("/public-api"))
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/subsonic/rest/getCoverArt?v=1.16.1&id=song-1", nil))
+	req := httptest.NewRequest(http.MethodGet, "/subsonic/rest/getCoverArt?v=1.16.1&id=song-1", nil)
+	// The request carries a bearer token, so the auth failure maps to 40
+	// (a credential-less request is classified as 10 before the middleware).
+	req.Header.Set("Authorization", "Bearer test-token")
+	engine.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 	env := decodeXML(t, rec.Body.String())
 	assert.Equal(t, "failed", env.Status)
@@ -419,16 +431,20 @@ func TestGetCoverArtRequiresAuth(t *testing.T) {
 // TestStreamRangeReturns206 is the happy path for HTTP Range streaming
 // (FR-012): "Range: bytes=1000-1999" is answered with HTTP 206, exactly the
 // requested 1000 bytes of the source file, and a Content-Range header. The
-// resolve runs under the authenticated user (never the client's u/p/t/s
-// parameters) with purpose "audio".
+// resolve runs under the authenticated user with purpose "audio" (credential
+// stripping itself is covered by
+// TestForwardedRequestCarriesStrippedMethodUserAndParams; the R7
+// classification rejects credential combinations like u+p before the
+// endpoint runs).
 func TestStreamRangeReturns206(t *testing.T) {
 	r := newMediaRig(t)
 	r.seedAudioResolve()
 	content := audioContent()
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/subsonic/rest/stream?v=1.16.1&c=DSub&id=song-1&u=someone&p=secret&t=token&s=abc&apiKey=key", nil)
+	req := httptest.NewRequest(http.MethodGet, "/subsonic/rest/stream?v=1.16.1&c=DSub&id=song-1", nil)
 	req.Header.Set("Range", "bytes=1000-1999")
+	req.Header.Set("Authorization", "Bearer test-token")
 	r.engine.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusPartialContent, rec.Code, rec.Body.String())
@@ -447,6 +463,7 @@ func TestStreamRangeReturns206(t *testing.T) {
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/subsonic/rest/stream.view?v=1.16.1&id=song-1", nil)
 	req.Header.Set("Range", "bytes=0-99")
+	req.Header.Set("Authorization", "Bearer test-token")
 	r.engine.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusPartialContent, rec.Code, rec.Body.String())
 	assert.Equal(t, content[:100], rec.Body.Bytes())
@@ -458,7 +475,7 @@ func TestDownloadReturnsFullFile(t *testing.T) {
 	r := newMediaRig(t)
 	r.seedAudioResolve()
 
-	rec := r.get(t, "download", "v=1.16.1&c=DSub&id=song-1&u=someone&p=secret&t=token&s=abc&apiKey=key")
+	rec := r.get(t, "download", "v=1.16.1&c=DSub&id=song-1")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, audioContent(), rec.Body.Bytes())
 	assert.Contains(t, rec.Header().Get("Content-Type"), "audio/mpeg")

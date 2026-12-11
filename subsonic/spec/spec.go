@@ -132,6 +132,7 @@ type Response struct {
 	SearchResultTwo       *SearchResultTwo       `xml:"searchResult2"         json:"searchResult2,omitempty"`
 	SearchResultThree     *SearchResultThree     `xml:"searchResult3"         json:"searchResult3,omitempty"`
 	User                  *User                  `xml:"user"                  json:"user,omitempty"`
+	TokenInfo             *TokenInfo             `xml:"tokenInfo"             json:"tokenInfo,omitempty"`
 	Playlists             *Playlists             `xml:"playlists"             json:"playlists,omitempty"`
 	Playlist              *Playlist              `xml:"playlist"              json:"playlist,omitempty"`
 	ArtistInfo            *ArtistInfo            `xml:"artistInfo"            json:"artistInfo,omitempty"`
@@ -430,6 +431,25 @@ type User struct {
 	ShareRole           bool   `xml:"shareRole,attr"           json:"shareRole"`
 	VideoConversionRole bool   `xml:"videoConversionRole,attr" json:"videoConversionRole"`
 	Folder              []int  `xml:"folder,attr"              json:"folder"`
+}
+
+// TokenInfo is the answer to the tokenInfo system method, which the
+// api-gateway serves for apiKey-authenticated callers only
+// (contracts/subsonic-api.md "Supported methods"). The roles mirror the
+// fixed per-user roles getUser reports (R11).
+// https://opensubsonic.github.io/docs/responses/tokeninfo/
+type TokenInfo struct {
+	Username     string `xml:"username,attr"     json:"username"`
+	StreamRole   bool   `xml:"streamRole,attr"   json:"streamRole"`
+	DownloadRole bool   `xml:"downloadRole,attr" json:"downloadRole"`
+	PlaylistRole bool   `xml:"playlistRole,attr" json:"playlistRole"`
+	CoverArtRole bool   `xml:"coverArtRole,attr" json:"coverArtRole"`
+	AdminRole    bool   `xml:"adminRole,attr"    json:"adminRole"`
+	SettingsRole bool   `xml:"settingsRole,attr" json:"settingsRole"`
+	UploadRole   bool   `xml:"uploadRole,attr"   json:"uploadRole"`
+	PodcastRole  bool   `xml:"podcastRole,attr"  json:"podcastRole"`
+	ShareRole    bool   `xml:"shareRole,attr"    json:"shareRole"`
+	JukeboxRole  bool   `xml:"jukeboxRole,attr"  json:"jukeboxRole"`
 }
 
 type Playlists struct {
