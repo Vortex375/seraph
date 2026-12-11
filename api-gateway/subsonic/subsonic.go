@@ -49,6 +49,7 @@ import (
 var Module = fx.Module("subsonic",
 	fx.Provide(
 		New,
+		NewApiKeyHandler,
 	),
 )
 
