@@ -76,6 +76,14 @@ const ingestParallel = 4
 // itself failed. A var so tests can shorten it.
 var prefixCacheRetryInterval = 30 * time.Second
 
+// prefixCacheSelfHealInterval bounds how often an event that matches no
+// cached folder prefix may trigger an on-the-spot prefix-cache refresh (see
+// selfHealPrefixCache). Folders normally enter the cache on ADD, so this is
+// only a safety net for folders that appear without it; the rate limit keeps
+// a flood of out-of-folder events from turning into a resolve storm.
+// A var so tests can shorten it.
+var prefixCacheSelfHealInterval = 500 * time.Millisecond
+
 // coverImageNamePattern matches the folder-image file names of the CoverImage
 // entity (data-model.md): cover|folder|front with a jpg/jpeg/png/webp
 // extension, case-insensitive on the basename.
@@ -272,6 +280,30 @@ func (m *MusicProvider) refreshPrefixCache(ctx context.Context) error {
 	return nil
 }
 
+// selfHealPrefixCache refreshes the prefix cache on the spot when an
+// ingestible event matches no cached prefix: at most one refresh per
+// prefixCacheSelfHealInterval and none while one is already running, so a
+// flood of out-of-folder events cannot turn into a resolve storm. It
+// reports whether it initiated a refresh; the caller re-checks the match
+// afterwards. A refresh that fails simply leaves the cache as it was - the
+// event is then cheaply rejected like any other out-of-folder event.
+func (m *MusicProvider) selfHealPrefixCache(ctx context.Context) bool {
+	now := time.Now().UnixNano()
+	last := m.lastPrefixSelfHeal.Load()
+	if now-last < int64(prefixCacheSelfHealInterval) {
+		return false
+	}
+	if !m.lastPrefixSelfHeal.CompareAndSwap(last, now) {
+		// another worker is refreshing right now
+		return false
+	}
+	if err := m.refreshPrefixCache(ctx); err != nil {
+		m.log.Warn("self-healing music folder prefix cache refresh failed",
+			"error", err, "interval", prefixCacheSelfHealInterval)
+	}
+	return true
+}
+
 // cachePhysicalPrefix persists a freshly resolved physical prefix onto the
 // Music Folder document (MusicFolder.PhysicalProviderId/PhysicalPath), so a
 // later REMOVE sweep and the folder LIST projection see the current
@@ -389,7 +421,7 @@ func (ic *ingestConsumer) loop(ctx context.Context, wg *sync.WaitGroup) {
 		// are rare, so the brief inline Mongo work does not meaningfully
 		// stall the loop; the (potentially slow) tag fetches stay in the
 		// bounded worker pool below.
-		ev, state := ic.filter(msg)
+		ev, state := ic.filter(ctx, msg)
 		switch state {
 		case filterStateAcked, filterStateHold:
 			continue
@@ -445,7 +477,7 @@ const (
 // The filtering order matters: cheap, certain rejections are acked
 // immediately, while anything the service cannot yet decide (the prefix
 // cache not being loaded) is left unacked for redelivery.
-func (ic *ingestConsumer) filter(msg jetstream.Msg) (*events.FileChangedEvent, filterState) {
+func (ic *ingestConsumer) filter(ctx context.Context, msg jetstream.Msg) (*events.FileChangedEvent, filterState) {
 	m := ic.m
 
 	ev := events.FileChangedEvent{}
@@ -476,25 +508,41 @@ func (ic *ingestConsumer) filter(msg jetstream.Msg) (*events.FileChangedEvent, f
 		return &ev, filterStateHold
 	}
 
-	// cheap reject: no resolve, just a prefix-set lookup
-	if !m.prefixCache.matches(ev.ProviderID, ev.Path) {
-		msg.Ack()
-		return nil, filterStateAcked
-	}
-
 	switch ev.Change {
 	case events.FileChangedEventDeleted:
+		// cheap reject first: no resolve, just a prefix-set lookup
+		if !m.prefixCache.matches(ev.ProviderID, ev.Path) {
+			msg.Ack()
+			return nil, filterStateAcked
+		}
 		// a deletion tombstones whatever Track exists at the path (a
 		// non-audio file simply has none - markDeleted matches nothing)
 		return &ev, filterStateWork
 	case events.FileChangedEventCreated, events.FileChangedEventChanged:
+		var candidate filterState
 		switch {
 		case isAudioFile(&ev):
-			return &ev, filterStateWork
+			candidate = filterStateWork
 		case isCoverImageName(ev.Path):
-			return &ev, filterStateCoverImage
+			candidate = filterStateCoverImage
 		default:
 			// neither audio nor a cover-image candidate: nothing to ingest
+		}
+		if candidate != filterStateAcked && !m.prefixCache.matches(ev.ProviderID, ev.Path) {
+			// The event is ingestible but matches no cached folder prefix.
+			// Folders enter the cache on ADD (see folders.go); a folder that
+			// appears without it - a direct database change, or a resolution
+			// that was down while it was added - would have its first events
+			// cheaply rejected forever, so refresh the cache once (rate
+			// limited) and re-check before giving up on the event.
+			if m.selfHealPrefixCache(ctx) && m.prefixCache.matches(ev.ProviderID, ev.Path) {
+				return &ev, candidate
+			}
+			msg.Ack()
+			return nil, filterStateAcked
+		}
+		if candidate != filterStateAcked {
+			return &ev, candidate
 		}
 	}
 
@@ -608,6 +656,20 @@ func (m *MusicProvider) upsertTrack(ctx context.Context, ev *events.FileChangedE
 	// is here again whatever the previous document said about deletion.
 	set["deleted"] = false
 	set["deletedAt"] = int64(0)
+
+	// R4 move identity (identity.go): when no live track sits at this
+	// physical location, a tombstone with the same fingerprint inside the
+	// 7-day window is revived in place at the new path (same _id) instead of
+	// a second document being inserted; an expired same-fingerprint
+	// tombstone is purged first. Errors leave the event unacked like any
+	// other ingest failure.
+	revived, err := m.reviveOrPurgeTombstone(ctx, ev.ProviderID, ev.Path, track.Fingerprint, set)
+	if err != nil {
+		return err
+	}
+	if revived {
+		return nil
+	}
 
 	update := bson.M{
 		"$set":         set,
