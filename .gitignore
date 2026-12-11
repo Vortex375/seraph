@@ -2,3 +2,12 @@
 .env
 .env.seraph-prod
 .factory/
+
+# local, never committed: per-service dev configs (may hold secrets), built binaries, logs
+/*/config.yaml
+*.log
+/rest-requests.http
+/.vscode/
+/file-provider-dir/file-provider-dir
+/log-viewer/log-viewer
+/thumbnailer/thumbnailer/fixture_*.jpg
