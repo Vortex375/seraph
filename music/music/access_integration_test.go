@@ -60,6 +60,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,6 +108,15 @@ type accessResolveStub struct {
 
 	mu     sync.Mutex
 	spaces map[string]*accessStubSpace // by spaceProviderId
+
+	// crudFailures makes the next N spaces.crud READs answer with an error
+	// instead of the Space record - a transient spaces-service failure for
+	// the spaces.changed handler's reference check (see
+	// spaceschanged_integration_test.go).
+	crudFailures int
+	// crudReads counts every spaces.crud READ the stub has seen, so tests
+	// can observe redelivery of an unacked spaces.changed message.
+	crudReads atomic.Int32
 }
 
 func newAccessResolveStub(t *testing.T, nc *nats.Conn) *accessResolveStub {
@@ -187,7 +197,22 @@ func (s *accessResolveStub) handleCrud(msg *nats.Msg) {
 	}{}
 
 	if req.Operation == "READ" && req.Space.Id != "" {
+		s.crudReads.Add(1)
+
 		s.mu.Lock()
+		if s.crudFailures > 0 {
+			// inject the transient failure: answer with an error, exactly
+			// like the real service reports an unreachable database
+			s.crudFailures--
+			s.mu.Unlock()
+
+			data, _ := json.Marshal(&struct {
+				Error string `json:"error"`
+			}{Error: "injected transient failure"})
+			msg.Respond(data)
+			return
+		}
+
 		for _, rec := range s.spaces {
 			if rec.id == req.Space.Id {
 				resp.Space = []wireSpace{{
@@ -272,6 +297,46 @@ func (s *accessResolveStub) revokeUser(userId string) {
 	for _, spaceId := range affected {
 		s.publishSpaceChanged(spaceId, events.SpaceChangedEventUpdated)
 	}
+}
+
+// deleteSpace removes the Space record entirely - simulating DELETE - and
+// publishes the "deleted" event the real spaces service publishes for the
+// same DELETE. After this, spaces.crud READ for the Space returns no
+// documents, exactly like the real service after FindOneAndDelete.
+func (s *accessResolveStub) deleteSpace(spaceProviderId string) {
+	s.t.Helper()
+
+	s.mu.Lock()
+	var spaceId string
+	for key, rec := range s.spaces {
+		if rec.spaceProviderId == spaceProviderId {
+			spaceId = rec.id
+			delete(s.spaces, key)
+			break
+		}
+	}
+	s.mu.Unlock()
+
+	require.NotEmpty(s.t, spaceId, "unknown space %q", spaceProviderId)
+
+	s.publishSpaceChanged(spaceId, events.SpaceChangedEventDeleted)
+}
+
+// failNextCrudReads makes the next n spaces.crud READs answer with an error
+// instead of the Space record - the transient spaces-service failure the
+// spaces.changed handler must survive by leaving its message unacked for
+// JetStream redelivery (see spaceschanged_integration_test.go).
+func (s *accessResolveStub) failNextCrudReads(n int) {
+	s.t.Helper()
+
+	s.mu.Lock()
+	s.crudFailures = n
+	s.mu.Unlock()
+}
+
+// crudReadCount returns how many spaces.crud READs the stub has seen.
+func (s *accessResolveStub) crudReadCount() int32 {
+	return s.crudReads.Load()
 }
 
 func (s *accessResolveStub) publishSpaceChanged(spaceId, change string) {

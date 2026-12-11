@@ -322,13 +322,20 @@ func TestMusicIngestQueueJobIsPublished(t *testing.T) {
 			"(T033: the SERAPH_MUSIC_INGEST consumer does not exist yet)")
 	}
 
-	// Red until T060: no code under music/music/ publishes JobEvents yet;
-	// T060 must add a messaging.NewJob(m.nc, "music.ingest", ...) queue
-	// report (see gallery's reportIngestJob in gallery/gallery/ingest.go).
+	// The key appears with the reporter's cadence, not instantly:
+	// reportIngestJob (ingest.go) emits once when the ingest consumer
+	// starts and then every 10 s, and messaging.Job stays quiet while a
+	// report's values are unchanged - so this watcher may well have
+	// subscribed AFTER the consumer's first idle report, and the queued
+	// event's Pending 0 -> 1 change only reaches the wire on the next tick.
+	// Poll across more than two report periods rather than asserting at
+	// once; losing that subscription race must not fail the test.
 	const ingestKey = "music.ingest"
-	require.True(t, jobs.hasKey(ingestKey),
-		"no JobEvent was published on key %q: the music service does not yet emit ingest queue job progress "+
-			"(T060: publish via messaging.NewJob + Job.Pending like gallery's reportIngestJob does)", ingestKey)
+	require.Eventually(t, func() bool {
+		return jobs.hasKey(ingestKey)
+	}, 25*time.Second, 500*time.Millisecond,
+		"no JobEvent was published on key %q within two report periods: the music service does not "+
+			"emit ingest queue job progress", ingestKey)
 
 	running := jobs.waitState(t, ingestKey, "running")
 	assert.Greater(t, running.Pending, int64(0),
