@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 import 'package:seraph_app/src/app_bar/app_bar.dart';
+import 'package:seraph_app/src/music/api_keys_view.dart';
 import 'package:seraph_app/src/music/music_detail_views.dart';
 import 'package:seraph_app/src/music/music_models.dart';
 import 'package:seraph_app/src/music/music_playback.dart';
@@ -163,6 +164,12 @@ class _MusicViewState extends State<MusicView> {
           context,
           routeName: kMusicViewRouteName,
           actions: [
+            IconButton(
+              icon: const Icon(Icons.key),
+              tooltip: 'API keys',
+              onPressed: () =>
+                  Navigator.of(context).pushNamed(ApiKeysView.routeName),
+            ),
             IconButton(
               icon: const Icon(Icons.queue_music),
               tooltip: 'Playlists',
