@@ -387,12 +387,20 @@ func parseVersion(v string) (major, minor, revision int, ok bool) {
 }
 
 // envelopeFields are the fields of spec.Response owned by the envelope;
-// everything else is copied from the music service's payload.
+// everything else is copied from the music service's payload. The identity
+// attributes (type, serverVersion, openSubsonic) and error belong to the
+// envelope too: a forwarded payload decodes into a zero-value spec.Response
+// whose empty fields must never clobber what spec.NewResponse stamped (the
+// live-stack ping once came back type:"" openSubsonic:false because of it).
 var envelopeFields = map[string]bool{
-	"XMLName": true,
-	"Status":  true,
-	"Version": true,
-	"XMLNS":   true,
+	"XMLName":       true,
+	"Status":        true,
+	"Version":       true,
+	"XMLNS":         true,
+	"Type":          true,
+	"ServerVersion": true,
+	"OpenSubsonic":  true,
+	"Error":         true,
 }
 
 func copyPayload(dst, src *spec.Response) {
