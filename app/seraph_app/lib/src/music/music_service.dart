@@ -164,9 +164,29 @@ class MusicApiException implements Exception {
   String toString() {
     final detail = message ?? '';
     return detail.isEmpty
-        ? 'MusicApiException($statusCode)'
-        : 'MusicApiException($statusCode): $detail';
+        ? '$runtimeType($statusCode)'
+        : '$runtimeType($statusCode): $detail';
   }
+}
+
+/// The music folder already exists: ADD answered 409 (gateway errorClass
+/// `Invalid`). Unlike gallery's add, adding a configured folder twice is not
+/// idempotent - the UI can tell the user the folder is already there.
+class MusicFolderAlreadyExistsException extends MusicApiException {
+  const MusicFolderAlreadyExistsException(super.statusCode, super.message);
+}
+
+/// A re-scan of the folder is already running: RESCAN answered 409 with
+/// errorClass `Busy`. The UI may offer to retry later.
+class MusicFolderRescanBusyException extends MusicApiException {
+  const MusicFolderRescanBusyException(super.statusCode, super.message);
+}
+
+/// The music folder does not exist (REMOVE/RESCAN answered 404, errorClass
+/// `NotFound`) - e.g. it was removed on another device. The UI can refresh
+/// its list.
+class MusicFolderNotFoundException extends MusicApiException {
+  const MusicFolderNotFoundException(super.statusCode, super.message);
 }
 
 /// Talks to the Seraph REST endpoints under `/api/subsonic/*` through the
@@ -193,9 +213,16 @@ class MusicService {
   Future<Map<String, String>> _getRequestHeaders() =>
       loginController.authHeaders();
 
-  /// Maps a failed response onto a [MusicApiException], pulling any message
-  /// out of the body (plain string, or JSON with `error`/`message`).
-  Never _fail(DioException e) {
+  /// Builds the failure for a rejected response: pulls the status code, any
+  /// message (plain-string body or JSON `error`/`message`) and the music
+  /// error class (`Invalid`/`NotFound`/`Forbidden`/`Busy`) out of the body.
+  /// [classify] lets each call site raise the endpoint's *specific* typed
+  /// exception (already-exists, rescan-busy, not-found) where it applies;
+  /// anything it declines stays a plain [MusicApiException].
+  Never _fail(
+    DioException e, {
+    MusicApiException? Function(int statusCode, String? message)? classify,
+  }) {
     final data = e.response?.data;
     String? message;
     if (data is String && data.trim().isNotEmpty) {
@@ -204,8 +231,13 @@ class MusicService {
       final candidate = data['error'] ?? data['message'];
       if (candidate is String && candidate.isNotEmpty) message = candidate;
     }
-    throw MusicApiException(e.response?.statusCode ?? 0, message);
+    final code = e.response?.statusCode ?? 0;
+    throw classify?.call(code, message) ?? MusicApiException(code, message);
   }
+
+  static bool _busy(DioException e) =>
+      e.response?.data is Map &&
+      (e.response?.data as Map)['errorClass'] == 'Busy';
 
   /// Lists the user's Subsonic API keys (never their plaintext keys).
   Future<List<ApiKey>> listApiKeys() async {
@@ -279,28 +311,45 @@ class MusicService {
   }
 
   /// Adds a Music Folder in Space terms (`POST /api/music/folders`,
-  /// body `{spaceProviderId, path}`, 201 on success). Indexing starts
-  /// server-side; watch [scanState] via [listFolders] to see it progress.
+  /// body `{spaceProviderId, path}`, 201 on success) and returns the added
+  /// folder. Indexing (backfill) starts server-side; watch its
+  /// [MusicFolder.scanState] via [listFolders] to see it progress.
+  ///
+  /// Unlike gallery's add, adding a folder that already exists is *not*
+  /// idempotent: the server answers 409, surfaced as
+  /// [MusicFolderAlreadyExistsException].
   Future<MusicFolder> addFolder(String spaceProviderId, String path) async {
     try {
       final response = await dio.post<dynamic>(
         '/api/music/folders',
-        data: {
-          'spaceProviderId': spaceProviderId,
-          'path': path,
-        },
+        data: {'spaceProviderId': spaceProviderId, 'path': path},
         options: Options(headers: await _getRequestHeaders()),
       );
       final data = response.data;
-      if (data is Map<String, dynamic>) return MusicFolder.fromJson(data);
+      // The gateway's MusicFolderCrudResponse carries the created folder in
+      // `folders`; tolerate a bare folder map too.
+      if (data is Map<String, dynamic>) {
+        final rawList = data['folders'];
+        if (rawList is List && rawList.isNotEmpty) {
+          return MusicFolder.listFromJson(rawList).first;
+        }
+        return MusicFolder.fromJson(data);
+      }
       throw const MusicApiException(500, 'Malformed add-folder response');
     } on DioException catch (e) {
-      return _fail(e);
+      return _fail(
+        e,
+        classify: (code, message) => code == 409
+            ? MusicFolderAlreadyExistsException(code, message)
+            : null,
+      );
     }
   }
 
   /// Removes a Music Folder from the user's configuration (204 on success).
   /// This deletes no files - the music stays in the Space.
+  /// Throws [MusicFolderNotFoundException] when the folder is not configured
+  /// (e.g. removed on another device); refresh with [listFolders].
   Future<void> removeFolder(String id) async {
     try {
       await dio.delete<dynamic>(
@@ -308,22 +357,48 @@ class MusicService {
         options: Options(headers: await _getRequestHeaders()),
       );
     } on DioException catch (e) {
-      _fail(e);
+      _fail(
+        e,
+        classify: (code, message) =>
+            code == 404 ? MusicFolderNotFoundException(code, message) : null,
+      );
     }
   }
 
   /// Triggers a re-scan of the folder (`POST /api/music/folders/:id/rescan`,
-  /// 202 on success; 409 while one is already running -> [MusicApiException]).
-  /// Runs in the background on the server; callers should re-fetch
-  /// [listFolders] to watch [MusicFolder.scanState].
-  Future<void> rescanFolder(String id) async {
+  /// 202 on success), returning the folder as the server reports it right
+  /// after starting - its [MusicFolder.scanState] should read
+  /// [MusicScanState.rescanning], or null when the response carried no body.
+  ///
+  /// The re-scan itself runs in the background on the server; callers should
+  /// keep re-fetching [listFolders] to watch [MusicFolder.scanState] flip
+  /// back to [MusicScanState.idle]. Refuses with
+  /// [MusicFolderRescanBusyException] (409, errorClass `Busy`) while a re-scan
+  /// of that folder is already running, and throws
+  /// [MusicFolderNotFoundException] (404) when the folder is not configured.
+  Future<MusicFolder?> rescanFolder(String id) async {
     try {
-      await dio.post<dynamic>(
+      final response = await dio.post<dynamic>(
         '/api/music/folders/$id/rescan',
         options: Options(headers: await _getRequestHeaders()),
       );
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        final rawList = data['folders'];
+        if (rawList is List && rawList.isNotEmpty) {
+          return MusicFolder.listFromJson(rawList).first;
+        }
+      }
+      return null;
     } on DioException catch (e) {
-      _fail(e);
+      _fail(
+        e,
+        classify: (code, message) => switch ((code, _busy(e))) {
+          (404, _) => MusicFolderNotFoundException(code, message),
+          (409, true) => MusicFolderRescanBusyException(code, message),
+          _ => null,
+        },
+      );
     }
   }
 }
