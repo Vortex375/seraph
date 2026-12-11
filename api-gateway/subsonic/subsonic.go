@@ -58,6 +58,12 @@ type Params struct {
 	Log  *logging.Logger
 	Nc   *nats.Conn
 	Auth auth.Auth
+
+	// ApiKeys resolves the client-supplied Subsonic API key (R7 step 1,
+	// contracts/subsonic-api.md). It is optional so the gateway starts
+	// unchanged until the US2 auth steps (T072) wire the store in; a nil
+	// store resolves no key.
+	ApiKeys auth.ApiKeyStore `optional:"true"`
 }
 
 type Result struct {
@@ -71,15 +77,19 @@ type subsonicHandler struct {
 	log    *slog.Logger
 	nc     *nats.Conn
 	auth   auth.Auth
+	// apiKeys resolves Subsonic API keys for R7 step 1; nil until T072
+	// wires the Mongo-backed store in.
+	apiKeys auth.ApiKeyStore
 }
 
 func New(p Params) Result {
 	return Result{
 		Handler: &subsonicHandler{
-			logger: p.Log,
-			log:    p.Log.GetLogger("subsonic"),
-			nc:     p.Nc,
-			auth:   p.Auth,
+			logger:  p.Log,
+			log:     p.Log.GetLogger("subsonic"),
+			nc:      p.Nc,
+			auth:    p.Auth,
+			apiKeys: p.ApiKeys,
 		},
 	}
 }
