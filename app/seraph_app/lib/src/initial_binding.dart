@@ -18,8 +18,10 @@ import 'package:seraph_app/src/gallery/mirror/webdav_gallery_upload_backend.dart
 import 'package:seraph_app/src/gallery/mirror/gallery_upload_service.dart';
 import 'package:seraph_app/src/gallery/sync/gallery_backup_schedule_coordinator.dart';
 import 'package:seraph_app/src/gallery/sync/gallery_data_sync_controller.dart';
+import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
 import 'package:seraph_app/src/music/music_service.dart';
+import 'package:seraph_app/src/music/subsonic_client.dart';
 import 'package:seraph_app/src/search/search_service.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/spaces_admin/spaces_list_controller.dart';
@@ -42,6 +44,16 @@ class InitialBinding extends Bindings {
     Get.put(JobsService(Get.find(), Get.find()));
     Get.put(GalleryService(Get.find(), Get.find()));
     Get.put(MusicService(Get.find(), Get.find()));
+    // The Music page (/music) browses through this client; built lazily so
+    // nothing pays for a SubsonicClient until the route is visited, and only
+    // once per session (fenix reuses the instance after re-registration).
+    Get.lazyPut(
+      () => SubsonicClient(
+        Get.find<SettingsController>(),
+        Get.find<LoginController>(),
+      ),
+      fenix: true,
+    );
     // Both already opened and registered in main.dart, ahead of
     // LoginController - see that file's comment for why (ticket 23's
     // cross-isolate token-refresh lock). Reused here via Get.find rather

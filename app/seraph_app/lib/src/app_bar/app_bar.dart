@@ -6,6 +6,7 @@ import 'package:seraph_app/src/gallery/gallery_view.dart';
 import 'package:seraph_app/src/jobs/jobs_view.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/media_player/history_view.dart';
+import 'package:seraph_app/src/music/music_view.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/spaces_admin/spaces_list_view.dart';
 import '../settings/settings_view.dart';
@@ -85,6 +86,10 @@ Widget _buildDropdown(bool isAdmin, String currentRoute) {
     const DropdownMenuItem(
       value: GalleryView.routeName,
       child: Text('Gallery', overflow: TextOverflow.ellipsis),
+    ),
+    const DropdownMenuItem(
+      value: kMusicViewRouteName,
+      child: Text('Music', overflow: TextOverflow.ellipsis),
     ),
     const DropdownMenuItem(
       value: ChatView.routeName,
