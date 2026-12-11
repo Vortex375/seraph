@@ -31,15 +31,40 @@ import (
 // [spec.Error] the error is reported instead.
 type subsonicHandler func(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error)
 
-// subsonicHandlers is the dispatch table of registered Subsonic methods. Only
-// the system-level methods supported by Seraph are registered here;
-// getOpenSubsonicExtensions and tokenInfo are answered by the api-gateway
-// (see specs/001-subsonic-music-library, tasks T021/T023). Every other method
-// - known but unregistered or completely unknown - reports as unsupported.
+// subsonicHandlers is the dispatch table of registered Subsonic methods. It
+// holds the static, provider-independent system methods; getOpenSubsonicExtensions
+// and tokenInfo are answered by the api-gateway (see
+// specs/001-subsonic-music-library, tasks T021/T023). The browse handlers of
+// library.go (T038) are methods on [MusicProvider] and are bound to the
+// provider in buildSubsonicHandlers. Every other method - known but
+// unregistered or completely unknown - reports as unsupported.
 var subsonicHandlers = map[string]subsonicHandler{
 	"ping":       subsonicPing,
 	"getLicense": subsonicGetLicense,
 	"getUser":    subsonicGetUser,
+}
+
+// buildSubsonicHandlers returns the full dispatch table for the provider m:
+// the static system methods of subsonicHandlers plus the six browse handlers
+// (T038) bound to m. MusicProvider.New builds it once; a zero-value provider
+// (the unit tests) gets one rebuilt on demand in dispatchSubsonic.
+func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
+	table := make(map[string]subsonicHandler, len(subsonicHandlers)+6)
+	for method, handler := range subsonicHandlers {
+		table[method] = handler
+	}
+
+	// Browse handlers (T038): every track query goes through the caller's
+	// freshly resolved Music Folders (access.go); malformed, unknown or not
+	// visible ids report Subsonic error 70.
+	table["getMusicFolders"] = m.subsonicGetMusicFolders
+	table["getIndexes"] = m.subsonicGetIndexes
+	table["getMusicDirectory"] = m.subsonicGetMusicDirectory
+	table["getSong"] = m.subsonicGetSong
+	table["search2"] = m.subsonicSearch2
+	table["search3"] = m.subsonicSearch3
+
+	return table
 }
 
 // unsupportedSubsonic builds the response for methods Seraph does not
@@ -56,9 +81,17 @@ func unsupportedSubsonic(method string) *MusicSubsonicResponse {
 }
 
 // dispatchSubsonic executes the Subsonic method, dispatching to the
-// registered handler or reporting the method as unsupported.
-func dispatchSubsonic(ctx context.Context, userId, client, method string, p params.Params) *MusicSubsonicResponse {
-	handler, ok := subsonicHandlers[method]
+// registered handler or reporting the method as unsupported. The dispatch
+// table is the provider's (built in New from buildSubsonicHandlers); a
+// provider without one - the zero value of the unit tests - falls back to
+// building one on the spot.
+func (m *MusicProvider) dispatchSubsonic(ctx context.Context, userId, client, method string, p params.Params) *MusicSubsonicResponse {
+	table := m.subsonicHandlers
+	if table == nil {
+		table = buildSubsonicHandlers(m)
+	}
+
+	handler, ok := table[method]
 	if !ok {
 		return unsupportedSubsonic(method)
 	}

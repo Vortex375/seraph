@@ -26,10 +26,12 @@ import (
 	"umbasa.net/seraph/subsonic/spec"
 )
 
-// dispatchFor tests dispatches with empty params for a fixed caller.
+// dispatchFor tests dispatches with empty params for a fixed caller. The
+// zero-value provider builds its dispatch table on demand (see
+// dispatchSubsonic); the system methods need no provider state.
 func dispatchFor(t *testing.T, method string) *MusicSubsonicResponse {
 	t.Helper()
-	return dispatchSubsonic(context.Background(), "alice", "testclient", method, nil)
+	return (&MusicProvider{}).dispatchSubsonic(context.Background(), "alice", "testclient", method, nil)
 }
 
 // TestDispatchPing verifies ping answers with an empty success payload.
@@ -63,7 +65,7 @@ func TestDispatchGetLicense(t *testing.T) {
 // TestDispatchGetUser verifies getUser ignores any username parameter and
 // returns the caller's record with the fixed contract roles.
 func TestDispatchGetUser(t *testing.T) {
-	resp := dispatchSubsonic(context.Background(), "alice", "testclient", "getUser",
+	resp := (&MusicProvider{}).dispatchSubsonic(context.Background(), "alice", "testclient", "getUser",
 		map[string][]string{"username": {"someone-else"}})
 
 	if resp.Error != nil {
