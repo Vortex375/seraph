@@ -19,10 +19,13 @@
 package subsonic
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"umbasa.net/seraph/file-provider/fileprovider"
@@ -133,4 +136,108 @@ func (h *subsonicHandler) handleGetCoverArt(ctx *gin.Context, params url.Values,
 	ctx.DataFromReader(http.StatusOK, stat.Size(), thumbnailer.ContentType, fastReader, map[string]string{
 		"Cache-Control": "max-age=604800",
 	})
+}
+
+// handleStream serves the original audio bytes of one song (R8, FR-012).
+// maxBitRate, format and timeOffset are ignored entirely (FR-015): no
+// transcoding is performed or advertised. Every failure path is a Subsonic
+// error envelope with HTTP 200 (contracts/subsonic-api.md); raw 4xx/5xx are
+// never returned.
+//
+// The userId always comes from the authenticated session; the client can
+// never steer the access check.
+func (h *subsonicHandler) handleStream(ctx *gin.Context, params url.Values, userId string) {
+	h.serveAudioFile(ctx, params, userId)
+}
+
+// handleDownload serves the complete original file bytes of one song
+// (R8). It is the same code path as handleStream: both differ only in
+// client intent.
+func (h *subsonicHandler) handleDownload(ctx *gin.Context, params url.Values, userId string) {
+	h.serveAudioFile(ctx, params, userId)
+}
+
+// serveAudioFile resolves the song id via seraph.music.resolve (purpose
+// "audio"), opens the resolved physical file and serves it with
+// http.ServeContent (Range/206, If-Modified-Since, Content-Length). All
+// error detection happens before any byte is served.
+func (h *subsonicHandler) serveAudioFile(ctx *gin.Context, params url.Values, userId string) {
+	id := params.Get("id")
+	if id == "" {
+		h.writeResponse(ctx, params, spec.NewError(10, "required parameter missing: %s", "id"))
+		return
+	}
+
+	resolveReq := music.MusicResolveRequest{
+		UserId:  userId,
+		Id:      id,
+		Purpose: music.MusicResolvePurposeAudio,
+	}
+	resolveRes := music.MusicResolveResponse{}
+	if err := messaging.Request(ctx.Request.Context(), h.nc, music.MusicResolveTopic, messaging.Json(&resolveReq), messaging.Json(&resolveRes)); err != nil {
+		h.log.Error("audio resolve failed", "id", id, "error", err)
+		h.writeResponse(ctx, params, spec.NewError(0, "internal error"))
+		return
+	}
+	if resolveRes.Error != nil {
+		// The resolver's own verdict (e.g. error 70 for a foreign or
+		// invisible id) is passed through unchanged.
+		h.writeResponse(ctx, params, spec.NewError(resolveRes.Error.Code, "%s", resolveRes.Error.Message))
+		return
+	}
+	if resolveRes.Kind != music.MusicResolveKindFile {
+		h.writeResponse(ctx, params, spec.NewError(70, "the requested data was not found"))
+		return
+	}
+
+	source, err := h.selectMediaSource(ctx, &resolveRes)
+	if err != nil {
+		h.log.Error("error opening audio file", "id", id, "error", err)
+		h.writeResponse(ctx, params, spec.NewError(0, "internal error"))
+		return
+	}
+	defer source.close()
+
+	ctx.Header("Content-Type", source.mime)
+	http.ServeContent(ctx.Writer, ctx.Request, "", source.modTime, source.reader)
+}
+
+// mediaSource is an opened audio file with the metadata http.ServeContent
+// needs. close releases both the file and its file provider client.
+type mediaSource struct {
+	reader  io.ReadSeekCloser
+	size    int64
+	modTime time.Time
+	mime    string
+	close   func()
+}
+
+// selectMediaSource is the single reader-selection seam for audio bytes
+// (R8). It always returns the raw file provider file today.
+//
+// This is where a future transcoder plugs in: when transcoding is
+// implemented (maxBitRate / format / timeOffset from the request), this
+// function - and only this function - decides which reader serves the bytes.
+func (h *subsonicHandler) selectMediaSource(ctx *gin.Context, resolveRes *music.MusicResolveResponse) (*mediaSource, error) {
+	client := fileprovider.NewFileProviderClient(resolveRes.ProviderId, h.nc, h.logger)
+	file, err := client.OpenFile(ctx.Request.Context(), resolveRes.Path, os.O_RDONLY, 0)
+	if err != nil {
+		client.Close()
+		return nil, fmt.Errorf("error opening audio file: %w", err)
+	}
+
+	mime := resolveRes.Mime
+	if mime == "" {
+		mime = "application/octet-stream"
+	}
+	return &mediaSource{
+		reader:  file,
+		size:    resolveRes.Size,
+		modTime: time.UnixMilli(resolveRes.ModTime),
+		mime:    mime,
+		close: func() {
+			file.Close()
+			client.Close()
+		},
+	}, nil
 }

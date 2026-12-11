@@ -179,6 +179,19 @@ func (h *subsonicHandler) handle(ctx *gin.Context) {
 		return
 	}
 
+	// stream and download are served by the gateway itself: they resolve
+	// the id and serve the original audio bytes over HTTP (with Range
+	// support), so they are never forwarded to the music service. Like
+	// getCoverArt, they run after the v/c checks and authentication.
+	if method == "stream" {
+		h.handleStream(ctx, params, userId)
+		return
+	}
+	if method == "download" {
+		h.handleDownload(ctx, params, userId)
+		return
+	}
+
 	req := music.MusicSubsonicRequest{
 		UserId: userId,
 		Client: client,
