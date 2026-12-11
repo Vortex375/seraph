@@ -87,6 +87,13 @@ type MusicProvider struct {
 	ingest             *ingestConsumer
 	ingestCancel       context.CancelFunc
 
+	// spacesChanged is the durable spaces.changed consumer that keeps the
+	// ingestion prefix cache current when a Space's resolution changes
+	// underneath a folder rather than the folder set itself changing; see
+	// spaceschanged.go.
+	spacesChanged       *spacesChangedConsumer
+	spacesChangedCancel context.CancelFunc
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -200,6 +207,15 @@ func (m *MusicProvider) Start() error {
 		m.ingest = ingest
 	}
 
+	spacesChangedCtx, spacesChangedCancel := context.WithCancel(context.Background())
+	m.spacesChangedCancel = spacesChangedCancel
+	spacesChanged, err := m.startSpacesChangedConsumer(spacesChangedCtx)
+	if err != nil {
+		m.log.Error("failed to start spaces.changed consumer; the ingestion prefix cache will not invalidate on Space changes until restart", "error", err)
+	} else {
+		m.spacesChanged = spacesChanged
+	}
+
 	// created before the first resume: an interrupted backfill that is
 	// resumed below runs on this context, cancelled on Stop
 	backfillCtx, backfillCancel := context.WithCancel(context.Background())
@@ -249,6 +265,14 @@ func (m *MusicProvider) Stop() error {
 	if m.ingestCancel != nil {
 		m.ingestCancel()
 		m.ingestCancel = nil
+	}
+	if m.spacesChanged != nil {
+		m.spacesChanged.stop()
+		m.spacesChanged = nil
+	}
+	if m.spacesChangedCancel != nil {
+		m.spacesChangedCancel()
+		m.spacesChangedCancel = nil
 	}
 
 	if m.cancel != nil {
