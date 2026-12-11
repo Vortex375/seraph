@@ -42,7 +42,11 @@ import (
 //
 //	1 - the initial extraction: seraph.audio.tags (TagLib) fields plus the
 //	    derived ids, fingerprint and search string of data-model.md.
-const currentTagVersion = 1
+//	2 - the T011/T012 audio-metadata fields: BitRateKbps, SampleRateHz,
+//	    Channels, Compilation and the MusicBrainz track/album/artist ids.
+//	    Tracks indexed before those fields existed carry version 1 (or no
+//	    version at all) and are re-tagged by the sweep (tagsweep.go).
+const currentTagVersion = 2
 
 // fetchTags requests the audio tags of the file at (providerId, filePath)
 // from the audio-metadata service over seraph.audio.tags, exactly as the
@@ -78,7 +82,9 @@ func (m *MusicProvider) fetchTags(ctx context.Context, providerId, filePath stri
 func applyTags(track *Track, resp *audiometadata.TagsResponse) error {
 	switch resp.ErrorClass {
 	case "":
-		// tags read fine
+		// tags read fine; clear any tagError a previous read left behind,
+		// so a file that became readable again heals on re-tag (sweep)
+		track.TagError = ""
 	case audiometadata.ErrorClassUnsupported, audiometadata.ErrorClassUnreadable:
 		msg := resp.Error
 		if msg == "" {
