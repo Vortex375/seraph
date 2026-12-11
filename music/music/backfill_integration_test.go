@@ -725,7 +725,7 @@ func TestRescanFindsTrackMissingFromFileIndex(t *testing.T) {
 	emptyIndex := newMusicStubFileIndex(t, nc, 0)
 	_ = emptyIndex
 
-	missedPath := backfillPhysicalRoot + "/missed-song.mp3"
+	missedPath := backfillPhysicalRoot + "/jazz/missed-song.mp3"
 	fakeAudioTags(t, nc, map[string]audiometadata.TagsResponse{
 		backfillPhysicalPid + "/" + missedPath: {Title: "Missed Song", Artist: "The Overlooked", Album: "Unindexed"},
 	})
