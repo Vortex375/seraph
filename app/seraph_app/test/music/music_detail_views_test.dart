@@ -1,0 +1,464 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:oidc/oidc.dart';
+import 'package:seraph_app/src/login/login_controller.dart';
+import 'package:seraph_app/src/music/music_detail_views.dart';
+import 'package:seraph_app/src/music/music_models.dart';
+import 'package:seraph_app/src/music/subsonic_client.dart';
+import 'package:seraph_app/src/settings/settings_controller.dart';
+
+/// A 1x1 transparent PNG, used as the "cover art" bytes the fake cover-art
+/// endpoint answers with.
+const _pngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8'
+    'z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+/// Wraps [payload] into the envelope contents `SubsonicClient.call` returns.
+Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
+      'status': 'ok',
+      ...payload,
+    };
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('ArtistDetailView', () {
+    testWidgets('lists the albums of the getArtist response', (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        expect(method, 'getArtist');
+        expect(params, {'id': 'ar-1'});
+        return _ok({
+          'artist': {
+            'id': 'ar-1',
+            'name': 'Ada Lovelace',
+            'album': [
+              {
+                'id': 'al-1',
+                'name': 'Album One',
+                'year': 2020,
+                'songCount': 2,
+                'song': [
+                  {'id': 't1', 'title': 'Song A', 'duration': 125},
+                  {'id': 't2', 'title': 'Song B'},
+                ],
+              },
+              {'id': 'al-2', 'name': 'Album Two'},
+            ],
+          },
+        });
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: ArtistDetailView(artistId: 'ar-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Ada Lovelace'), findsOneWidget);
+      expect(find.text('Album One'), findsOneWidget);
+      expect(find.text('Album Two'), findsOneWidget);
+    });
+
+    testWidgets('play-all hands over every album song, flattened in order',
+        (tester) async {
+      final playedAll = <List<TrackChild>>[];
+      final client = _artistClient();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ArtistDetailView(
+            artistId: 'ar-1',
+            client: client,
+            onPlayAll: playedAll.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Play all'));
+      await tester.pump();
+
+      expect(playedAll.single.map((t) => t.id), ['t1', 't2']);
+    });
+  });
+
+  group('AlbumDetailView', () {
+    testWidgets('renders tracks in server order and shows the cover',
+        (tester) async {
+      final adapter = _CoverArtAdapter();
+      final client = _albumClient(dio: Dio()..httpClientAdapter = adapter);
+
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      final titles = tester
+          .widgetList<ListTile>(find.byType(ListTile))
+          .map((tile) => (tile.title! as Text).data)
+          .toList();
+      expect(titles, ['First', 'Second', 'Third']);
+
+      // The cover went out through the authenticated Dio request ...
+      expect(adapter.requested, hasLength(1));
+      expect(adapter.requested.single.path, '/subsonic/rest/getCoverArt');
+      expect(adapter.requested.single.queryParameters['id'], 'cover-1');
+      // ... and decoded into an image instead of the placeholder.
+      expect(find.byType(Image), findsOneWidget);
+    });
+
+    testWidgets('play actions invoke the callbacks with right tracks/index',
+        (tester) async {
+      final playedAll = <List<TrackChild>>[];
+      final played = <(List<TrackChild>, int)>[];
+      final nextUp = <TrackChild>[];
+      final client = _albumClient();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AlbumDetailView(
+            albumId: 'al-1',
+            client: client,
+            onPlayAll: playedAll.add,
+            onPlay: (tracks, index) => played.add((tracks, index)),
+            onPlayNext: nextUp.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Play all'));
+      await tester.pump();
+      expect(playedAll.single.map((t) => t.id), ['t1', 't2', 't3']);
+
+      await tester.tap(find.text('Second'));
+      await tester.pump();
+      expect(played, hasLength(1));
+      expect(played.single.$2, 1);
+      expect(played.single.$1.map((t) => t.id), ['t1', 't2', 't3']);
+
+      // The second track row's queue button.
+      await tester.tap(find.byTooltip('Play next').at(1));
+      await tester.pump();
+      expect(nextUp.single.id, 't2');
+    });
+
+    testWidgets('star toggle calls star then unstar and flips the icon',
+        (tester) async {
+      final client = _albumClient();
+
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.star_border), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Star'));
+      await tester.pumpAndSettle();
+      expect(client.calls, ['getAlbum', 'star']);
+      expect(client.callParams.last, {'id': 'al-1'});
+      expect(find.byIcon(Icons.star), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Unstar'));
+      await tester.pumpAndSettle();
+      expect(client.calls, ['getAlbum', 'star', 'unstar']);
+      expect(client.callParams.last, {'id': 'al-1'});
+      expect(find.byIcon(Icons.star_border), findsOneWidget);
+    });
+  });
+
+  group('FolderDetailView', () {
+    testWidgets('tapping a directory row loads its children', (tester) async {
+      final client = _folderClient();
+
+      await tester.pumpWidget(
+        MaterialApp(
+            home: FolderDetailView(directoryId: 'root', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Alpha'), findsOneWidget);
+      expect(find.text('Subfolder'), findsOneWidget);
+      expect(client.callsOf('getMusicDirectory'), ['root']);
+
+      await tester.tap(find.text('Subfolder'));
+      await tester.pumpAndSettle();
+
+      expect(client.callsOf('getMusicDirectory'), ['root', 'sub']);
+      expect(find.text('Slow Song'), findsOneWidget);
+
+      // The back button steps up a level without leaving the page.
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Alpha'), findsOneWidget);
+    });
+
+    testWidgets('play actions use the folder audio tracks in order',
+        (tester) async {
+      final playedAll = <List<TrackChild>>[];
+      final played = <(List<TrackChild>, int)>[];
+      final nextUp = <TrackChild>[];
+      final client = _folderClient();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FolderDetailView(
+            directoryId: 'root',
+            client: client,
+            onPlayAll: playedAll.add,
+            onPlay: (tracks, index) => played.add((tracks, index)),
+            onPlayNext: nextUp.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Play all'));
+      await tester.pump();
+      // Directories are excluded from the play list; only 'Alpha' remains.
+      expect(playedAll.single.map((t) => t.id), ['a1']);
+
+      await tester.tap(find.text('Alpha'));
+      await tester.pump();
+      expect(played.single.$2, 0);
+      expect(played.single.$1.map((t) => t.id), ['a1']);
+
+      await tester.tap(find.byTooltip('Play next'));
+      await tester.pump();
+      expect(nextUp.single.id, 'a1');
+    });
+  });
+
+  group('error handling', () {
+    testWidgets('a SubsonicException renders an error state, not a crash',
+        (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        throw const SubsonicException(70, "Couldn't find album");
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'missing', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text("Couldn't find album"), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+  });
+}
+
+// --- fixtures ---------------------------------------------------------------
+
+_FakeSubsonicClient _artistClient() => _FakeSubsonicClient((method, params) {
+      expect(method, 'getArtist');
+      return _ok({
+        'artist': {
+          'id': 'ar-1',
+          'name': 'Ada Lovelace',
+          'album': [
+            {
+              'id': 'al-1',
+              'name': 'Album One',
+              'song': [
+                {'id': 't1', 'title': 'Song A'},
+                {'id': 't2', 'title': 'Song B'},
+              ],
+            },
+          ],
+        },
+      });
+    });
+
+_FakeSubsonicClient _albumClient({Dio? dio}) => _FakeSubsonicClient(
+      (method, params) {
+        if (method != 'getAlbum') {
+          // star/unstar and anything else: a plain ok reply.
+          return _ok({});
+        }
+        expect(params, {'id': 'al-1'});
+        return _ok({
+          'album': {
+            'id': 'al-1',
+            'name': 'Greatest',
+            'artist': 'Ada Lovelace',
+            'year': 1999,
+            'songCount': 3,
+            'duration': 400,
+            'coverArt': 'cover-1',
+            'song': [
+              {
+                'id': 't1',
+                'title': 'First',
+                'track': 1,
+                'duration': 100,
+                'artist': 'Ada Lovelace',
+              },
+              {'id': 't2', 'title': 'Second', 'track': 2},
+              {'id': 't3', 'title': 'Third', 'track': 3},
+            ],
+          },
+        });
+      },
+      dio: dio,
+    );
+
+_FakeSubsonicClient _folderClient() => _FakeSubsonicClient((method, params) {
+      expect(method, 'getMusicDirectory');
+      switch (params?['id']) {
+        case 'root':
+          return _ok({
+            'directory': {
+              'id': 'root',
+              'name': 'Music',
+              'child': [
+                {'id': 'sub', 'title': 'Subfolder', 'isDir': true},
+                {'id': 'a1', 'title': 'Alpha', 'duration': 60},
+              ],
+            },
+          });
+        case 'sub':
+          return _ok({
+            'directory': {
+              'id': 'sub',
+              'name': 'Subfolder',
+              'child': [
+                {'id': 's1', 'title': 'Slow Song', 'duration': 90},
+              ],
+            },
+          });
+        default:
+          return _ok({
+            'directory': {'id': '${params?['id']}', 'name': ''},
+          });
+      }
+    });
+
+// --- fakes ------------------------------------------------------------------
+
+/// A [SubsonicClient] whose `call` is answered by [responder] and recorded;
+/// `dio` still works for real requests (cover art), via an injected adapter.
+class _FakeSubsonicClient extends SubsonicClient {
+  _FakeSubsonicClient(this._responder, {Dio? dio})
+      : super(
+          _FakeSettingsController('http://server.example.com'),
+          _FakeLoginController(),
+          dio: dio ?? Dio(),
+        );
+
+  final Map<String, dynamic> Function(
+      String method, Map<String, dynamic>? params) _responder;
+
+  /// Every `call` method name, in order.
+  final List<String> calls = [];
+
+  /// The params of every `call`, in order.
+  final List<Map<String, dynamic>?> callParams = [];
+
+  /// The ids (or whatever param) seen for one method, in order.
+  List<Object?> callsOf(String method) => [
+        for (var i = 0; i < calls.length; i++)
+          if (calls[i] == method) callParams[i]?['id'],
+      ];
+
+  @override
+  Future<Map<String, dynamic>> call(
+    String method, [
+    Map<String, dynamic>? params,
+  ]) async {
+    calls.add(method);
+    callParams.add(params);
+    return _responder(method, params);
+  }
+}
+
+/// Answers every request with the 1x1 PNG and records the requested URIs.
+class _CoverArtAdapter implements HttpClientAdapter {
+  final List<Uri> requested = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requested.add(options.uri);
+    return ResponseBody.fromBytes(
+      base64Decode(_pngBase64),
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['image/png'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _FakeSettingsController implements SettingsController {
+  _FakeSettingsController(String url) : _url = Rx<String>(url);
+
+  @override
+  Rx<String> get serverUrl => _url;
+  final Rx<String> _url;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Fakes just enough of [LoginController] for the `AuthHeaders` extension to
+/// hand out a Bearer header, mirroring `test/music/subsonic_client_test.dart`.
+class _FakeLoginController extends GetxController implements LoginController {
+  _FakeLoginController()
+      : _currentUser = Rx<OidcUser?>(
+          _FakeUser('token-abc'),
+        );
+
+  final Rx<OidcUser?> _currentUser;
+  final Rx<bool> _isInitialized = true.obs;
+
+  @override
+  Rx<bool> get isInitialized => _isInitialized;
+
+  @override
+  Rx<OidcUser?> get currentUser => _currentUser;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeUser implements OidcUser {
+  _FakeUser(String accessToken) : token = _FakeToken(accessToken);
+
+  @override
+  final OidcToken token;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeToken implements OidcToken {
+  _FakeToken(this.accessToken);
+
+  @override
+  final String accessToken;
+
+  @override
+  Duration? get expiresIn => const Duration(minutes: 5);
+
+  @override
+  bool isAccessTokenAboutToExpire({
+    DateTime? now,
+    DateTime? overrideCreationTime,
+    Duration tolerance = const Duration(minutes: 1),
+  }) =>
+      false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
