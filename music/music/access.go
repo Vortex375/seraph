@@ -50,6 +50,10 @@ import (
 // MusicFolder.PhysicalProviderId/PhysicalPath (the persisted resolution)
 // must NOT be used here: they exist only to scope REMOVE's tombstone sweep.
 type resolvedFolder struct {
+	// folderId is the Music Folder's ObjectID hex - the id its Subsonic
+	// directory ids (research.md R6) and getMusicFolders entries carry
+	folderId string
+
 	// physical location every matching Track is found under
 	providerId string
 	path       string // cleaned, no trailing slash except root "/"
@@ -165,6 +169,7 @@ func (m *MusicProvider) resolveMusicFolders(ctx context.Context, folders []Music
 		}
 
 		resolved = append(resolved, resolvedFolder{
+			folderId:        f.Id.Hex(),
 			providerId:      res.ProviderId,
 			path:            joinPhysicalPath(res.Path, f.Path),
 			spaceProviderId: f.SpaceProviderId,

@@ -73,6 +73,11 @@ type MusicProvider struct {
 	subsub     *nats.Subscription
 	resolveSub *nats.Subscription
 
+	// subsonicHandlers is this provider's Subsonic dispatch table: the
+	// static system methods plus the browse handlers bound to m (see
+	// buildSubsonicHandlers in subsonic.go). Built once in New.
+	subsonicHandlers map[string]subsonicHandler
+
 	// prefixCache and the durable file-change consumer implement event
 	// ingestion; see ingest.go. lastPrefixSelfHeal is the nano timestamp of
 	// the last on-the-spot self-heal refresh (see selfHealPrefixCache).
@@ -101,17 +106,18 @@ type MusicProvider struct {
 
 // New constructs the music provider.
 func New(p Params) (Result, error) {
-	return Result{
-		MusicProvider: &MusicProvider{
-			log:             p.Logger.GetLogger("music"),
-			tracer:          p.Tracing.TracerProvider.Tracer("music"),
-			nc:              p.Nc,
-			js:              p.Js,
-			db:              p.Db,
-			prefixCache:     newPrefixCache(),
-			backfillLimiter: util.NewLimiter(backfillParallel),
-		},
-	}, nil
+	provider := &MusicProvider{
+		log:             p.Logger.GetLogger("music"),
+		tracer:          p.Tracing.TracerProvider.Tracer("music"),
+		nc:              p.Nc,
+		js:              p.Js,
+		db:              p.Db,
+		prefixCache:     newPrefixCache(),
+		backfillLimiter: util.NewLimiter(backfillParallel),
+	}
+	provider.subsonicHandlers = buildSubsonicHandlers(provider)
+
+	return Result{MusicProvider: provider}, nil
 }
 
 // Start queue-subscribes the topics the gateway sends requests on. Like the
@@ -261,7 +267,7 @@ func (m *MusicProvider) Stop() error {
 // registered handlers (see subsonic.go). Unregistered and unknown methods
 // report as unsupported.
 func (m *MusicProvider) handleSubsonic(ctx context.Context, req *MusicSubsonicRequest) *MusicSubsonicResponse {
-	return dispatchSubsonic(ctx, req.UserId, req.Client, req.Method, toParams(req.Params))
+	return m.dispatchSubsonic(ctx, req.UserId, req.Client, req.Method, toParams(req.Params))
 }
 
 // handleResolve resolves a song, album or artist to the physical file the

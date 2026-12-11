@@ -70,6 +70,27 @@ func (t Time) MarshalJSON() ([]byte, error) {
 	return json.Marshal(t.String())
 }
 
+// UnmarshalJSON is the inverse of MarshalJSON: the empty string a zero Time
+// marshals to decodes back to the zero Time instead of failing, so
+// responses round-trip (e.g. "played": "" on every child element). Without
+// it the promoted time.Time decoder would reject the empty string.
+func (t *Time) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	if s == "" {
+		t.Time = time.Time{}
+		return nil
+	}
+	parsed, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return err
+	}
+	t.Time = parsed
+	return nil
+}
+
 func (t Time) MarshalXMLAttr(name xml.Name) (xml.Attr, error) {
 	return xml.Attr{Name: name, Value: t.String()}, nil
 }
@@ -365,7 +386,10 @@ type MusicFolders struct {
 }
 
 type MusicFolder struct {
-	ID   int    `xml:"id,attr"             json:"id"`
+	// ID is the music folder's 24-hex ObjectID as a string: Seraph keys
+	// music folders by their ObjectID (contracts/subsonic-api.md, "Id
+	// formats"), and directory ids embed that hex (research.md R6).
+	ID   string `xml:"id,attr"             json:"id"`
 	Name string `xml:"name,attr,omitempty" json:"name,omitempty"`
 }
 
