@@ -35,6 +35,7 @@ import (
 	"umbasa.net/seraph/api-gateway/services"
 	"umbasa.net/seraph/api-gateway/shares"
 	"umbasa.net/seraph/api-gateway/spaces"
+	"umbasa.net/seraph/api-gateway/subsonic"
 	"umbasa.net/seraph/api-gateway/webdav"
 	"umbasa.net/seraph/config"
 	"umbasa.net/seraph/logging"
@@ -67,6 +68,7 @@ func main() {
 		spaces.Module,
 		services.Module,
 		shares.Module,
+		subsonic.Module,
 		webdav.Module,
 
 		fx.Provide(auth.NewMigrations),
