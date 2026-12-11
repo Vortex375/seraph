@@ -1,0 +1,718 @@
+// Detail pages for the Subsonic music library: one artist (their albums),
+// one album (its tracks with cover art and a star/unstar toggle) and one
+// music folder (browsable via `getMusicDirectory`, where `dir`-kind children
+// open a nested level).
+//
+// Every page is playback-agnostic: it never touches the audio player itself.
+// Instead it exposes three optional injectable callbacks - play-all,
+// play-from-index and play-next - that the playback wiring (T054) fills in;
+// a callback that is absent simply makes the corresponding action inert.
+// Cover art cannot ride on plain `Image.network`: `/subsonic/rest/getCoverArt`
+// requires the bearer auth header, so the bytes are fetched through Dio with
+// `LoginController.authHeaders` (the `GalleryImageLoader` pattern) and a
+// placeholder icon stands in on any error or missing id.
+//
+// Models and the HTTP client are reused as-is from `music_models.dart` and
+// `subsonic_client.dart`; nothing here duplicates or re-implements them.
+
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:seraph_app/src/login/login_controller.dart';
+import 'package:seraph_app/src/music/music_models.dart';
+import 'package:seraph_app/src/music/subsonic_client.dart';
+
+/// Starts playback of [tracks] as a whole queue ("play all").
+///
+/// The pages stay playback-agnostic; the playback layer (T054) supplies this
+/// and maps each track to its WebDAV stream URL.
+typedef PlayAllHandler = void Function(List<TrackChild> tracks);
+
+/// Starts playback of [tracks] beginning at [index].
+typedef PlayFromHandler = void Function(List<TrackChild> tracks, int index);
+
+/// Queues [track] to play right after the current one ("play next").
+typedef PlayNextHandler = void Function(TrackChild track);
+
+/// The albums of one artist, fetched with `getArtist`.
+///
+/// Shows every album the artist owns; the play-all action hands the flattened
+/// songs of all albums to [onPlayAll], and each album row can play its own
+/// songs or queue its first track next.
+class ArtistDetailView extends StatefulWidget {
+  const ArtistDetailView({
+    super.key,
+    required this.artistId,
+    this.client,
+    this.onPlayAll,
+    this.onPlay,
+    this.onPlayNext,
+  });
+
+  /// The artist id passed to `getArtist`.
+  final String artistId;
+
+  /// The client to talk to; defaults to the registered [SubsonicClient]
+  /// (once T056 registers one in dependency injection).
+  final SubsonicClient? client;
+
+  /// Plays every song of every album of this artist; inert when null.
+  final PlayAllHandler? onPlayAll;
+
+  /// Plays one album's songs from its first track; inert when null.
+  final PlayFromHandler? onPlay;
+
+  /// Queues the album's first track next; inert when null.
+  final PlayNextHandler? onPlayNext;
+
+  @override
+  State<ArtistDetailView> createState() => _ArtistDetailViewState();
+}
+
+class _ArtistDetailViewState extends State<ArtistDetailView> {
+  late final SubsonicClient _client;
+
+  Artist? _artist;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _client = widget.client ?? Get.find<SubsonicClient>();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _artist = null;
+      _error = null;
+    });
+    try {
+      final result = await _client.call('getArtist', {'id': widget.artistId});
+      final envelope = SubsonicEnvelope.fromJson(result);
+      if (!mounted) return;
+      setState(() => _artist = envelope.artist);
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() => _error = describeSubsonicError(e));
+    }
+  }
+
+  /// All songs of all albums, in album order; empty while loading.
+  List<TrackChild> get _allSongs {
+    final artist = _artist;
+    if (artist == null) return const [];
+    return [
+      for (final album in artist.albums) ...album.songs,
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final artist = _artist;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          artist != null && artist.name.isNotEmpty ? artist.name : 'Artist',
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.play_arrow),
+            tooltip: 'Play all',
+            onPressed: widget.onPlayAll == null || _allSongs.isEmpty
+                ? null
+                : () => widget.onPlayAll!(_allSongs),
+          ),
+        ],
+      ),
+      body: _buildBody(context, artist),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, Artist? artist) {
+    final error = _error;
+    if (error != null) {
+      return SubsonicErrorBody(message: error, onRetry: _load);
+    }
+    if (artist == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (artist.albums.isEmpty) {
+      return const Center(child: Text('No albums'));
+    }
+    return ListView.builder(
+      itemCount: artist.albums.length,
+      itemBuilder: (context, i) => _albumTile(context, artist.albums[i]),
+    );
+  }
+
+  Widget _albumTile(BuildContext context, Album album) {
+    final songs = album.songs;
+    final canPlay = songs.isNotEmpty;
+    final details = <String>[
+      if (album.year != null) '${album.year}',
+      if (album.songCount > 0) '${album.songCount} songs',
+    ].join(' · ');
+    return ListTile(
+      leading: SubsonicCoverArt(
+        client: _client,
+        coverArtId: album.coverArt,
+        size: 56,
+      ),
+      title: Text(album.name.isEmpty ? '(untitled album)' : album.name),
+      subtitle: details.isEmpty ? null : Text(details),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            icon: const Icon(Icons.play_arrow),
+            tooltip: 'Play album',
+            onPressed: !canPlay || widget.onPlay == null
+                ? null
+                : () => widget.onPlay!(songs, 0),
+          ),
+          IconButton(
+            icon: const Icon(Icons.queue),
+            tooltip: 'Play next',
+            onPressed: !canPlay || widget.onPlayNext == null
+                ? null
+                : () => widget.onPlayNext!(songs.first),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One album: its cover art, metadata and track list, plus the star/unstar
+/// toggle (`star`/`unstar` with the album id) required by FR-023.
+///
+/// Tapping a track plays the album from that track; the queue icon on a row
+/// queues that single track next.
+class AlbumDetailView extends StatefulWidget {
+  const AlbumDetailView({
+    super.key,
+    required this.albumId,
+    this.client,
+    this.onPlayAll,
+    this.onPlay,
+    this.onPlayNext,
+  });
+
+  /// The album id passed to `getAlbum`.
+  final String albumId;
+
+  /// The client to talk to; defaults to the registered [SubsonicClient]
+  /// (once T056 registers one in dependency injection).
+  final SubsonicClient? client;
+
+  /// Plays the whole album from its first track; inert when null.
+  final PlayAllHandler? onPlayAll;
+
+  /// Plays the album's tracks starting at the tapped index; inert when null.
+  final PlayFromHandler? onPlay;
+
+  /// Queues one track next; inert when null.
+  final PlayNextHandler? onPlayNext;
+
+  @override
+  State<AlbumDetailView> createState() => _AlbumDetailViewState();
+}
+
+class _AlbumDetailViewState extends State<AlbumDetailView> {
+  late final SubsonicClient _client;
+
+  Album? _album;
+  String? _error;
+
+  /// Mirrors `album.starred != null` so the toggle can flip locally without
+  /// refetching; null on the model means unstarred.
+  bool _starred = false;
+  bool _starBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _client = widget.client ?? Get.find<SubsonicClient>();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _album = null;
+      _error = null;
+    });
+    try {
+      final result = await _client.call('getAlbum', {'id': widget.albumId});
+      final envelope = SubsonicEnvelope.fromJson(result);
+      final album = envelope.album;
+      if (!mounted) return;
+      setState(() {
+        _album = album;
+        _starred = album != null && album.starred != null;
+      });
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() => _error = describeSubsonicError(e));
+    }
+  }
+
+  Future<void> _toggleStar() async {
+    final album = _album;
+    final id = album?.id;
+    if (id == null || _starBusy) return;
+    setState(() => _starBusy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      if (_starred) {
+        await _client.call('unstar', {'id': id});
+      } else {
+        await _client.call('star', {'id': id});
+      }
+      if (!mounted) return;
+      setState(() {
+        _starred = !_starred;
+        _starBusy = false;
+      });
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() => _starBusy = false);
+      messenger.showSnackBar(
+        SnackBar(
+            content:
+                Text('Could not update star: ${describeSubsonicError(e)}')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final album = _album;
+    return Scaffold(
+      appBar: AppBar(
+        title:
+            Text(album != null && album.name.isNotEmpty ? album.name : 'Album'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.play_arrow),
+            tooltip: 'Play all',
+            onPressed:
+                widget.onPlayAll == null || album == null || album.songs.isEmpty
+                    ? null
+                    : () => widget.onPlayAll!(album.songs),
+          ),
+          IconButton(
+            icon: Icon(_starred ? Icons.star : Icons.star_border),
+            tooltip: _starred ? 'Unstar' : 'Star',
+            onPressed: album?.id == null || _starBusy ? null : _toggleStar,
+          ),
+        ],
+      ),
+      body: _buildBody(context, album),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, Album? album) {
+    final error = _error;
+    if (error != null) {
+      return SubsonicErrorBody(message: error, onRetry: _load);
+    }
+    if (album == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final info = <String>[
+      if (album.artist.isNotEmpty) album.artist,
+      if (album.year != null) '${album.year}',
+      if (album.songCount > 0) '${album.songCount} songs',
+      if (album.duration > 0) formatSubsonicDuration(album.duration),
+    ].join(' · ');
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: SubsonicCoverArt(
+            client: _client,
+            coverArtId: album.coverArt,
+            size: 200,
+          ),
+        ),
+        if (info.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(info, textAlign: TextAlign.center),
+          ),
+        Expanded(
+          child: album.songs.isEmpty
+              ? const Center(child: Text('No tracks'))
+              : ListView.builder(
+                  itemCount: album.songs.length,
+                  itemBuilder: (context, i) =>
+                      _trackTile(context, album.songs, i),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _trackTile(BuildContext context, List<TrackChild> tracks, int index) {
+    final track = tracks[index];
+    final onPlay = widget.onPlay;
+    final onPlayNext = widget.onPlayNext;
+    final details = <String>[
+      if (track.artist.isNotEmpty) track.artist,
+      if (track.duration > 0) formatSubsonicDuration(track.duration),
+    ].join(' · ');
+    return ListTile(
+      leading: Text(
+        track.trackNumber != null ? '${track.trackNumber}' : '${index + 1}',
+        textAlign: TextAlign.center,
+      ),
+      title: Text(track.title.isEmpty ? '(untitled track)' : track.title),
+      subtitle: details.isEmpty ? null : Text(details),
+      trailing: IconButton(
+        icon: const Icon(Icons.queue_music),
+        tooltip: 'Play next',
+        onPressed: onPlayNext == null ? null : () => onPlayNext(track),
+      ),
+      onTap: onPlay == null ? null : () => onPlay(tracks, index),
+    );
+  }
+}
+
+/// Browsing of one music folder via `getMusicDirectory`.
+///
+/// `dir`-kind children open a nested directory level (with a back button in
+/// the app bar to step back up), audio children are playable: tapping one
+/// plays the folder's audio tracks from that track, the queue icon queues a
+/// single track next, and play-all hands the current folder's audio tracks
+/// (not recursively) to [onPlayAll].
+class FolderDetailView extends StatefulWidget {
+  const FolderDetailView({
+    super.key,
+    required this.directoryId,
+    this.client,
+    this.onPlayAll,
+    this.onPlay,
+    this.onPlayNext,
+  });
+
+  /// The directory id passed to `getMusicDirectory` for the first level.
+  final String directoryId;
+
+  /// The client to talk to; defaults to the registered [SubsonicClient]
+  /// (once T056 registers one in dependency injection).
+  final SubsonicClient? client;
+
+  /// Plays the current folder's audio tracks; inert when null.
+  final PlayAllHandler? onPlayAll;
+
+  /// Plays the current folder's audio tracks from the tapped one; inert when
+  /// null. The index counts audio tracks only, directories excluded.
+  final PlayFromHandler? onPlay;
+
+  /// Queues one audio track next; inert when null.
+  final PlayNextHandler? onPlayNext;
+
+  @override
+  State<FolderDetailView> createState() => _FolderDetailViewState();
+}
+
+class _FolderDetailViewState extends State<FolderDetailView> {
+  late final SubsonicClient _client;
+
+  /// Stack of visited directories; the last entry is the one on screen.
+  final List<MusicDirectory> _history = [];
+  String? _error;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _client = widget.client ?? Get.find<SubsonicClient>();
+    _load(widget.directoryId);
+  }
+
+  MusicDirectory? get _current => _history.isEmpty ? null : _history.last;
+
+  /// The current folder's playable (non-`dir`) children, in server order.
+  List<TrackChild> get _audioTracks {
+    final dir = _current;
+    if (dir == null) return const [];
+    return dir.children.where((c) => !c.isDir).toList(growable: false);
+  }
+
+  Future<void> _load(String id) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await _client.call('getMusicDirectory', {'id': id});
+      final envelope = SubsonicEnvelope.fromJson(result);
+      if (!mounted) return;
+      setState(() {
+        _history.add(envelope.directory ?? MusicDirectory(id: id, name: id));
+        _loading = false;
+      });
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = describeSubsonicError(e);
+      });
+    }
+  }
+
+  void _popLevel() {
+    if (_history.length <= 1) return;
+    setState(() => _history.removeLast());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _current;
+    return Scaffold(
+      appBar: AppBar(
+        leading: _history.length > 1
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back),
+                tooltip: 'Back',
+                onPressed: _popLevel,
+              )
+            : null,
+        title: Text(current != null && current.name.isNotEmpty
+            ? current.name
+            : 'Folder'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.play_arrow),
+            tooltip: 'Play all',
+            onPressed: widget.onPlayAll == null || _audioTracks.isEmpty
+                ? null
+                : () => widget.onPlayAll!(_audioTracks),
+          ),
+        ],
+      ),
+      body: _buildBody(context),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
+    final error = _error;
+    if (error != null) {
+      return SubsonicErrorBody(
+        message: error,
+        onRetry: () => _load(widget.directoryId),
+      );
+    }
+    final current = _current;
+    if (_loading || current == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (current.children.isEmpty) {
+      return const Center(child: Text('Empty folder'));
+    }
+    // Audio position only counts non-dir children, matching _audioTracks.
+    var audioIndex = 0;
+    return ListView.builder(
+      itemCount: current.children.length,
+      itemBuilder: (context, i) {
+        final child = current.children[i];
+        if (child.isDir) {
+          return _dirTile(context, child);
+        }
+        return _audioTile(context, child, audioIndex++);
+      },
+    );
+  }
+
+  Widget _dirTile(BuildContext context, TrackChild child) {
+    final id = child.id;
+    return ListTile(
+      leading: const Icon(Icons.folder),
+      title: Text(child.title.isEmpty ? '(untitled folder)' : child.title),
+      onTap: id == null ? null : () => _load(id),
+    );
+  }
+
+  Widget _audioTile(BuildContext context, TrackChild track, int audioIndex) {
+    final onPlay = widget.onPlay;
+    final onPlayNext = widget.onPlayNext;
+    final details = <String>[
+      if (track.artist.isNotEmpty) track.artist,
+      if (track.duration > 0) formatSubsonicDuration(track.duration),
+    ].join(' · ');
+    return ListTile(
+      leading: const Icon(Icons.music_note),
+      title: Text(track.title.isEmpty ? '(untitled track)' : track.title),
+      subtitle: details.isEmpty ? null : Text(details),
+      trailing: IconButton(
+        icon: const Icon(Icons.queue_music),
+        tooltip: 'Play next',
+        onPressed: onPlayNext == null ? null : () => onPlayNext(track),
+      ),
+      onTap: onPlay == null ? null : () => onPlay(_audioTracks, audioIndex),
+    );
+  }
+}
+
+/// A Subsonic cover-art image at [size] pixels square.
+///
+/// Fetched through the client's Dio with the bearer auth header
+/// (`LoginController.authHeaders`), because `/subsonic/rest/getCoverArt`
+/// rejects plain unauthenticated requests. Shows a placeholder icon while
+/// loading, when [coverArtId] is null, and on any fetch or decode error.
+class SubsonicCoverArt extends StatefulWidget {
+  const SubsonicCoverArt({
+    super.key,
+    required this.client,
+    this.coverArtId,
+    required this.size,
+  });
+
+  /// Provides the cover-art URL, the auth headers and the HTTP client.
+  final SubsonicClient client;
+
+  /// The `getCoverArt` id; null renders the placeholder directly.
+  final String? coverArtId;
+
+  /// Width and height of the rendered square, in logical pixels.
+  final double size;
+
+  @override
+  State<SubsonicCoverArt> createState() => _SubsonicCoverArtState();
+}
+
+class _SubsonicCoverArtState extends State<SubsonicCoverArt> {
+  late Future<Uint8List?> _bytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _bytes = _fetch();
+  }
+
+  @override
+  void didUpdateWidget(covariant SubsonicCoverArt oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.coverArtId != widget.coverArtId) {
+      _bytes = _fetch();
+    }
+  }
+
+  /// Bytes of the cover art, or null when there is no id or the fetch fails.
+  Future<Uint8List?> _fetch() async {
+    final id = widget.coverArtId;
+    if (id == null) return null;
+    try {
+      final response = await widget.client.dio.get<List<int>>(
+        widget.client.coverArtUrl(id, size: widget.size.round()),
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: await widget.client.loginController.authHeaders(),
+        ),
+      );
+      final data = response.data;
+      return data == null ? null : Uint8List.fromList(data);
+    } on Exception catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: FutureBuilder<Uint8List?>(
+        future: _bytes,
+        builder: (context, snapshot) {
+          final bytes = snapshot.data;
+          if (bytes == null || bytes.isEmpty) {
+            return _placeholder(context);
+          }
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(widget.size > 64 ? 12 : 4),
+            child: Image.memory(
+              bytes,
+              width: widget.size,
+              height: widget.size,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) =>
+                  _placeholder(context),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _placeholder(BuildContext context) {
+    return Container(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Icon(
+        Icons.album,
+        size: widget.size / 2,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    );
+  }
+}
+
+/// The inline error state the detail pages show when a Subsonic call fails:
+/// the server's message plus a retry button. Keeps a failed load from
+/// crashing or blanking the page.
+class SubsonicErrorBody extends StatelessWidget {
+  const SubsonicErrorBody(
+      {super.key, required this.message, required this.onRetry});
+
+  /// The message shown to the user (the Subsonic error's `message`).
+  final String message;
+
+  /// Called when the user taps retry; the page reloads its data.
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.error_outline,
+              size: 48,
+              color: Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(height: 12),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: onRetry, child: const Text('Retry')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Human-readable description of a failed Subsonic call: the server's error
+/// message for [SubsonicException], the plain `toString` for anything else.
+String describeSubsonicError(Object error) => switch (error) {
+      final SubsonicException e when e.message.isNotEmpty => e.message,
+      final SubsonicException e => 'Subsonic error ${e.code}',
+      _ => '$error',
+    };
+
+/// Formats [seconds] as `m:ss` (or `h:mm:ss` beyond an hour) for track and
+/// album durations.
+String formatSubsonicDuration(int seconds) {
+  final hours = seconds ~/ 3600;
+  final minutes = (seconds % 3600) ~/ 60;
+  final secs = seconds % 60;
+  final mm = minutes.toString().padLeft(hours > 0 ? 2 : 1, '0');
+  final ss = secs.toString().padLeft(2, '0');
+  return hours > 0 ? '$hours:$mm:$ss' : '$mm:$ss';
+}
