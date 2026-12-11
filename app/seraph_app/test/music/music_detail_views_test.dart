@@ -166,19 +166,73 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.star_border), findsOneWidget);
+      expect(_albumStar(Icons.star_border), findsOneWidget);
 
       await tester.tap(find.byTooltip('Star'));
       await tester.pumpAndSettle();
       expect(client.calls, ['getAlbum', 'star']);
       expect(client.callParams.last, {'id': 'al-1'});
-      expect(find.byIcon(Icons.star), findsOneWidget);
+      expect(_albumStar(Icons.star), findsOneWidget);
 
       await tester.tap(find.byTooltip('Unstar'));
       await tester.pumpAndSettle();
       expect(client.calls, ['getAlbum', 'star', 'unstar']);
       expect(client.callParams.last, {'id': 'al-1'});
-      expect(find.byIcon(Icons.star_border), findsOneWidget);
+      expect(_albumStar(Icons.star_border), findsOneWidget);
+    });
+  });
+
+  group('starred state from the server', () {
+    _FakeSubsonicClient starredClient() => _FakeSubsonicClient((method, p) {
+          if (method != 'getAlbum') return _ok({});
+          return _ok({
+            'album': {
+              'id': 'al-1',
+              'name': 'Greatest',
+              'starred': '2024-01-02T03:04:05Z',
+              'song': [
+                {
+                  'id': 't1',
+                  'title': 'First',
+                  'starred': '2024-01-02T03:04:05Z',
+                },
+                {'id': 't2', 'title': 'Second'},
+              ],
+            },
+          });
+        });
+
+    testWidgets('an already starred album opens starred and can be unstarred',
+        (tester) async {
+      final client = starredClient();
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Unstar'));
+      await tester.pumpAndSettle();
+      expect(client.calls.last, 'unstar');
+      expect(client.callParams.last, {'id': 'al-1'});
+    });
+
+    testWidgets('tracks can be starred and unstarred by id', (tester) async {
+      final client = starredClient();
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      // t1 comes starred, t2 does not.
+      await tester.tap(find.byTooltip('Unstar track'));
+      await tester.pumpAndSettle();
+      expect(client.calls.last, 'unstar');
+      expect(client.callParams.last, {'id': 't1'});
+
+      await tester.tap(find.byTooltip('Star track').last);
+      await tester.pumpAndSettle();
+      expect(client.calls.last, 'star');
+      expect(client.callParams.last, {'id': 't2'});
     });
   });
 
@@ -288,6 +342,36 @@ void main() {
   });
 
   group('FolderDetailView', () {
+    testWidgets('songs show their cover art', (tester) async {
+      final adapter = _CoverArtAdapter();
+      final client = _FakeSubsonicClient(
+        (method, p) => _ok({
+          'directory': {
+            'id': 'root',
+            'name': 'Music',
+            'child': [
+              {
+                'id': 't1',
+                'title': 'Alpha',
+                'isDir': false,
+                'coverArt': 'cover-9',
+              },
+            ],
+          },
+        }),
+        dio: Dio()..httpClientAdapter = adapter,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FolderDetailView(directoryId: 'root', client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(adapter.requested.single.queryParameters['id'], 'cover-9');
+      expect(find.byType(Image), findsOneWidget);
+    });
+
     testWidgets('tapping a directory row loads its children', (tester) async {
       final client = _folderClient();
 
@@ -393,6 +477,12 @@ _FakeSubsonicClient _artistClient() => _FakeSubsonicClient((method, params) {
         },
       });
     });
+
+/// The album-level star icon (the app bar one), not a track row's.
+Finder _albumStar(IconData icon) => find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byIcon(icon),
+    );
 
 _FakeSubsonicClient _albumClient({Dio? dio}) =>
     _FakeSubsonicClient((method, params) {

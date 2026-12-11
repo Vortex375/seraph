@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:oidc/oidc.dart';
+import 'package:seraph_app/src/app.dart';
 import 'package:seraph_app/src/app_bar/app_bar.dart';
+import 'package:seraph_app/src/media_player/audio_player_controller.dart';
+import 'package:seraph_app/src/music/music_playback.dart';
 import 'package:seraph_app/src/gallery/gallery_view.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/music/music_view.dart';
@@ -11,7 +14,9 @@ import 'package:seraph_app/src/music/subsonic_client.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
 
-// T056 / FR-017: the Music page is reachable from the app - a 'Music' entry
+import 'fake_audio_player.dart';
+
+// FR-017: the Music page is reachable from the app - a 'Music' entry
 // sits next to 'Gallery' in the navigation dropdown, and `/music` is a
 // top-level route that resolves to a MusicView built from the registered
 // SubsonicClient.
@@ -19,11 +24,15 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late _FakeSubsonicClient client;
+  late FakeAudioPlayer player;
 
   setUp(() {
     Get.testMode = true;
     Get.reset();
     Get.put<ShareController>(_FakeShareController());
+    player = FakeAudioPlayer();
+    Get.put<AudioPlayerController>(player);
+    Get.put(MusicPlayback());
     client = _FakeSubsonicClient();
   });
 
@@ -72,21 +81,68 @@ void main() {
   testWidgets('the /music route resolves to a MusicView', (tester) async {
     Get.put<SubsonicClient>(client);
     await tester.pumpWidget(
-      GetMaterialApp(
-        home: const SizedBox.shrink(),
-        getPages: [
-          GetPage(
-            name: kMusicViewRouteName,
-            page: () => MusicView(client: Get.find<SubsonicClient>()),
-          ),
-        ],
-      ),
+      GetMaterialApp(home: const SizedBox.shrink(), getPages: musicPages()),
     );
     Get.toNamed<void>(kMusicViewRouteName);
     await tester.pumpAndSettle();
 
     expect(find.byType(MusicView), findsOneWidget);
     expect(client.callsOf('getMusicFolders'), hasLength(1));
+  });
+
+  testWidgets('playing from the real /music route queues Space paths', (
+    tester,
+  ) async {
+    final playing = _FakeSubsonicClient(responder: (method, params) {
+      switch (method) {
+        case 'getMusicFolders':
+          return {
+            'status': 'ok',
+            'musicFolders': {
+              'musicFolder': [
+                {'id': 1, 'name': 'Music'},
+              ],
+            },
+          };
+        case 'getAlbumList2':
+          return {
+            'status': 'ok',
+            'albumList2': {
+              'album': [
+                {'id': 'al-1', 'name': 'Greatest'},
+              ],
+            },
+          };
+        case 'getAlbum':
+          return {
+            'status': 'ok',
+            'album': {
+              'id': 'al-1',
+              'name': 'Greatest',
+              'song': [
+                {'id': 't1', 'title': 'First', 'path': 'spc-1/a/first.flac'},
+              ],
+            },
+          };
+        default:
+          return {'status': 'ok'};
+      }
+    });
+    Get.put<SubsonicClient>(playing);
+    await tester.pumpWidget(
+      GetMaterialApp(home: const SizedBox.shrink(), getPages: musicPages()),
+    );
+    Get.toNamed<void>(kMusicViewRouteName);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Albums'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Play album'));
+    await tester.pumpAndSettle();
+
+    expect(player.playlists, hasLength(1));
+    expect(player.playlists.single.$1, ['spc-1/a/first.flac']);
+    expect(player.playlists.single.$2, 0);
   });
 }
 
@@ -96,10 +152,7 @@ Widget _wrapApp(Widget child) {
   return GetMaterialApp(
     home: child,
     getPages: [
-      GetPage(
-        name: kMusicViewRouteName,
-        page: () => MusicView(client: Get.find<SubsonicClient>()),
-      ),
+      ...musicPages(),
     ],
   );
 }
@@ -120,12 +173,15 @@ class _AppBarHost extends StatelessWidget {
 /// A [SubsonicClient] that answers every call with an empty (but well-formed)
 /// envelope so the page settles into its empty-library state.
 class _FakeSubsonicClient extends SubsonicClient {
-  _FakeSubsonicClient()
+  _FakeSubsonicClient({this.responder})
       : super(
           _FakeSettingsController('http://server.example.com'),
           _FakeLoginController(),
           dio: Dio(),
         );
+
+  final Map<String, dynamic> Function(
+      String method, Map<String, dynamic>? params)? responder;
 
   final List<String> calls = [];
 
@@ -140,7 +196,7 @@ class _FakeSubsonicClient extends SubsonicClient {
     Map<String, dynamic>? params,
   ]) async {
     calls.add(method);
-    return <String, dynamic>{'status': 'ok'};
+    return responder?.call(method, params) ?? <String, dynamic>{'status': 'ok'};
   }
 }
 

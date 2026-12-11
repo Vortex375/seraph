@@ -257,8 +257,7 @@ void main() {
       await tester.tap(find.byTooltip('Jobs'));
       await tester.pumpAndSettle();
 
-      expect(observer.pushedNames,
-          contains(JobsView.routeName),
+      expect(observer.pushedNames, contains(JobsView.routeName),
           reason: 'the AppBar action must push JobsView.routeName');
       expect(find.text('Jobs stub'), findsOneWidget);
     });

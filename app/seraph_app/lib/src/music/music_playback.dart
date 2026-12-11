@@ -1,4 +1,4 @@
-// The playback wiring layer for the Subsonic music pages (T054).
+// The playback wiring layer for the Subsonic music pages.
 //
 // The detail views stay playback-agnostic; this service translates their
 // play-all / play-one / play-next actions into calls on the existing player:
@@ -12,10 +12,11 @@
 //     at the tapped index) and `AudioPlayerController.enqueue(playNext:)`
 //     (play-next);
 //   * every track that starts is reported with `scrobble submission=false`
-//     (now playing) and every track that completes with
-//     `scrobble submission=true` (play count + last played), both
-//     fire-and-forget: a failed report is logged with `developer.log` and
-//     never interrupts playback or throws into the UI.
+//     (now playing); a track that was played for half its length or four
+//     minutes is then recorded with `scrobble submission=true` (play count
+//     + last played). Both are fire-and-forget: a failed report is logged
+//     with `developer.log` and never interrupts playback or throws into the
+//     UI.
 //
 // Completion is detected here rather than in the shared handler: this
 // service keeps a path -> track map for the tracks it queued (the queue's
@@ -33,40 +34,12 @@ import 'package:seraph_app/src/media_player/audio_tags.dart';
 import 'package:seraph_app/src/music/music_models.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 
-/// The slice of the player [MusicPlayback] drives.
-///
-/// [AudioPlayerController] satisfies this structurally (its `setPlaylist`,
-/// `enqueue`, `currentIndex` and `currentMediaItem` members line up 1:1),
-/// which keeps the wiring unit-testable with a fake player.
-abstract class MusicPlaybackPlayer {
-  /// The queue index that is currently playing; -1 when nothing is.
-  RxInt get currentIndex;
-
-  /// The media item currently loaded in the player; null when nothing is.
-  Rx<MediaItem?> get currentMediaItem;
-
-  /// Replaces the queue with [files] (Space paths, like the file browser
-  /// passes) and starts at [position].
-  Future<void> setPlaylist(List<String> files, int position);
-
-  /// Adds [files] after the playing track ([playNext]) or at the end.
-  Future<void> enqueue(List<String> files, {required bool playNext});
-}
-
 /// Maps Subsonic tracks onto the app's audio player and reports plays to the
-/// Subsonic API (T054).
+/// Subsonic API.
 ///
 /// Register it with `Get.put(MusicPlayback())` once the player and client
 /// exist; the music views then call [playAll], [playOne] and [playNext].
-/// Both dependencies can also be injected by constructor for tests.
 class MusicPlayback extends GetxService {
-  MusicPlayback({MusicPlaybackPlayer? player, SubsonicClient? client})
-      : _playerOverride = player,
-        _clientOverride = client;
-
-  MusicPlaybackPlayer? _playerOverride;
-  SubsonicClient? _clientOverride;
-
   /// The tracked tracks by Space path, so current-item transitions can be
   /// turned back into track ids for scrobbles.
   final Map<String, TrackChild> _tracksByPath = {};
@@ -76,16 +49,26 @@ class MusicPlayback extends GetxService {
   String? _nowPlayingPath;
 
   StreamSubscription<MediaItem?>? _transitions;
+  StreamSubscription<Duration>? _positions;
+  StreamSubscription<bool>? _completions;
 
-  MusicPlaybackPlayer get player =>
-      _playerOverride ??= _ControllerAdapter(Get.find<AudioPlayerController>());
+  /// Furthest position reached in the now-playing track. The player's
+  /// position has already reset by the time the item change is seen, so the
+  /// played share has to be remembered.
+  Duration _furthest = Duration.zero;
 
-  SubsonicClient get client => _clientOverride ??= Get.find<SubsonicClient>();
+  AudioPlayerController get player => Get.find<AudioPlayerController>();
+
+  SubsonicClient get client => Get.find<SubsonicClient>();
 
   @override
   void onClose() {
     _transitions?.cancel();
     _transitions = null;
+    _positions?.cancel();
+    _positions = null;
+    _completions?.cancel();
+    _completions = null;
     super.onClose();
   }
 
@@ -93,8 +76,7 @@ class MusicPlayback extends GetxService {
   /// the list). An empty [tracks] is a no-op.
   ///
   /// Passes the Space paths verbatim to `setPlaylist`, which builds the
-  /// WebDAV URLs (T044 expects queue entries to resolve to them in track
-  /// order), and reports the starting track as now playing.
+  /// WebDAV URLs, and reports the starting track as now playing.
   void playAll(List<TrackChild> tracks, {int startIndex = 0}) {
     if (tracks.isEmpty) {
       return;
@@ -104,12 +86,12 @@ class MusicPlayback extends GetxService {
     _listenForTransitions();
     final start = tracks[index];
     _beginTrack(start);
-    unawaited(
-      player.setPlaylist(
-        tracks.map((track) => track.path).toList(growable: false),
-        index,
-      ),
-    );
+    unawaited(_start(tracks.map((track) => track.path).toList(), index));
+  }
+
+  Future<void> _start(List<String> paths, int index) async {
+    await player.setPlaylist(paths, index);
+    await player.play();
   }
 
   /// Plays exactly one track: replaces the queue with it and starts it.
@@ -139,13 +121,15 @@ class MusicPlayback extends GetxService {
     if (previous != null && previous != track.path) {
       _complete(previous);
     }
+    _furthest = Duration.zero;
     _report(track, submission: false);
   }
 
-  /// Sends the completion report for [path], if it was a tracked track.
+  /// Records the play of [path] if it was tracked and listened to long
+  /// enough; a skip is not a play.
   void _complete(String path) {
     final track = _tracksByPath[path];
-    if (track != null) {
+    if (track != null && countsAsPlay(_furthest, track.duration)) {
       _report(track, submission: true);
     }
   }
@@ -165,6 +149,16 @@ class MusicPlayback extends GetxService {
     if (_transitions != null) {
       return;
     }
+    _positions = player.position.listen((position) {
+      if (position > _furthest) _furthest = position;
+    });
+    // The last track of a queue ends without a current-item change.
+    _completions = player.completed.listen((done) {
+      final path = _nowPlayingPath;
+      if (!done || path == null) return;
+      _nowPlayingPath = null;
+      _complete(path);
+    });
     _transitions = player.currentMediaItem.listen((item) {
       final path = item == null ? null : mediaItemPath(item);
       final previous = _nowPlayingPath;
@@ -174,6 +168,7 @@ class MusicPlayback extends GetxService {
       // The reported now-playing track is no longer current: it completed.
       _nowPlayingPath = null;
       _complete(previous);
+      _furthest = Duration.zero;
       if (path != null && _tracksByPath.containsKey(path)) {
         _nowPlayingPath = path;
         _report(_tracksByPath[path]!, submission: false);
@@ -208,25 +203,10 @@ class MusicPlayback extends GetxService {
   }
 }
 
-/// Binds [MusicPlayback] to the concrete [AudioPlayerController], whose
-/// `setPlaylist`, `enqueue`, `currentIndex` and `currentMediaItem` members
-/// already match [MusicPlaybackPlayer] 1:1.
-class _ControllerAdapter implements MusicPlaybackPlayer {
-  _ControllerAdapter(this._controller);
-
-  final AudioPlayerController _controller;
-
-  @override
-  RxInt get currentIndex => _controller.currentIndex;
-
-  @override
-  Rx<MediaItem?> get currentMediaItem => _controller.currentMediaItem;
-
-  @override
-  Future<void> setPlaylist(List<String> files, int position) =>
-      _controller.setPlaylist(files, position);
-
-  @override
-  Future<void> enqueue(List<String> files, {required bool playNext}) =>
-      _controller.enqueue(files, playNext: playNext);
+/// Subsonic's usual scrobble rule: half of the track or four minutes,
+/// whichever comes first. [durationSeconds] of 0 (unknown) leaves only the
+/// four-minute rule.
+bool countsAsPlay(Duration played, int durationSeconds) {
+  if (played >= const Duration(minutes: 4)) return true;
+  return durationSeconds > 0 && played.inSeconds * 2 >= durationSeconds;
 }

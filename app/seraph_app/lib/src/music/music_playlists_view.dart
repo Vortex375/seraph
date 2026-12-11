@@ -11,7 +11,7 @@
 // album).
 //
 // The screens are self-contained: they are exported from this file so the
-// route wiring (T056) can register them later, and like the detail views
+// route wiring can register them, and like the detail views
 // they are playback-agnostic - the play actions ride on the same optional
 // injectable callbacks, absent of which the actions are inert. Cover art,
 // error bodies and duration formatting are reused from
@@ -39,8 +39,7 @@ class MusicPlaylistsView extends StatefulWidget {
     this.onPlayNext,
   });
 
-  /// The client to talk to; defaults to the registered [SubsonicClient]
-  /// (once T056 registers one in dependency injection).
+  /// The client to talk to; defaults to the registered [SubsonicClient].
   final SubsonicClient? client;
 
   /// Plays every entry of a playlist; inert when null.
@@ -219,8 +218,7 @@ class MusicPlaylistDetailView extends StatefulWidget {
   /// The playlist id passed to `getPlaylist`.
   final String playlistId;
 
-  /// The client to talk to; defaults to the registered [SubsonicClient]
-  /// (once T056 registers one in dependency injection).
+  /// The client to talk to; defaults to the registered [SubsonicClient].
   final SubsonicClient? client;
 
   /// Plays all entries; inert when null.

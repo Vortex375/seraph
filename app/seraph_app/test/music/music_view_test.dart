@@ -4,9 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:oidc/oidc.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
+import 'package:seraph_app/src/media_player/audio_player_controller.dart';
+import 'package:seraph_app/src/music/music_playback.dart';
 import 'package:seraph_app/src/music/music_view.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
+
+import 'fake_audio_player.dart';
 
 /// Wraps [payload] into the envelope contents `SubsonicClient.call` returns.
 Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
@@ -16,6 +20,17 @@ Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  late FakeAudioPlayer player;
+
+  setUp(() {
+    Get.testMode = true;
+    Get.reset();
+    player = FakeAudioPlayer();
+    Get.put<AudioPlayerController>(player);
+    Get.put(MusicPlayback());
+  });
+  tearDown(Get.reset);
 
   group('MusicView tabs', () {
     testWidgets('render the tab lists from the fake responses', (tester) async {
@@ -83,7 +98,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Album One'), findsOneWidget);
       expect(find.text('Album Two'), findsOneWidget);
-      expect(client.callsOf('getAlbumList2'), hasLength(1));
+      expect(
+        client.callParamsOf('getAlbumList2').first,
+        {'type': 'alphabeticalByName', 'size': 50, 'offset': 0},
+      );
+
+      await tester.tap(find.text('Years'));
+      await tester.pumpAndSettle();
+      expect(
+        client.callParamsOf('getAlbumList2').map((p) => p?['type']),
+        contains('byYear'),
+      );
 
       await tester.tap(find.text('Genres'));
       await tester.pumpAndSettle();
@@ -177,9 +202,9 @@ void main() {
   });
 
   group('MusicView playback', () {
-    testWidgets('playing an album hands ordered WebDAV URLs and the index',
+    testWidgets(
+        'playing an album hands Space paths and the index to the player',
         (tester) async {
-      final setPlaylistCalls = <(List<String>, int)>[];
       final client = _FakeSubsonicClient((method, params) {
         switch (method) {
           case 'getMusicFolders':
@@ -199,7 +224,6 @@ void main() {
               },
             });
           case 'getAlbum':
-            expect(params, {'id': 'al-1'});
             return _ok({
               'album': {
                 'id': 'al-1',
@@ -208,20 +232,12 @@ void main() {
                   {
                     'id': 't1',
                     'title': 'First',
-                    'track': 1,
-                    'path': 'spc-1/music/first.flac',
+                    'path': 'spc-1/music/first.flac'
                   },
                   {
                     'id': 't2',
                     'title': 'Second',
-                    'track': 2,
-                    'path': 'spc-1/music/second.flac',
-                  },
-                  {
-                    'id': 't3',
-                    'title': 'Third',
-                    'track': 3,
-                    'path': 'spc-1/other/third.flac',
+                    'path': 'spc-1/music/second.flac'
                   },
                 ],
               },
@@ -230,21 +246,11 @@ void main() {
             return _ok({});
         }
       });
+      Get.put<SubsonicClient>(client);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: MusicView(
-            client: client,
-            onSetPlaylist: (urls, index) async {
-              setPlaylistCalls.add((urls, index));
-            },
-          ),
-        ),
-      );
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
       await tester.pumpAndSettle();
 
-      // Open the album, then tap the second track: the queue holds every
-      // track's WebDAV URL in server order and starts at the tapped index.
       await tester.tap(find.text('Albums'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Greatest'));
@@ -252,25 +258,174 @@ void main() {
       await tester.tap(find.text('Second'));
       await tester.pump();
 
-      expect(setPlaylistCalls, hasLength(1));
-      final (urls, index) = setPlaylistCalls.single;
-      expect(index, 1);
-      expect(urls, [
-        'http://server.example.com/download/p/spc-1/music/first.flac',
-        'http://server.example.com/download/p/spc-1/music/second.flac',
-        'http://server.example.com/download/p/spc-1/other/third.flac',
-      ]);
+      const paths = ['spc-1/music/first.flac', 'spc-1/music/second.flac'];
+      expect(player.playlists, hasLength(1));
+      expect(player.playlists.single.$1, paths);
+      expect(player.playlists.single.$2, 1);
 
-      // Back on the Albums tab, the album's play button starts it at 0.
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Play album'));
       await tester.pump();
 
-      expect(setPlaylistCalls, hasLength(2));
-      final (albumUrls, albumIndex) = setPlaylistCalls.last;
-      expect(albumIndex, 0);
-      expect(albumUrls, urls);
+      expect(player.playlists.last.$1, paths);
+      expect(player.playlists.last.$2, 0);
+    });
+  });
+
+  group('MusicView browsing', () {
+    Map<String, dynamic> respond(String method, Map<String, dynamic>? params) {
+      switch (method) {
+        case 'getMusicFolders':
+          return _ok({
+            'musicFolders': {
+              'musicFolder': [
+                {'id': 1, 'name': 'Music'},
+              ],
+            },
+          });
+        case 'getGenres':
+          return _ok({
+            'genres': {
+              'genre': [
+                {'value': 'Rock', 'songCount': 5},
+              ],
+            },
+          });
+        case 'getAlbumList2':
+          final offset = params?['offset'] as int? ?? 0;
+          final size = params?['size'] as int;
+          final all = params?['type'] == 'byGenre' ? 1 : 60;
+          return _ok({
+            'albumList2': {
+              'album': [
+                for (var i = offset; i < all && i < offset + size; i++)
+                  {'id': 'al-$i', 'name': 'Album $i', 'year': 2000 + i % 20},
+              ],
+            },
+          });
+        case 'getPlaylists':
+          return _ok({
+            'playlists': {
+              'playlist': [
+                {'id': 'pl-1', 'name': 'Road trip', 'songCount': 3},
+              ],
+            },
+          });
+        default:
+          return _ok({});
+      }
+    }
+
+    testWidgets('Albums load incrementally while scrolling', (tester) async {
+      final client = _FakeSubsonicClient(respond);
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Albums'));
+      await tester.pumpAndSettle();
+
+      expect(client.callParamsOf('getAlbumList2'), hasLength(1));
+      await tester.drag(find.byType(ListView).last, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+
+      final calls = client.callParamsOf('getAlbumList2');
+      expect(calls, hasLength(2));
+      expect(calls.last?['offset'], 50);
+      expect(calls.last?['size'], 50);
+    });
+
+    testWidgets('Years sends explicit bounds and groups albums by year',
+        (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        if (method == 'getAlbumList2' && params?['type'] == 'byYear') {
+          return _ok({
+            'albumList2': {
+              'album': [
+                {'id': 'a', 'name': 'Newer', 'year': 2021},
+                {'id': 'b', 'name': 'Newer too', 'year': 2021},
+                {'id': 'c', 'name': 'Older', 'year': 1999},
+              ],
+            },
+          });
+        }
+        return respond(method, params);
+      });
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Years'));
+      await tester.pumpAndSettle();
+
+      final call = client
+          .callParamsOf('getAlbumList2')
+          .singleWhere((p) => p?['type'] == 'byYear');
+      expect(call?['fromYear'], DateTime.now().year);
+      expect(call?['toYear'], 0);
+      // One header per run of equal years (subtitles carry the year too).
+      expect(find.text('2021'), findsNWidgets(1 + 2));
+      expect(find.text('1999'), findsNWidgets(1 + 1));
+    });
+
+    testWidgets('after a failed page only Retry reloads, not scrolling',
+        (tester) async {
+      var failing = false;
+      final client = _FakeSubsonicClient((method, params) {
+        if (method == 'getAlbumList2' &&
+            params?['type'] == 'alphabeticalByName') {
+          if (failing && params?['offset'] == 50) {
+            throw const SubsonicException(70, 'boom');
+          }
+        }
+        return respond(method, params);
+      });
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Albums'));
+      await tester.pumpAndSettle();
+
+      failing = true;
+      await tester.drag(find.byType(ListView).last, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      int pages() => client
+          .callParamsOf('getAlbumList2')
+          .where((p) => p?['offset'] == 50)
+          .length;
+      expect(pages(), 1);
+
+      await tester.drag(find.byType(ListView).last, const Offset(0, 300));
+      await tester.drag(find.byType(ListView).last, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(pages(), 1);
+
+      failing = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(pages(), 2);
+    });
+
+    testWidgets('a genre row opens that genre\'s albums', (tester) async {
+      final client = _FakeSubsonicClient(respond);
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Genres'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rock'));
+      await tester.pumpAndSettle();
+
+      final call = client
+          .callParamsOf('getAlbumList2')
+          .singleWhere((p) => p?['type'] == 'byGenre');
+      expect(call?['genre'], 'Rock');
+      expect(find.text('Album 0'), findsOneWidget);
+    });
+
+    testWidgets('the app bar opens the playlists', (tester) async {
+      final client = _FakeSubsonicClient(respond);
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Playlists'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Road trip'), findsOneWidget);
     });
   });
 

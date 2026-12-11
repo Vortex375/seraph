@@ -17,6 +17,7 @@ class AudioPlayerController extends GetxController {
   final RxBool open = false.obs;
   final RxBool playing = false.obs;
   final RxBool buffering = false.obs;
+  final RxBool completed = false.obs;
   final Rx<Duration> position = Rx(const Duration());
   final Rx<Duration> bufferedPosition = Rx(const Duration());
 
@@ -43,6 +44,7 @@ class AudioPlayerController extends GetxController {
       position(state.position);
       bufferedPosition(state.bufferedPosition);
       buffering(state.processingState == AudioProcessingState.buffering);
+      completed(state.processingState == AudioProcessingState.completed);
 
       if (state.processingState == AudioProcessingState.error) {
         _showError(state.errorMessage ?? 'Unkown error');

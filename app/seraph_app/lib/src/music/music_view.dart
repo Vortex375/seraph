@@ -1,57 +1,35 @@
-// Minimal scaffolding for the Music page (spec task T052; the tests for it
-// land with T044). It offers the four browsing tabs - Artists (`getArtists`),
-// Albums (`getAlbumList2`), Genres (`getGenres`) and Folders
-// (`getMusicFolders`) - a `search3` search field debounced as the user types,
-// and the empty-library prompt that points at the Music Folders screen
-// (US3 scenario 5).
-//
-// The page stays playback-agnostic like the detail views: instead of touching
-// the audio player it hands ordered WebDAV file URLs plus a start index to an
-// injectable [SetPlaylistHandler], which the playback wiring (T054) will
-// forward to `AudioPlayerController.setPlaylist`. The URL shape follows the
-// file browser's download pattern: `serverUrl + '/download/p' + space path`.
-//
-// Full T052 production wiring (year browsing, route registration in T056,
-// real playback in T054) is deliberately out of scope here.
+// The Music page: Artists, Albums, Years, Genres and Folders tabs, a `search3`
+// field debounced as the user types, a Playlists entry in the app bar and the
+// empty-library prompt that points at the Music Folders screen. Every play
+// action goes through [MusicPlayback], which hands Space paths to the
+// app's audio player.
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 import 'package:seraph_app/src/music/music_detail_views.dart';
 import 'package:seraph_app/src/music/music_models.dart';
+import 'package:seraph_app/src/music/music_playback.dart';
+import 'package:seraph_app/src/music/music_playlists_view.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 
-/// Route name of the Music page; T056 registers it in the app router.
+/// Route name of the Music page.
 const kMusicViewRouteName = '/music';
 
-/// Route name the empty-library prompt links to; T063 builds that screen.
+/// Route name the empty-library prompt links to.
 const kMusicFoldersRouteName = '/music/folders';
 
-/// The playback seam: starts [urls] as the play queue at [index].
-///
-/// [MusicView] maps each track's Space `path` to its WebDAV download URL and
-/// calls this; the T054 playback layer forwards on to
-/// `AudioPlayerController.setPlaylist`.
-typedef SetPlaylistHandler = Future<void> Function(
-  List<String> urls,
-  int index,
-);
-
-/// The Music page: Artists, Albums, Genres and Folders tabs plus a
-/// `search3` search field, over the injected [client].
+/// The Music page over the injected [client].
 class MusicView extends StatefulWidget {
   const MusicView({
     super.key,
     required this.client,
-    this.onSetPlaylist,
     this.musicFoldersRoute = kMusicFoldersRouteName,
   });
 
   /// The Subsonic client to browse with; injected so tests can swap it.
   final SubsonicClient client;
-
-  /// Playback seam; when null the play actions are inert.
-  final SetPlaylistHandler? onSetPlaylist;
 
   /// Where the empty-library prompt links for adding a Music Folder.
   final String musicFoldersRoute;
@@ -128,38 +106,32 @@ class _MusicViewState extends State<MusicView> {
     });
   }
 
-  /// Hands [tracks] to the playback seam as WebDAV URLs, starting at
-  /// [index]. Inert without a handler.
-  Future<void> _play(List<TrackChild> tracks, int index) async {
-    final handler = widget.onSetPlaylist;
-    if (handler == null || tracks.isEmpty) return;
-    await handler(
-      [for (final track in tracks) _webDavUrl(track.path)],
-      index,
-    );
-  }
+  late final MusicPlayback _playback = Get.find<MusicPlayback>();
 
-  /// `serverUrl + '/download/p' + space path`, the file browser's download
-  /// URL shape (`FileService.getDownloadUrl`).
-  String _webDavUrl(String path) {
-    final base = widget.client.settingsController.serverUrl.value;
-    final normalized = path.startsWith('/') ? path : '/$path';
-    return '$base/download/p$normalized';
-  }
+  void _playAll(List<TrackChild> tracks) => _playback.playAll(tracks);
+
+  void _play(List<TrackChild> tracks, int index) =>
+      _playback.playAll(tracks, startIndex: index);
 
   /// Resolves an album's songs with `getAlbum` and starts them from track 0.
   Future<void> _playAlbum(Album album) async {
-    if (widget.onSetPlaylist == null || album.id == null) return;
+    if (album.id == null) return;
     try {
-      final result =
-          await widget.client.call('getAlbum', {'id': album.id});
+      final result = await widget.client.call('getAlbum', {'id': album.id});
       if (!mounted) return;
-      final songs = SubsonicEnvelope.fromJson(result).album?.songs ?? const [];
-      await _play(songs, 0);
+      _playAll(SubsonicEnvelope.fromJson(result).album?.songs ?? const []);
     } on Exception {
       // A play failure is inert here; the detail view surfaces browse errors.
     }
   }
+
+  _Actions get _actions => _Actions(
+        client: widget.client,
+        playAll: _playAll,
+        play: _play,
+        playNext: _playback.playNext,
+        playAlbum: _playAlbum,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -179,14 +151,33 @@ class _MusicViewState extends State<MusicView> {
       );
     }
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Music'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.queue_music),
+              tooltip: 'Playlists',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => MusicPlaylistsView(
+                    client: widget.client,
+                    onPlayAll: _playAll,
+                    onPlay: _play,
+                    onPlayNext: _playback.playNext,
+                  ),
+                ),
+              ),
+            ),
+          ],
           bottom: const TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             tabs: [
               Tab(text: 'Artists'),
               Tab(text: 'Albums'),
+              Tab(text: 'Years'),
               Tab(text: 'Genres'),
               Tab(text: 'Folders'),
             ],
@@ -206,15 +197,20 @@ class _MusicViewState extends State<MusicView> {
               child: _searchQuery.isEmpty
                   ? TabBarView(
                       children: [
-                        _ArtistsTab(client: widget.client, onPlay: _play),
-                        _AlbumsTab(
-                          client: widget.client,
-                          onPlay: _play,
-                          onPlayAlbum: _playAlbum,
+                        _ArtistsTab(actions: _actions),
+                        _PagedAlbumList(
+                          actions: _actions,
+                          type: 'alphabeticalByName',
                         ),
-                        _GenresTab(client: widget.client),
+                        _PagedAlbumList(
+                          actions: _actions,
+                          type: 'byYear',
+                          // Newest first; the protocol wants both bounds.
+                          extra: {'fromYear': DateTime.now().year, 'toYear': 0},
+                        ),
+                        _GenresTab(actions: _actions),
                         _FoldersTab(
-                          client: widget.client,
+                          actions: _actions,
                           musicFoldersRoute: widget.musicFoldersRoute,
                         ),
                       ],
@@ -300,19 +296,36 @@ class _LazyTabViewState<T> extends State<_LazyTabView<T>>
   }
 }
 
+/// What the tabs need to browse and play, bundled so it threads through the
+/// detail pages once.
+class _Actions {
+  const _Actions({
+    required this.client,
+    required this.playAll,
+    required this.play,
+    required this.playNext,
+    required this.playAlbum,
+  });
+
+  final SubsonicClient client;
+  final PlayAllHandler playAll;
+  final PlayFromHandler play;
+  final PlayNextHandler playNext;
+  final Future<void> Function(Album album) playAlbum;
+}
+
 /// The Artists tab: `getArtists`, flattened across indexes; a row opens the
 /// artist's albums in [ArtistDetailView].
 class _ArtistsTab extends StatelessWidget {
-  const _ArtistsTab({required this.client, required this.onPlay});
+  const _ArtistsTab({required this.actions});
 
-  final SubsonicClient client;
-  final Future<void> Function(List<TrackChild> tracks, int index) onPlay;
+  final _Actions actions;
 
   @override
   Widget build(BuildContext context) {
     return _LazyTabView<Artist>(
       load: () async {
-        final result = await client.call('getArtists');
+        final result = await actions.client.call('getArtists');
         final artists = SubsonicEnvelope.fromJson(result).artists;
         return artists?.indexes.expand((index) => index.artists).toList() ??
             const <Artist>[];
@@ -331,12 +344,13 @@ class _ArtistsTab extends StatelessWidget {
                 ? null
                 : () {
                     Navigator.of(context).push(
-                      MaterialPageRoute(
+                      MaterialPageRoute<void>(
                         builder: (_) => ArtistDetailView(
                           artistId: artist.id!,
-                          client: client,
-                          onPlayAll: (tracks) => onPlay(tracks, 0),
-                          onPlay: onPlay,
+                          client: actions.client,
+                          onPlayAll: actions.playAll,
+                          onPlay: actions.play,
+                          onPlayNext: actions.playNext,
                         ),
                       ),
                     );
@@ -348,59 +362,153 @@ class _ArtistsTab extends StatelessWidget {
   }
 }
 
-/// The Albums tab: `getAlbumList2` (alphabetical); a row opens
-/// [AlbumDetailView], the trailing button plays the whole album.
-class _AlbumsTab extends StatelessWidget {
-  const _AlbumsTab({
-    required this.client,
-    required this.onPlay,
-    required this.onPlayAlbum,
+/// An album list of one `getAlbumList2` [type], loaded a page at a time as
+/// the user scrolls. [extra] carries type-specific parameters (`genre`).
+class _PagedAlbumList extends StatefulWidget {
+  const _PagedAlbumList({
+    required this.actions,
+    required this.type,
+    this.extra = const {},
   });
 
-  final SubsonicClient client;
-  final Future<void> Function(List<TrackChild> tracks, int index) onPlay;
-  final Future<void> Function(Album album) onPlayAlbum;
+  final _Actions actions;
+  final String type;
+  final Map<String, dynamic> extra;
+
+  @override
+  State<_PagedAlbumList> createState() => _PagedAlbumListState();
+}
+
+class _PagedAlbumListState extends State<_PagedAlbumList>
+    with AutomaticKeepAliveClientMixin {
+  static const _pageSize = 50;
+
+  final List<Album> _albums = [];
+  bool _loading = false;
+  bool _exhausted = false;
+  String? _error;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMore();
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _exhausted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.actions.client.call('getAlbumList2', {
+        'type': widget.type,
+        'size': _pageSize,
+        'offset': _albums.length,
+        ...widget.extra,
+      });
+      final page = SubsonicEnvelope.fromJson(result).albumsTwo;
+      if (!mounted) return;
+      setState(() {
+        _albums.addAll(page);
+        _exhausted = page.length < _pageSize;
+        _loading = false;
+      });
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = describeSubsonicError(e);
+        _loading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return _LazyTabView<Album>(
-      load: () async {
-        final result = await client.call('getAlbumList2', {
-          'type': 'alphabeticalByName',
-          'size': 500,
-        });
-        return SubsonicEnvelope.fromJson(result).albumsTwo;
+    super.build(context);
+    if (_albums.isEmpty) {
+      if (_error != null) {
+        return SubsonicErrorBody(message: _error!, onRetry: _loadMore);
+      }
+      return _loading
+          ? const Center(child: CircularProgressIndicator())
+          : const Center(child: Text('Nothing here yet.'));
+    }
+    final actions = widget.actions;
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        // After a failure only the Retry button retries.
+        if (_error == null && notification.metrics.extentAfter < 400) {
+          _loadMore();
+        }
+        return false;
       },
-      builder: (context, albums) => ListView.builder(
-        itemCount: albums.length,
+      child: ListView.builder(
+        itemCount: _albums.length + (_loading || _error != null ? 1 : 0),
         itemBuilder: (context, index) {
-          final album = albums[index];
-          final artistName = album.artist.isNotEmpty
-              ? album.artist
-              : album.displayArtist;
-          return ListTile(
-            leading: const Icon(Icons.album),
+          if (index == _albums.length) {
+            return _error != null
+                ? ListTile(
+                    title: Text(_error!),
+                    trailing: TextButton(
+                      onPressed: _loadMore,
+                      child: const Text('Retry'),
+                    ),
+                  )
+                : const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+          }
+          final album = _albums[index];
+          final artistName =
+              album.artist.isNotEmpty ? album.artist : album.displayArtist;
+          final subtitle = [
+            if (artistName.isNotEmpty) artistName,
+            if (album.year != null) '${album.year}',
+          ].join(' · ');
+          final showYear = widget.type == 'byYear' &&
+              album.year != null &&
+              (index == 0 || _albums[index - 1].year != album.year);
+          final tile = ListTile(
+            leading: SubsonicCoverArt(
+              client: actions.client,
+              coverArtId: album.coverArt,
+              size: 48,
+            ),
             title: Text(album.name),
-            subtitle: artistName.isNotEmpty ? Text(artistName) : null,
+            subtitle: subtitle.isNotEmpty ? Text(subtitle) : null,
             trailing: IconButton(
               tooltip: 'Play album',
               icon: const Icon(Icons.play_arrow),
-              onPressed: () => onPlayAlbum(album),
+              onPressed: () => actions.playAlbum(album),
             ),
             onTap: album.id == null
                 ? null
                 : () {
                     Navigator.of(context).push(
-                      MaterialPageRoute(
+                      MaterialPageRoute<void>(
                         builder: (_) => AlbumDetailView(
                           albumId: album.id!,
-                          client: client,
-                          onPlayAll: (tracks) => onPlay(tracks, 0),
-                          onPlay: onPlay,
+                          client: actions.client,
+                          onPlayAll: actions.playAll,
+                          onPlay: actions.play,
+                          onPlayNext: actions.playNext,
                         ),
                       ),
                     );
                   },
+          );
+          if (!showYear) return tile;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SearchSection('${album.year}'),
+              tile,
+            ],
           );
         },
       ),
@@ -408,17 +516,17 @@ class _AlbumsTab extends StatelessWidget {
   }
 }
 
-/// The Genres tab: `getGenres`.
+/// The Genres tab: `getGenres`; a row opens the genre's albums.
 class _GenresTab extends StatelessWidget {
-  const _GenresTab({required this.client});
+  const _GenresTab({required this.actions});
 
-  final SubsonicClient client;
+  final _Actions actions;
 
   @override
   Widget build(BuildContext context) {
     return _LazyTabView<Genre>(
       load: () async {
-        final result = await client.call('getGenres');
+        final result = await actions.client.call('getGenres');
         return SubsonicEnvelope.fromJson(result).genres;
       },
       builder: (context, genres) => ListView.builder(
@@ -429,6 +537,20 @@ class _GenresTab extends StatelessWidget {
             leading: const Icon(Icons.category),
             title: Text(genre.name),
             subtitle: Text('${genre.songCount} songs'),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(title: Text(genre.name)),
+                    body: _PagedAlbumList(
+                      actions: actions,
+                      type: 'byGenre',
+                      extra: {'genre': genre.name},
+                    ),
+                  ),
+                ),
+              );
+            },
           );
         },
       ),
@@ -439,19 +561,16 @@ class _GenresTab extends StatelessWidget {
 /// The Folders tab: the `getMusicFolders` list; a row opens the folder's
 /// root in [FolderDetailView].
 class _FoldersTab extends StatelessWidget {
-  const _FoldersTab({
-    required this.client,
-    required this.musicFoldersRoute,
-  });
+  const _FoldersTab({required this.actions, required this.musicFoldersRoute});
 
-  final SubsonicClient client;
+  final _Actions actions;
   final String musicFoldersRoute;
 
   @override
   Widget build(BuildContext context) {
     return _LazyTabView<_MusicFolder>(
       load: () async {
-        final result = await client.call('getMusicFolders');
+        final result = await actions.client.call('getMusicFolders');
         return _MusicViewState._parseFolders(result);
       },
       builder: (context, folders) => ListView.builder(
@@ -465,10 +584,13 @@ class _FoldersTab extends StatelessWidget {
             ),
             onTap: () {
               Navigator.of(context).push(
-                MaterialPageRoute(
+                MaterialPageRoute<void>(
                   builder: (_) => FolderDetailView(
                     directoryId: folder.id,
-                    client: client,
+                    client: actions.client,
+                    onPlayAll: actions.playAll,
+                    onPlay: actions.play,
+                    onPlayNext: actions.playNext,
                   ),
                 ),
               );
@@ -496,7 +618,7 @@ class _MusicFolder {
 }
 
 /// The `search3` results for the committed query: artists, albums and songs
-/// in three sections; a song row plays it through the seam.
+/// in three sections; a song row plays it.
 class _SearchResults extends StatefulWidget {
   const _SearchResults({
     required this.query,
@@ -506,7 +628,7 @@ class _SearchResults extends StatefulWidget {
 
   final String query;
   final SubsonicClient client;
-  final Future<void> Function(TrackChild song) onPlaySong;
+  final void Function(TrackChild song) onPlaySong;
 
   @override
   State<_SearchResults> createState() => _SearchResultsState();
@@ -570,7 +692,11 @@ class _SearchResultsState extends State<_SearchResults> {
               const _SearchSection('Songs'),
               for (final song in results.songs)
                 ListTile(
-                  leading: const Icon(Icons.music_note),
+                  leading: SubsonicCoverArt(
+                    client: widget.client,
+                    coverArtId: song.coverArt,
+                    size: 40,
+                  ),
                   title: Text(song.title),
                   onTap: () => widget.onPlaySong(song),
                 ),

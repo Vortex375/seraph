@@ -29,6 +29,19 @@ import 'package:seraph_app/src/spaces_admin/spaces_list_view.dart';
 import 'login/login_view.dart';
 import 'settings/settings_view.dart';
 
+/// The Music routes; shared with the route tests so they exercise the real
+/// pages.
+List<GetPage<dynamic>> musicPages() => [
+      GetPage(
+        name: kMusicViewRouteName,
+        page: () => MusicView(client: Get.find<SubsonicClient>()),
+      ),
+      GetPage(
+        name: kMusicFoldersRouteName,
+        page: () => const MusicFoldersView(),
+      ),
+    ];
+
 /// The Widget that configures your application.
 class MyApp extends StatelessWidget {
   const MyApp({
@@ -79,14 +92,7 @@ class MyApp extends StatelessWidget {
           transition: Transition.noTransition,
         ),
         GetPage(name: GalleryView.routeName, page: () => const GalleryView()),
-        GetPage(
-          name: kMusicViewRouteName,
-          page: () => MusicView(client: Get.find<SubsonicClient>()),
-        ),
-        GetPage(
-          name: kMusicFoldersRouteName,
-          page: () => const MusicFoldersView(),
-        ),
+        ...musicPages(),
         GetPage(
           name: GalleryPeopleView.routeName,
           page: () => const GalleryPeopleView(),

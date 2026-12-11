@@ -300,11 +300,7 @@ class MusicService {
         options: Options(headers: await _getRequestHeaders()),
       );
       final data = response.data;
-      if (data is List) return MusicFolder.listFromJson(data);
-      if (data is Map && data['folders'] is List) {
-        return MusicFolder.listFromJson(data['folders'] as List);
-      }
-      return [];
+      return data is List ? MusicFolder.listFromJson(data) : [];
     } on DioException catch (e) {
       return _fail(e);
     }
@@ -326,15 +322,7 @@ class MusicService {
         options: Options(headers: await _getRequestHeaders()),
       );
       final data = response.data;
-      // The gateway's MusicFolderCrudResponse carries the created folder in
-      // `folders`; tolerate a bare folder map too.
-      if (data is Map<String, dynamic>) {
-        final rawList = data['folders'];
-        if (rawList is List && rawList.isNotEmpty) {
-          return MusicFolder.listFromJson(rawList).first;
-        }
-        return MusicFolder.fromJson(data);
-      }
+      if (data is Map<String, dynamic>) return MusicFolder.fromJson(data);
       throw const MusicApiException(500, 'Malformed add-folder response');
     } on DioException catch (e) {
       return _fail(
@@ -383,13 +371,7 @@ class MusicService {
         options: Options(headers: await _getRequestHeaders()),
       );
       final data = response.data;
-      if (data is Map<String, dynamic>) {
-        final rawList = data['folders'];
-        if (rawList is List && rawList.isNotEmpty) {
-          return MusicFolder.listFromJson(rawList).first;
-        }
-      }
-      return null;
+      return data is Map<String, dynamic> ? MusicFolder.fromJson(data) : null;
     } on DioException catch (e) {
       _fail(
         e,

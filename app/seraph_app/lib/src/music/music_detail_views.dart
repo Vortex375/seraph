@@ -5,8 +5,8 @@
 //
 // Every page is playback-agnostic: it never touches the audio player itself.
 // Instead it exposes three optional injectable callbacks - play-all,
-// play-from-index and play-next - that the playback wiring (T054) fills in;
-// a callback that is absent simply makes the corresponding action inert.
+// play-from-index and play-next - that the Music page fills in with
+// `MusicPlayback`; a callback that is absent makes the action inert.
 // Cover art cannot ride on plain `Image.network`: `/subsonic/rest/getCoverArt`
 // requires the bearer auth header, so the bytes are fetched through Dio with
 // `LoginController.authHeaders` (the `GalleryImageLoader` pattern) and a
@@ -27,8 +27,7 @@ import 'package:seraph_app/src/music/subsonic_client.dart';
 
 /// Starts playback of [tracks] as a whole queue ("play all").
 ///
-/// The pages stay playback-agnostic; the playback layer (T054) supplies this
-/// and maps each track to its WebDAV stream URL.
+/// The pages stay playback-agnostic; `MusicPlayback` supplies this.
 typedef PlayAllHandler = void Function(List<TrackChild> tracks);
 
 /// Starts playback of [tracks] beginning at [index].
@@ -55,8 +54,7 @@ class ArtistDetailView extends StatefulWidget {
   /// The artist id passed to `getArtist`.
   final String artistId;
 
-  /// The client to talk to; defaults to the registered [SubsonicClient]
-  /// (once T056 registers one in dependency injection).
+  /// The client to talk to; defaults to the registered [SubsonicClient].
   final SubsonicClient? client;
 
   /// Plays every song of every album of this artist; inert when null.
@@ -203,8 +201,7 @@ class AlbumDetailView extends StatefulWidget {
   /// The album id passed to `getAlbum`.
   final String albumId;
 
-  /// The client to talk to; defaults to the registered [SubsonicClient]
-  /// (once T056 registers one in dependency injection).
+  /// The client to talk to; defaults to the registered [SubsonicClient].
   final SubsonicClient? client;
 
   /// Plays the whole album from its first track; inert when null.
@@ -385,6 +382,7 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          _TrackStarButton(client: _client, track: track),
           IconButton(
             icon: const Icon(Icons.playlist_add),
             tooltip: 'Add to playlist',
@@ -428,8 +426,7 @@ class FolderDetailView extends StatefulWidget {
   /// The directory id passed to `getMusicDirectory` for the first level.
   final String directoryId;
 
-  /// The client to talk to; defaults to the registered [SubsonicClient]
-  /// (once T056 registers one in dependency injection).
+  /// The client to talk to; defaults to the registered [SubsonicClient].
   final SubsonicClient? client;
 
   /// Plays the current folder's audio tracks; inert when null.
@@ -572,12 +569,17 @@ class _FolderDetailViewState extends State<FolderDetailView> {
       if (track.duration > 0) formatSubsonicDuration(track.duration),
     ].join(' · ');
     return ListTile(
-      leading: const Icon(Icons.music_note),
+      leading: SubsonicCoverArt(
+        client: _client,
+        coverArtId: track.coverArt,
+        size: 40,
+      ),
       title: Text(track.title.isEmpty ? '(untitled track)' : track.title),
       subtitle: details.isEmpty ? null : Text(details),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          _TrackStarButton(client: _client, track: track),
           IconButton(
             icon: const Icon(Icons.playlist_add),
             tooltip: 'Add to playlist',
@@ -597,6 +599,55 @@ class _FolderDetailViewState extends State<FolderDetailView> {
         ],
       ),
       onTap: onPlay == null ? null : () => onPlay(_audioTracks, audioIndex),
+    );
+  }
+}
+
+/// Star/unstar toggle for one track (`star`/`unstar` with its `id`),
+/// initialised from the server's `starred`.
+class _TrackStarButton extends StatefulWidget {
+  const _TrackStarButton({required this.client, required this.track});
+
+  final SubsonicClient client;
+  final TrackChild track;
+
+  @override
+  State<_TrackStarButton> createState() => _TrackStarButtonState();
+}
+
+class _TrackStarButtonState extends State<_TrackStarButton> {
+  late bool _starred = widget.track.starred != null;
+  bool _busy = false;
+
+  Future<void> _toggle() async {
+    final id = widget.track.id;
+    if (id == null || _busy) return;
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.client.call(_starred ? 'unstar' : 'star', {'id': id});
+      if (!mounted) return;
+      setState(() {
+        _starred = !_starred;
+        _busy = false;
+      });
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Could not update star: ${describeSubsonicError(e)}'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(_starred ? Icons.star : Icons.star_border),
+      tooltip: _starred ? 'Unstar track' : 'Star track',
+      onPressed: widget.track.id == null || _busy ? null : _toggle,
     );
   }
 }

@@ -20,6 +20,7 @@ import 'package:seraph_app/src/gallery/sync/gallery_backup_schedule_coordinator.
 import 'package:seraph_app/src/gallery/sync/gallery_data_sync_controller.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
+import 'package:seraph_app/src/music/music_playback.dart';
 import 'package:seraph_app/src/music/music_service.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 import 'package:seraph_app/src/search/search_service.dart';
@@ -39,6 +40,7 @@ class InitialBinding extends Bindings {
     Get.put(SelectionController());
     Get.put(FileBrowserController());
     Get.put(AudioPlayerController());
+    Get.put(MusicPlayback());
     Get.put(SpacesService(Get.find(), Get.find()));
     Get.put(SpacesListController(Get.find()));
     Get.put(JobsService(Get.find(), Get.find()));
