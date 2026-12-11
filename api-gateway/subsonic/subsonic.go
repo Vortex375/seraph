@@ -60,9 +60,8 @@ type Params struct {
 	Auth auth.Auth
 
 	// ApiKeys resolves the client-supplied Subsonic API key (R7 step 1,
-	// contracts/subsonic-api.md). It is optional so the gateway starts
-	// unchanged until the US2 auth steps (T072) wire the store in; a nil
-	// store resolves no key.
+	// contracts/subsonic-api.md). It is optional: a nil store resolves no
+	// key and every apiKey lookup behaves as a miss (error 44).
 	ApiKeys auth.ApiKeyStore `optional:"true"`
 }
 
@@ -77,8 +76,8 @@ type subsonicHandler struct {
 	log    *slog.Logger
 	nc     *nats.Conn
 	auth   auth.Auth
-	// apiKeys resolves Subsonic API keys for R7 step 1; nil until T072
-	// wires the Mongo-backed store in.
+	// apiKeys resolves Subsonic API keys for R7 step 1; nil means every
+	// lookup misses.
 	apiKeys auth.ApiKeyStore
 }
 
@@ -95,9 +94,9 @@ func New(p Params) Result {
 }
 
 // authParams are stripped before forwarding: they carry the client's own
-// credential material, and the music service only ever acts on the userId
-// taken from the authenticated session. (apiKey and u/p/t/s handling itself
-// is US2; stripping happens now so nothing credential-shaped is forwarded.)
+// credential material (classified by classifyAuth, contracts/subsonic-api.md
+// "Authentication (R7)"), and the music service only ever acts on the userId
+// taken from the authenticated session or the API key's owner.
 var authParams = []string{"u", "p", "t", "s", "apiKey"}
 
 func (h *subsonicHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicApiGroup *gin.RouterGroup) {
@@ -139,10 +138,10 @@ func (h *subsonicHandler) handle(ctx *gin.Context) {
 
 	// getOpenSubsonicExtensions is answered by the gateway itself and needs
 	// no authentication (OpenSubsonic extension negotiation); it is never
-	// forwarded to the music service. Only formPost v1 is advertised so far;
-	// apiKeyAuthentication arrives with US2.
+	// forwarded to the music service.
 	if method == "getOpenSubsonicExtensions" {
 		extensions := spec.OpenSubsonicExtensions{
+			{Name: "apiKeyAuthentication", Versions: []int{1}},
 			{Name: "formPost", Versions: []int{1}},
 		}
 		resp := spec.NewResponse()
@@ -151,22 +150,40 @@ func (h *subsonicHandler) handle(ctx *gin.Context) {
 		return
 	}
 
-	// R7 step 3 only: Seraph's existing auth (bearer, app password, session
-	// cookie). apiKey and u/p/t/s handling is added in US2. Any HTTP-level
-	// auth failure becomes Subsonic error 40, never a raw 4xx/5xx.
-	if !h.authenticate(ctx) {
-		h.writeResponse(ctx, params, spec.NewError(40, "authentication failed"))
-		return
-	}
-	userId := h.auth.GetUserId(ctx.Request.Context())
-	if userId == "" {
-		h.writeResponse(ctx, params, spec.NewError(40, "authentication failed"))
+	// R7 (contracts/subsonic-api.md "Authentication"): classify the request
+	// before any forwarding. Any failure is answered as a Subsonic error
+	// envelope with HTTP 200, never a raw 4xx/5xx. Key material is never
+	// logged.
+	userId, viaApiKey, authErr := h.classifyAuth(ctx, params)
+	if authErr != nil {
+		h.writeResponse(ctx, params, authErr)
 		return
 	}
 
 	// Forward one request per call, minus the auth parameters.
 	for _, p := range authParams {
 		params.Del(p)
+	}
+
+	// tokenInfo is answered by the gateway for apiKey-authenticated callers
+	// only (contracts/subsonic-api.md "Supported methods"); it is never
+	// forwarded to the music service. The roles mirror the fixed per-user
+	// roles getUser reports (R11).
+	if method == "tokenInfo" {
+		if !viaApiKey {
+			h.writeResponse(ctx, params, spec.NewError(0, "tokenInfo is only available with an API key"))
+			return
+		}
+		resp := spec.NewResponse()
+		resp.TokenInfo = &spec.TokenInfo{
+			Username:     userId,
+			StreamRole:   true,
+			DownloadRole: true,
+			PlaylistRole: true,
+			CoverArtRole: true,
+		}
+		h.writeResponse(ctx, params, resp)
+		return
 	}
 
 	// getCoverArt is served by the gateway itself: it resolves the id and
@@ -211,6 +228,84 @@ func (h *subsonicHandler) handle(ctx *gin.Context) {
 		copyPayload(resp, payload)
 	}
 	h.writeResponse(ctx, params, resp)
+}
+
+// anonymousUser is the user id the noAuth auth reports for every request
+// (api-gateway/auth no_auth.go); it is the only identity accepted when a
+// request carries no credential-shaped material at all.
+const anonymousUser = "anonymous"
+
+// classifyAuth resolves the caller of one Subsonic request per
+// contracts/subsonic-api.md "Authentication (R7)", in this order:
+//
+//   - apiKey with any of u/p/t/s -> 43 (illegal combination);
+//   - apiKey alone -> the key store's Lookup; a miss (or no store wired
+//     yet) -> 44, a hit runs the request as the key's owner;
+//   - u+p or u+t+s, no apiKey -> 42 (password/token auth not supported);
+//   - an Authorization header or a session cookie -> Seraph's existing
+//     auth; any failure -> 40;
+//   - nothing at all -> 10, except on a noAuth deployment, where the auth
+//     middleware succeeds and yields the anonymous user.
+//
+// It returns the user id the request runs as and whether the caller
+// authenticated with an API key, or the error envelope to write. Key
+// material is never logged.
+func (h *subsonicHandler) classifyAuth(ctx *gin.Context, params url.Values) (userId string, viaApiKey bool, resp *spec.Response) {
+	if apiKey := params.Get("apiKey"); apiKey != "" {
+		if params.Get("u") != "" || params.Get("p") != "" || params.Get("t") != "" || params.Get("s") != "" {
+			return "", false, spec.NewError(43, "u, p, t and s must not be combined with apiKey")
+		}
+		if h.apiKeys == nil {
+			// No key store wired: behaves as a lookup miss, never panics.
+			return "", false, spec.NewError(44, "the provided API key is invalid or has been revoked")
+		}
+		owner, ok, err := h.apiKeys.Lookup(ctx.Request.Context(), apiKey)
+		if err != nil {
+			// The error must not carry the key; log the failure only.
+			h.log.Error("subsonic api key lookup failed", "error", err)
+			return "", false, spec.NewError(0, "internal error")
+		}
+		if !ok || owner == "" {
+			return "", false, spec.NewError(44, "the provided API key is invalid or has been revoked")
+		}
+		return owner, true, nil
+	}
+
+	// Password (u+p) and token (u+t+s) authentication is not supported;
+	// clients are expected to fall back to apiKey.
+	if (params.Get("u") != "" && params.Get("p") != "") || (params.Get("u") != "" && params.Get("t") != "" && params.Get("s") != "") {
+		return "", false, spec.NewError(42, "password and token authentication are not supported; use an API key")
+	}
+
+	if h.carriesSeraphCredential(ctx) {
+		if !h.authenticate(ctx) {
+			return "", false, spec.NewError(40, "authentication failed")
+		}
+		userId := h.auth.GetUserId(ctx.Request.Context())
+		if userId == "" {
+			return "", false, spec.NewError(40, "authentication failed")
+		}
+		return userId, false, nil
+	}
+
+	// Nothing at all: no apiKey, no u/p/t/s, no Authorization header and no
+	// cookie. The auth middleware still runs so a noAuth deployment accepts
+	// the call as its anonymous user; anywhere else it yields no usable
+	// identity and the contract maps the credential-less request to error
+	// 10.
+	if h.authenticate(ctx) {
+		if userId := h.auth.GetUserId(ctx.Request.Context()); userId == anonymousUser {
+			return userId, false, nil
+		}
+	}
+	return "", false, spec.NewError(10, "no credentials provided")
+}
+
+// carriesSeraphCredential reports whether the request carries material
+// Seraph's existing auth could consume: an Authorization header (bearer
+// token or basic app password) or a cookie (the session).
+func (h *subsonicHandler) carriesSeraphCredential(ctx *gin.Context) bool {
+	return ctx.Request.Header.Get("Authorization") != "" || len(ctx.Request.Cookies()) > 0
 }
 
 // authenticate runs the Seraph auth middleware and maps any failure to false.

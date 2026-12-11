@@ -22,9 +22,11 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -121,6 +123,23 @@ func (r *rig) do(t *testing.T, method, query string) *httptest.ResponseRecorder 
 	return rec
 }
 
+// doWithAuth issues the same request as do but carries a bearer
+// Authorization header, so the request counts as a Seraph-auth delegation
+// in the R7 classification (contracts/subsonic-api.md "Authentication").
+// fakeAuth ignores the header's content; it only routes the request past
+// the credential-less (error 10) classification.
+func (r *rig) doWithAuth(t *testing.T, method, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/subsonic/rest/"+method, nil)
+	if query != "" {
+		req.URL.RawQuery = query
+	}
+	req.Header.Set("Authorization", "Bearer test-token")
+	rec := httptest.NewRecorder()
+	r.engine.ServeHTTP(rec, req)
+	return rec
+}
+
 // xmlEnvelope decodes the XML subsonic-response envelope.
 type xmlEnvelope struct {
 	XMLName xml.Name  `xml:"subsonic-response"`
@@ -149,9 +168,9 @@ func decodeJSON(t *testing.T, body string) map[string]any {
 func TestPingSucceedsWithAuth(t *testing.T) {
 	r := newRig(t, fakeAuth{userId: "user-1"})
 
-	// XML (no f, and f=xml).
+	// XML (no f, and f=xml), over Seraph auth (bearer).
 	for _, query := range []string{"v=1.16.1&c=DSub", "v=1.16.1&c=DSub&f=xml"} {
-		rec := r.do(t, "ping", query)
+		rec := r.doWithAuth(t, "ping", query)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		assert.Contains(t, rec.Header().Get("Content-Type"), "xml")
 		env := decodeXML(t, rec.Body.String())
@@ -160,7 +179,7 @@ func TestPingSucceedsWithAuth(t *testing.T) {
 	}
 
 	// JSON.
-	rec := r.do(t, "ping", "v=1.16.1&c=DSub&f=json")
+	rec := r.doWithAuth(t, "ping", "v=1.16.1&c=DSub&f=json")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Header().Get("Content-Type"), "json")
 	env := decodeJSON(t, rec.Body.String())
@@ -173,27 +192,38 @@ func TestPingSucceedsWithAuth(t *testing.T) {
 func TestForwardedRequestCarriesStrippedMethodUserAndParams(t *testing.T) {
 	r := newRig(t, fakeAuth{userId: "user-42"})
 
-	rec := r.do(t, "ping.view", "v=1.16.1&c=DSub&u=someone&p=secret&t=token&s=abc&apiKey=key&u2=kept")
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	// Each credential parameter is stripped before forwarding. They are
+	// sent one at a time: combinations (u+p, u+t+s, apiKey + any of them)
+	// are rejected by the R7 classification before the request ever reaches
+	// the auth chain, and apiKey stripping is covered by TestFormPostBody.
+	for _, param := range []struct{ name, value string }{
+		{"u", "someone"},
+		{"p", "secret"},
+		{"t", "token"},
+		{"s", "abc"},
+	} {
+		rec := r.doWithAuth(t, "ping.view", "v=1.16.1&c=DSub&"+param.name+"="+param.value+"&u2=kept")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	require.Len(t, r.calls, 1)
-	call := r.calls[0]
+		require.Len(t, r.calls, 1)
+		call := r.calls[0]
 
-	// The .view suffix is stripped from the forwarded method name.
-	assert.Equal(t, "ping", call.Method)
+		// The .view suffix is stripped from the forwarded method name.
+		assert.Equal(t, "ping", call.Method)
 
-	// The userId comes from the authenticated session, never from client input.
-	assert.Equal(t, "user-42", call.UserId)
-	assert.Equal(t, "DSub", call.Client)
+		// The userId comes from the authenticated session, never from client input.
+		assert.Equal(t, "user-42", call.UserId)
+		assert.Equal(t, "DSub", call.Client)
 
-	// The client's credential parameters are stripped; everything else is
-	// forwarded verbatim.
-	for _, p := range []string{"u", "p", "t", "s", "apiKey"} {
-		assert.NotContains(t, call.Params, p)
+		// The client's credential parameter is stripped; everything else is
+		// forwarded verbatim.
+		assert.NotContains(t, call.Params, param.name)
+		assert.Equal(t, []string{"kept"}, call.Params["u2"])
+		assert.Equal(t, []string{"1.16.1"}, call.Params["v"])
+		assert.Equal(t, []string{"DSub"}, call.Params["c"])
+
+		r.calls = nil
 	}
-	assert.Equal(t, []string{"kept"}, call.Params["u2"])
-	assert.Equal(t, []string{"1.16.1"}, call.Params["v"])
-	assert.Equal(t, []string{"DSub"}, call.Params["c"])
 }
 
 func TestMissingVersionGivesError10(t *testing.T) {
@@ -219,7 +249,7 @@ func TestMissingVersionGivesError10(t *testing.T) {
 func TestTooOldVersionGivesError20(t *testing.T) {
 	r := newRig(t, fakeAuth{userId: "user-1"})
 
-	rec := r.do(t, "ping", "v=0.9.0&c=DSub")
+	rec := r.doWithAuth(t, "ping", "v=0.9.0&c=DSub")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	env := decodeXML(t, rec.Body.String())
 	assert.Equal(t, "failed", env.Status)
@@ -227,7 +257,7 @@ func TestTooOldVersionGivesError20(t *testing.T) {
 	assert.Equal(t, 20, env.Error.Code)
 
 	// Only versions strictly below 1.0.0 are rejected; 1.0.0 exactly succeeds.
-	rec = r.do(t, "ping", "v=1.0.0&c=DSub")
+	rec = r.doWithAuth(t, "ping", "v=1.0.0&c=DSub")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	env = decodeXML(t, rec.Body.String())
 	assert.Equal(t, "ok", env.Status)
@@ -240,8 +270,10 @@ func TestFailedAuthGivesError40WithHTTPOk(t *testing.T) {
 	r := newRig(t, fakeAuth{fail: true})
 
 	// The auth middleware aborts with HTTP 403 itself; the handler must
-	// suppress that and serve a failed envelope with HTTP 200 instead.
-	rec := r.do(t, "ping", "v=1.16.1&c=DSub")
+	// suppress that and serve a failed envelope with HTTP 200 instead. The
+	// request carries a bearer token, so the failure maps to 40 (a request
+	// without any credential is classified as 10 before the middleware runs).
+	rec := r.doWithAuth(t, "ping", "v=1.16.1&c=DSub")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Empty(t, rec.Header().Get("WWW-Authenticate"))
 	env := decodeXML(t, rec.Body.String())
@@ -250,7 +282,7 @@ func TestFailedAuthGivesError40WithHTTPOk(t *testing.T) {
 	assert.Equal(t, 40, env.Error.Code)
 
 	// In the requested JSON format too.
-	rec = r.do(t, "ping", "v=1.16.1&f=json")
+	rec = r.doWithAuth(t, "ping", "v=1.16.1&f=json")
 	require.Equal(t, http.StatusOK, rec.Code)
 	resp := decodeJSON(t, rec.Body.String())["subsonic-response"].(map[string]any)
 	assert.Equal(t, "failed", resp["status"])
@@ -264,8 +296,8 @@ func TestViewSuffixAndNoBareRest(t *testing.T) {
 	r := newRig(t, fakeAuth{userId: "user-1"})
 
 	// /subsonic/rest/ping.view behaves like /subsonic/rest/ping.
-	plain := r.do(t, "ping", "v=1.16.1&c=DSub&f=json")
-	withView := r.do(t, "ping.view", "v=1.16.1&c=DSub&f=json")
+	plain := r.doWithAuth(t, "ping", "v=1.16.1&c=DSub&f=json")
+	withView := r.doWithAuth(t, "ping.view", "v=1.16.1&c=DSub&f=json")
 	require.Equal(t, http.StatusOK, withView.Code, withView.Body.String())
 	assert.Equal(t, plain.Body.String(), withView.Body.String())
 
@@ -278,7 +310,7 @@ func TestViewSuffixAndNoBareRest(t *testing.T) {
 func TestStubErrorSurfacesAsFailedEnvelope(t *testing.T) {
 	r := newRig(t, fakeAuth{userId: "user-1"})
 
-	rec := r.do(t, "notFound", "v=1.16.1&c=DSub")
+	rec := r.doWithAuth(t, "notFound", "v=1.16.1&c=DSub")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	env := decodeXML(t, rec.Body.String())
 	assert.Equal(t, "failed", env.Status)
@@ -287,7 +319,7 @@ func TestStubErrorSurfacesAsFailedEnvelope(t *testing.T) {
 	assert.Equal(t, "the requested data was not found", env.Error.Message)
 
 	// The forwarded error is surfaced in the requested JSON format too.
-	rec = r.do(t, "notFound", "v=1.16.1&c=DSub&f=json")
+	rec = r.doWithAuth(t, "notFound", "v=1.16.1&c=DSub&f=json")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	resp := decodeJSON(t, rec.Body.String())["subsonic-response"].(map[string]any)
 	assert.Equal(t, "failed", resp["status"])
@@ -297,21 +329,22 @@ func TestStubErrorSurfacesAsFailedEnvelope(t *testing.T) {
 }
 
 // xmlExtensions decodes just the OpenSubsonic extension advertisement of
-// the subsonic-response envelope. The spec's XML tags collapse the single
-// advertised extension onto one openSubsonicExtensions element carrying the
-// name attribute and its version list.
+// the subsonic-response envelope. Every advertised extension is one
+// openSubsonicExtensions element carrying the name attribute and its version
+// list.
 type xmlExtensions struct {
 	XMLName xml.Name `xml:"subsonic-response"`
 	Status  string   `xml:"status,attr"`
 	OpenSS  bool     `xml:"openSubsonic,attr"`
-	Ext     struct {
+	Ext     []struct {
 		Name     string `xml:"name,attr"`
 		Versions int    `xml:"versions"`
 	} `xml:"openSubsonicExtensions"`
 }
 
-// assertExtensions checks that the response advertises exactly formPost v1,
-// in whichever format the envelope was rendered as.
+// assertExtensions checks that the response advertises exactly formPost v1
+// and apiKeyAuthentication v1 (contracts/subsonic-api.md "Extensions
+// advertised"), in whichever format the envelope was rendered as.
 func assertExtensions(t *testing.T, rec *httptest.ResponseRecorder, json bool) {
 	t.Helper()
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -321,13 +354,21 @@ func assertExtensions(t *testing.T, rec *httptest.ResponseRecorder, json bool) {
 		assert.Equal(t, true, resp["openSubsonic"])
 		extensions, ok := resp["openSubsonicExtensions"].([]any)
 		require.True(t, ok, rec.Body.String())
-		require.Len(t, extensions, 1)
-		ext := extensions[0].(map[string]any)
-		assert.Equal(t, "formPost", ext["name"])
-		versions, ok := ext["versions"].([]any)
-		require.True(t, ok, rec.Body.String())
-		require.Len(t, versions, 1)
-		assert.InDelta(t, float64(1), versions[0], 0.0001)
+		require.Len(t, extensions, 2)
+		versions := map[string]any{}
+		for _, e := range extensions {
+			ext := e.(map[string]any)
+			name, ok := ext["name"].(string)
+			require.True(t, ok, rec.Body.String())
+			versions[name] = ext["versions"]
+		}
+		assert.ElementsMatch(t, []string{"formPost", "apiKeyAuthentication"}, slices.Sorted(maps.Keys(versions)))
+		for _, vs := range versions {
+			list, ok := vs.([]any)
+			require.True(t, ok, rec.Body.String())
+			require.Len(t, list, 1)
+			assert.InDelta(t, float64(1), list[0], 0.0001)
+		}
 		return
 	}
 	assert.Contains(t, rec.Header().Get("Content-Type"), "xml")
@@ -335,8 +376,14 @@ func assertExtensions(t *testing.T, rec *httptest.ResponseRecorder, json bool) {
 	require.NoError(t, xml.Unmarshal(rec.Body.Bytes(), &env))
 	assert.Equal(t, "ok", env.Status)
 	assert.True(t, env.OpenSS)
-	assert.Equal(t, "formPost", env.Ext.Name)
-	assert.Equal(t, 1, env.Ext.Versions)
+	require.Len(t, env.Ext, 2)
+	byName := map[string]int{}
+	for _, e := range env.Ext {
+		byName[e.Name] = e.Versions
+	}
+	assert.ElementsMatch(t, []string{"formPost", "apiKeyAuthentication"}, slices.Sorted(maps.Keys(byName)))
+	assert.Equal(t, 1, byName["formPost"])
+	assert.Equal(t, 1, byName["apiKeyAuthentication"])
 }
 
 func TestGetOpenSubsonicExtensionsNeedsNoAuth(t *testing.T) {
@@ -395,12 +442,14 @@ func TestGetOpenSubsonicExtensionsViaViewSuffixAndPostForm(t *testing.T) {
 }
 
 func TestFormPostBody(t *testing.T) {
-	r := newRig(t, fakeAuth{userId: "user-1"})
+	// The form body carries a valid apiKey (delivered form-encoded, the
+	// formPost behaviour), so the request passes the R7 classification.
+	r := newAuthMatrixRig(t, fakeAuth{userId: "user-1"}, newFakeApiKeyStore(map[string]string{testApiKey: testKeyOwner}))
 
 	form := url.Values{
 		"v":      {"1.16.1"},
 		"c":      {"DSub"},
-		"apiKey": {"key"},
+		"apiKey": {testApiKey},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/subsonic/rest/ping", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -413,5 +462,6 @@ func TestFormPostBody(t *testing.T) {
 	require.Len(t, r.calls, 1)
 	assert.Equal(t, "ping", r.calls[0].Method)
 	assert.NotContains(t, r.calls[0].Params, "apiKey")
+	assert.Equal(t, testKeyOwner, r.calls[0].UserId)
 	assert.Equal(t, []string{"1.16.1"}, r.calls[0].Params["v"])
 }
