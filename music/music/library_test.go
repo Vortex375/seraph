@@ -466,9 +466,11 @@ func TestAndFilterKeepsVisibilityPredicates(t *testing.T) {
 }
 
 func TestBuildSubsonicHandlersRegistersBrowseMethods(t *testing.T) {
-	// The six browse methods of T038 and the twelve derived-view methods of
-	// T045 must be registered in the dispatch table; everything else keeps
-	// reporting as unsupported.
+	// The six browse methods of T038, the twelve derived-view methods of
+	// T045, the five listening-state methods of T074, the seven annotation
+	// methods of T046 and the five playlist methods of T047 must be
+	// registered in the dispatch table; everything else keeps reporting as
+	// unsupported.
 	table := buildSubsonicHandlers(&MusicProvider{})
 	for _, method := range []string{
 		"getMusicFolders", "getIndexes", "getMusicDirectory",
@@ -483,6 +485,9 @@ func TestBuildSubsonicHandlersRegistersBrowseMethods(t *testing.T) {
 		// T046 annotation handlers:
 		"star", "unstar", "setRating", "scrobble",
 		"getStarred", "getStarred2", "getNowPlaying",
+		// T047 playlist handlers:
+		"getPlaylists", "getPlaylist", "createPlaylist",
+		"updatePlaylist", "deletePlaylist",
 		// and the system methods stay registered:
 		"ping", "getLicense", "getUser",
 	} {
@@ -490,8 +495,8 @@ func TestBuildSubsonicHandlersRegistersBrowseMethods(t *testing.T) {
 			t.Errorf("%s must be registered in the dispatch table", method)
 		}
 	}
-	if len(table) != 33 {
-		t.Errorf("dispatch table has %d entries, want exactly 33", len(table))
+	if len(table) != 38 {
+		t.Errorf("dispatch table has %d entries, want exactly 38", len(table))
 	}
 }
 

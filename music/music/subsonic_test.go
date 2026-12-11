@@ -104,12 +104,30 @@ func TestDispatchGetUser(t *testing.T) {
 	}
 }
 
+// TestPlaylistMethodsRegistered verifies the five playlist methods of T047
+// are part of the provider's dispatch table (no longer reported as error 0
+// "not supported").
+func TestPlaylistMethodsRegistered(t *testing.T) {
+	table := buildSubsonicHandlers(&MusicProvider{})
+
+	for _, method := range []string{
+		"getPlaylists",
+		"getPlaylist",
+		"createPlaylist",
+		"updatePlaylist",
+		"deletePlaylist",
+	} {
+		if _, ok := table[method]; !ok {
+			t.Errorf("%s must be registered in the dispatch table", method)
+		}
+	}
+}
+
 // TestDispatchUnsupportedMethods verifies that both unknown methods and
 // known-but-unregistered methods return error code 0 with the exact message.
 func TestDispatchUnsupportedMethods(t *testing.T) {
 	for _, method := range []string{
 		"fooBar",         // unknown method name
-		"createPlaylist", // known, playlist handler (T047), unsupported here
 		"jukeboxControl", // known, unsupported
 		"getScanStatus",  // known, unsupported
 		"getPodcasts",    // known, unsupported

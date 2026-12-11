@@ -106,6 +106,17 @@ func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
 	table["getStarred2"] = m.subsonicGetStarred2
 	table["getNowPlaying"] = m.subsonicGetNowPlaying
 
+	// Playlist handlers (T047, US3): the caller's own Playlists
+	// (data-model.md "Playlist"); playlists are never shared or public, a
+	// username parameter naming another user is error 50, unknown or foreign
+	// playlist ids are the plain error 70, and responses hide - but never
+	// delete - entries whose track is a tombstone or not visible (FR-016).
+	table["getPlaylists"] = m.subsonicGetPlaylists
+	table["getPlaylist"] = m.subsonicGetPlaylist
+	table["createPlaylist"] = m.subsonicCreatePlaylist
+	table["updatePlaylist"] = m.subsonicUpdatePlaylist
+	table["deletePlaylist"] = m.subsonicDeletePlaylist
+
 	return table
 }
 
