@@ -111,6 +111,19 @@ func TestTagsErrors(t *testing.T) {
 	assert.Equal(t, audiometadata.ErrorClassNotFound, r.Tags(context.Background(), "p", "missing.mp3").ErrorClass)
 }
 
+// TestTagsCorruptWearingAudioExtension covers the quickstart's corrupt-file
+// case: junk bytes with an .mp3 extension. TagLib trusts the extension, so
+// FileRef is NOT null and no error surfaces - but the file has no audio
+// properties and no tags at all, which is how the reader recognizes it as
+// unsupported instead of silently indexing an empty track.
+func TestTagsCorruptWearingAudioExtension(t *testing.T) {
+	tags := localReader().Tags(context.Background(), "p", "corrupt.mp3")
+
+	assert.Equal(t, audiometadata.ErrorClassUnsupported, tags.ErrorClass)
+	assert.NotEmpty(t, tags.Error)
+	assert.Empty(t, tags.Title)
+}
+
 func TestPicture(t *testing.T) {
 	cover, err := os.ReadFile("testdata/cover.jpg")
 	if err != nil {

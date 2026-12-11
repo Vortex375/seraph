@@ -87,7 +87,7 @@ func NewReader(open Opener) *Reader {
 // withFileRef opens path, parses it with TagLib (fast audio properties) and
 // calls read with the FileRef; everything is freed afterwards. A failure is
 // returned as an *audiometadata.Error.
-func (r *Reader) withFileRef(ctx context.Context, providerId string, path string, read func(ref taglib.FileRef)) error {
+func (r *Reader) withFileRef(ctx context.Context, providerId string, path string, read func(ref taglib.FileRef) error) error {
 	file, err := r.open(ctx, providerId, path)
 	if err != nil {
 		switch {
@@ -107,15 +107,24 @@ func (r *Reader) withFileRef(ctx context.Context, providerId string, path string
 	if ref.IsNull() {
 		return &audiometadata.Error{Class: audiometadata.ErrorClassUnsupported, Message: "not a supported audio file"}
 	}
-	read(ref)
-	return nil
+	return read(ref)
 }
 
 // Tags reads path's tags.
 func (r *Reader) Tags(ctx context.Context, providerId string, path string) audiometadata.TagsResponse {
 	var resp audiometadata.TagsResponse
-	err := r.withFileRef(ctx, providerId, path, func(ref taglib.FileRef) {
+	err := r.withFileRef(ctx, providerId, path, func(ref taglib.FileRef) error {
 		tags := taglib.ReadTags(ref)
+		// Corrupt files wearing an audio extension: TagLib trusts the
+		// extension, so FileRef is non-null and no error surfaces - but the
+		// file has neither audio properties nor a single tag, which no real
+		// audio file lacks. Report it as unsupported so the music service
+		// marks the track with a tagError instead of indexing it as an
+		// empty one (quickstart §3's corrupt-file case).
+		if propertiesAreEmpty(ref) && tagsAreEmpty(tags) {
+			return &audiometadata.Error{Class: audiometadata.ErrorClassUnsupported,
+				Message: "not a supported audio file"}
+		}
 		resp = audiometadata.TagsResponse{
 			Title:               tags.Title,
 			Artist:              tags.Artist,
@@ -135,12 +144,39 @@ func (r *Reader) Tags(ctx context.Context, providerId string, path string) audio
 			MusicBrainzAlbumID:  tags.MusicBrainzAlbumID,
 			MusicBrainzArtistID: tags.MusicBrainzArtistID,
 		}
+		return nil
 	})
 	var e *audiometadata.Error
 	if errors.As(err, &e) {
 		return audiometadata.TagsResponse{Error: e.Message, ErrorClass: e.Class}
 	}
 	return resp
+}
+
+// propertiesAreEmpty reports whether ref carries no usable audio stream:
+// either TagLib produced no AudioProperties at all, or it produced an
+// object whose every measurement is zero (what it returns when the stream
+// holds no parsable frames, e.g. junk behind an .mp3 name).
+func propertiesAreEmpty(ref taglib.FileRef) bool {
+	audio := ref.AudioProperties()
+	if audio.Swigcptr() == 0 {
+		return true
+	}
+	return audio.LengthInMilliseconds() == 0 && audio.Bitrate() == 0 &&
+		audio.SampleRate() == 0 && audio.Channels() == 0
+}
+
+// tagsAreEmpty reports whether a Tags carries nothing at all: no text field,
+// no year/track/disc, no audio properties and no flags. Every real audio
+// file - tagged or untagged - has audio properties.
+func tagsAreEmpty(tags taglib.Tags) bool {
+	return tags.Title == "" && tags.Artist == "" && tags.Album == "" &&
+		tags.AlbumArtist == "" && tags.Genre == "" &&
+		tags.Year == 0 && tags.TrackNumber == 0 && tags.DiscNumber == 0 &&
+		tags.DurationMs == 0 && tags.BitRateKbps == 0 && tags.SampleRateHz == 0 &&
+		tags.Channels == 0 && !tags.Compilation &&
+		tags.MusicBrainzTrackID == "" && tags.MusicBrainzAlbumID == "" &&
+		tags.MusicBrainzArtistID == ""
 }
 
 // Picture returns length bytes (at most audiometadata.MaxPictureChunk) at
@@ -150,17 +186,18 @@ func (r *Reader) Tags(ctx context.Context, providerId string, path string) audio
 // caches the result; add a short-lived per-path cache if covers show up hot.
 func (r *Reader) Picture(ctx context.Context, providerId string, path string, offset int64, length int) audiometadata.PictureResponse {
 	var resp audiometadata.PictureResponse
-	err := r.withFileRef(ctx, providerId, path, func(ref taglib.FileRef) {
+	err := r.withFileRef(ctx, providerId, path, func(ref taglib.FileRef) error {
 		cover, ok := frontCover(taglib.Pictures(ref))
 		if !ok {
 			resp = audiometadata.PictureResponse{Error: "no embedded picture", ErrorClass: audiometadata.ErrorClassNoPicture}
-			return
+			return nil
 		}
 		resp = audiometadata.PictureResponse{
 			MimeType:  cover.MimeType,
 			TotalSize: int64(len(cover.Data)),
 			Data:      chunk(cover.Data, offset, length),
 		}
+		return nil
 	})
 	var e *audiometadata.Error
 	if errors.As(err, &e) {
