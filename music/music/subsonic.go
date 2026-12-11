@@ -50,7 +50,7 @@ var subsonicHandlers = map[string]subsonicHandler{
 // builds it once; a zero-value provider (the unit tests) gets one rebuilt on
 // demand in dispatchSubsonic.
 func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
-	table := make(map[string]subsonicHandler, len(subsonicHandlers)+18)
+	table := make(map[string]subsonicHandler, len(subsonicHandlers)+23)
 	for method, handler := range subsonicHandlers {
 		table[method] = handler
 	}
@@ -81,6 +81,16 @@ func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
 	table["getArtistInfo2"] = m.subsonicGetArtistInfo2
 	table["getAlbumInfo"] = m.subsonicGetAlbumInfo
 	table["getAlbumInfo2"] = m.subsonicGetAlbumInfo2
+
+	// Bookmark and play-queue handlers (T074, US2): per-user listening
+	// state (data-model.md "Bookmark"/"PlayQueue"); ids pass the visibility
+	// rule first and responses hide, but never delete, entries whose track
+	// is a tombstone (FR-016).
+	table["getBookmarks"] = m.subsonicGetBookmarks
+	table["createBookmark"] = m.subsonicCreateBookmark
+	table["deleteBookmark"] = m.subsonicDeleteBookmark
+	table["getPlayQueue"] = m.subsonicGetPlayQueue
+	table["savePlayQueue"] = m.subsonicSavePlayQueue
 
 	return table
 }
