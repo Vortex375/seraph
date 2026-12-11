@@ -50,7 +50,7 @@ var subsonicHandlers = map[string]subsonicHandler{
 // builds it once; a zero-value provider (the unit tests) gets one rebuilt on
 // demand in dispatchSubsonic.
 func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
-	table := make(map[string]subsonicHandler, len(subsonicHandlers)+23)
+	table := make(map[string]subsonicHandler, len(subsonicHandlers)+30)
 	for method, handler := range subsonicHandlers {
 		table[method] = handler
 	}
@@ -91,6 +91,20 @@ func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
 	table["deleteBookmark"] = m.subsonicDeleteBookmark
 	table["getPlayQueue"] = m.subsonicGetPlayQueue
 	table["savePlayQueue"] = m.subsonicSavePlayQueue
+
+	// Annotation handlers (T046, US3): per-user stars/ratings/play counts
+	// (data-model.md "Annotation") plus the process-local NowPlaying store
+	// (data-model.md "NowPlaying (in memory)"). Every id passes the
+	// visibility rule first - foreign, tombstoned or folder-less ids report
+	// the plain error 70 - and a username parameter naming another user is
+	// error 50.
+	table["star"] = m.subsonicStar
+	table["unstar"] = m.subsonicUnstar
+	table["setRating"] = m.subsonicSetRating
+	table["scrobble"] = m.subsonicScrobble
+	table["getStarred"] = m.subsonicGetStarred
+	table["getStarred2"] = m.subsonicGetStarred2
+	table["getNowPlaying"] = m.subsonicGetNowPlaying
 
 	return table
 }

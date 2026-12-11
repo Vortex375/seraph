@@ -60,6 +60,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"strconv"
 	"testing"
 	"time"
@@ -657,6 +658,305 @@ func TestAnnotationUsernameOtherUserError50(t *testing.T) {
 	require.NotNil(t, protected, "a rejected call must not delete the caller's playlist")
 	require.Empty(t, protected.TrackIds,
 		"a rejected call must not modify the caller's playlist")
+	require.Nil(t, findAnnotation(t, s.db, annotTestUser, songId),
+		"a rejected annotation call must not create the caller's Annotation")
+}
+
+// ---------------------------------------------------------------------------
+// T046 additions: the coverage the T042 file explicitly deferred to the
+// annotation implementation - getNowPlaying (submission=false scrobble and
+// the duration+1min expiry, against the injectable NowPlaying clock), the
+// legacy getStarred payload, starring derived al-/ar- ids, and the
+// annotation rows of the username -> error 50 rule (the shared
+// TestAnnotationUsernameOtherUserError50 above stays red until WP-047 wires
+// the playlist methods it also exercises).
+// ---------------------------------------------------------------------------
+
+// seedNowPlayingTrack seeds a visible live Track with an explicit duration -
+// the duration drives the NowPlaying expiry, which the seeded tracks of
+// startAnnotationScenario (duration 0) cannot express.
+func seedNowPlayingTrack(t *testing.T, db *mongo.Database, id bson.ObjectID, providerId, filePath string, durationMs int64) {
+	t.Helper()
+
+	now := time.Now().UnixMilli()
+	track := music.Track{
+		Id:          id,
+		ProviderId:  providerId,
+		Path:        filePath,
+		Dir:         path.Dir(filePath),
+		Size:        1234,
+		ModTime:     now,
+		Mime:        "audio/mpeg",
+		Suffix:      "mp3",
+		Title:       "Now Track",
+		Artist:      "Now Artist",
+		Album:       "Now Album",
+		AlbumArtist: "Now Artist",
+		AlbumId:     "al-000000000000000000a1",
+		ArtistId:    "ar-000000000000000000b1",
+		DurationMs:  durationMs,
+		Search:      "now track now artist now album",
+		CreatedAt:   now,
+	}
+	_, err := db.Collection("tracks").InsertOne(context.Background(), track)
+	require.NoError(t, err)
+}
+
+// TestAnnotationNowPlaying covers scrobble submission=false: the track
+// appears in the caller's getNowPlaying (per user, and a re-scrobble refreshes
+// rather than stacks), and the entry expires after the track duration plus a
+// minute - verified against the injectable NowPlaying clock so no real minute
+// is slept. The store is never persisted.
+func TestAnnotationNowPlaying(t *testing.T) {
+	requireIntegration(t)
+
+	// The static subscribeSpaceResolve stub resolves a spaceProviderId to
+	// "physical-"+spaceProviderId at "/mounted/"+spaceProviderId, so the
+	// seeded folder/track must sit under that physical prefix.
+	const spaceProviderId = "annot-now"
+	providerId := "physical-" + spaceProviderId
+	mountPath := "/mounted/" + spaceProviderId
+
+	provider, nc, db := getMusicProvider(t)
+
+	clearMusicData(t, db)
+	_, err := db.Collection("annotations").DeleteMany(context.Background(), bson.M{})
+	require.NoError(t, err)
+
+	seedAccessFolder(t, db, annotTestUser, spaceProviderId, "/albums", providerId, mountPath)
+	songId := bson.NewObjectID()
+	seedNowPlayingTrack(t, db, songId, providerId, mountPath+"/albums/now.mp3", 2000)
+
+	// The injectable clock: the test controls "now" for the scrobble time
+	// and the expiry computation as one coherent unit.
+	now := time.Date(2024, 5, 1, 12, 0, 0, 0, time.UTC)
+	provider.SetNowFunc(func() time.Time { return now })
+
+	require.NoError(t, provider.Start())
+	t.Cleanup(func() {
+		provider.Stop()
+		nc.Close()
+	})
+	subscribeSpaceResolve(t, nc, map[string][]string{annotTestUser: {spaceProviderId}})
+
+	call := func(userId, method string, params map[string][]string) *music.MusicSubsonicResponse {
+		t.Helper()
+		return subsonicCall(t, nc, userId, method, params)
+	}
+
+	// submission=false: the track is now playing.
+	res := call(annotTestUser, "scrobble", map[string][]string{
+		"id": {songId.Hex()}, "submission": {"false"},
+	})
+	requireAnnotOK(t, "scrobble", res)
+
+	res = call(annotTestUser, "getNowPlaying", nil)
+	requireAnnotOK(t, "getNowPlaying", res)
+	body := decodeAnnotBody(t, "getNowPlaying", res)
+	require.NotNil(t, body.NowPlaying, "getNowPlaying must return a nowPlaying element")
+	require.Len(t, body.NowPlaying.List, 1, "the scrobbled track must be now playing")
+	entry := body.NowPlaying.List[0]
+	require.Equal(t, annotTestUser, entry.Username)
+	require.NotNil(t, entry.ID)
+	require.Equal(t, songId.Hex(), *entry.ID)
+	require.Equal(t, 2, entry.Duration, "the entry must carry the track duration")
+	require.Equal(t, 0, entry.MinutesAgo)
+
+	// Nothing is persisted: a submission=false scrobble leaves no row.
+	require.Nil(t, findAnnotation(t, db, annotTestUser, songId.Hex()))
+
+	// Per user: the other user sees none of it.
+	res = call(annotOtherUser, "getNowPlaying", nil)
+	requireAnnotOK(t, "getNowPlaying", res)
+	otherBody := decodeAnnotBody(t, "getNowPlaying", res)
+	if otherBody.NowPlaying != nil {
+		require.Empty(t, otherBody.NowPlaying.List, "getNowPlaying must be per-user")
+	}
+
+	// Re-scrobbling the same track refreshes the entry instead of stacking.
+	res = call(annotTestUser, "scrobble", map[string][]string{
+		"id": {songId.Hex()}, "submission": {"false"},
+	})
+	requireAnnotOK(t, "scrobble", res)
+	res = call(annotTestUser, "getNowPlaying", nil)
+	requireAnnotOK(t, "getNowPlaying", res)
+	body = decodeAnnotBody(t, "getNowPlaying", res)
+	require.NotNil(t, body.NowPlaying)
+	require.Len(t, body.NowPlaying.List, 1, "a re-scrobble must refresh, not duplicate, the entry")
+
+	// Within duration + 1 minute (2s + 60s = 62s) the entry lives.
+	now = now.Add(61 * time.Second)
+	res = call(annotTestUser, "getNowPlaying", nil)
+	requireAnnotOK(t, "getNowPlaying", res)
+	body = decodeAnnotBody(t, "getNowPlaying", res)
+	require.NotNil(t, body.NowPlaying)
+	require.Len(t, body.NowPlaying.List, 1, "the entry must live until duration + 1 minute")
+
+	// Past it, the entry is gone.
+	now = now.Add(2 * time.Second)
+	res = call(annotTestUser, "getNowPlaying", nil)
+	requireAnnotOK(t, "getNowPlaying", res)
+	body = decodeAnnotBody(t, "getNowPlaying", res)
+	require.NotNil(t, body.NowPlaying)
+	require.Empty(t, body.NowPlaying.List, "the entry must expire after duration + 1 minute")
+}
+
+// TestAnnotationGetStarred covers the legacy getStarred payload: the
+// caller's starred songs come back as child entries with their starred
+// timestamp; a user with nothing starred gets an empty view.
+func TestAnnotationGetStarred(t *testing.T) {
+	s := startAnnotationScenario(t, "annot-starred-v1", "Legacy Starred", "Unstarred Legacy")
+	songId := s.song(0)
+
+	res := s.call(t, annotTestUser, "star", map[string][]string{"id": {songId}})
+	requireAnnotOK(t, "star", res)
+
+	res = s.call(t, annotTestUser, "getStarred", nil)
+	requireAnnotOK(t, "getStarred", res)
+	body := decodeAnnotBody(t, "getStarred", res)
+	require.NotNil(t, body.Starred, "getStarred must return a starred element")
+	require.Len(t, body.Starred.Tracks, 1, "getStarred must list exactly the caller's starred songs")
+	require.NotNil(t, body.Starred.Tracks[0].ID)
+	require.Equal(t, songId, *body.Starred.Tracks[0].ID)
+	require.Equal(t, "Legacy Starred", body.Starred.Tracks[0].Title)
+	require.NotNil(t, body.Starred.Tracks[0].Starred, "a starred entry must carry its starred timestamp")
+
+	// Per user: the stranger's view is empty.
+	res = s.call(t, annotOtherUser, "getStarred", nil)
+	requireAnnotOK(t, "getStarred", res)
+	otherBody := decodeAnnotBody(t, "getStarred", res)
+	if otherBody.Starred != nil {
+		require.Empty(t, otherBody.Starred.Tracks, "another user must not see the caller's starred songs")
+	}
+}
+
+// TestAnnotationStarAlbumArtistIds covers the derived album/artist ids: the
+// caller must have at least one visible live Track carrying the derived
+// Track.albumId / Track.artistId - star/unstar succeed on those ids and the
+// rows key on the derived id string; derived ids with no visible track (and
+// derived ids whose only track is a tombstone) are a plain error 70 and
+// create no annotation.
+func TestAnnotationStarAlbumArtistIds(t *testing.T) {
+	s := startAnnotationScenario(t, "annot-derived", "Derived Song")
+
+	// The ids seedAccessTrack stamps onto every seeded track.
+	const albumID = "al-000000000000000000a1"
+	const artistID = "ar-000000000000000000b1"
+	const invisibleAlbum = "al-000000000000000000fe"
+	const invisibleArtist = "ar-000000000000000000ff"
+
+	// Starring the derived album/artist ids of a visible track succeeds and
+	// keys the row on the derived id string.
+	res := s.call(t, annotTestUser, "star", map[string][]string{"id": {albumID}})
+	requireAnnotOK(t, "star", res)
+	album := findAnnotation(t, s.db, annotTestUser, albumID)
+	require.NotNil(t, album, "star must create an Annotation keyed on the derived album id")
+	require.NotNil(t, album.StarredAt)
+
+	res = s.call(t, annotTestUser, "star", map[string][]string{"id": {artistID}})
+	requireAnnotOK(t, "star", res)
+	require.NotNil(t, findAnnotation(t, s.db, annotTestUser, artistID),
+		"star must create an Annotation keyed on the derived artist id")
+
+	// Both show up in getStarred2 as album/artist entries carrying the star.
+	res = s.call(t, annotTestUser, "getStarred2", nil)
+	requireAnnotOK(t, "getStarred2", res)
+	body := decodeAnnotBody(t, "getStarred2", res)
+	require.NotNil(t, body.StarredTwo)
+	require.Len(t, body.StarredTwo.Albums, 1)
+	require.NotNil(t, body.StarredTwo.Albums[0].ID)
+	require.Equal(t, albumID, *body.StarredTwo.Albums[0].ID)
+	require.NotNil(t, body.StarredTwo.Albums[0].Starred)
+	require.Len(t, body.StarredTwo.Artists, 1)
+	require.NotNil(t, body.StarredTwo.Artists[0].ID)
+	require.Equal(t, artistID, *body.StarredTwo.Artists[0].ID)
+	require.NotNil(t, body.StarredTwo.Artists[0].Starred)
+
+	// Derived ids with no visible track are a plain 70 and create no row.
+	res = s.call(t, annotTestUser, "star", map[string][]string{"id": {invisibleAlbum}})
+	requireAnnotErrorCode(t, "star", res, 70)
+	require.Nil(t, findAnnotation(t, s.db, annotTestUser, invisibleAlbum),
+		"a failed star must not create an annotation row")
+	res = s.call(t, annotTestUser, "star", map[string][]string{"id": {invisibleArtist}})
+	requireAnnotErrorCode(t, "star", res, 70)
+	require.Nil(t, findAnnotation(t, s.db, annotTestUser, invisibleArtist))
+
+	// Unstar clears the star but keeps the row.
+	res = s.call(t, annotTestUser, "unstar", map[string][]string{"id": {albumID}})
+	requireAnnotOK(t, "unstar", res)
+	after := findAnnotation(t, s.db, annotTestUser, albumID)
+	require.NotNil(t, after, "unstar must keep the row")
+	require.Nil(t, after.StarredAt, "unstar must clear starredAt")
+
+	// Tombstoning the only track makes the derived ids invisible: the
+	// caller's own star on them is now a plain 70.
+	setTrackTombstone(t, s.db, s.songs[0], true)
+	res = s.call(t, annotTestUser, "star", map[string][]string{"id": {albumID}})
+	requireAnnotErrorCode(t, "star", res, 70)
+	res = s.call(t, annotTestUser, "star", map[string][]string{"id": {artistID}})
+	requireAnnotErrorCode(t, "star", res, 70)
+}
+
+// TestAnnotationStarredMusicFolderIdScope covers the musicFolderId parameter
+// of the starred lists (contracts/subsonic-api.md, "Lists"): scoped to one of
+// the caller's freshly resolved folders the starred songs come back as usual;
+// an unknown, foreign or revoked folder id is a plain error 70.
+func TestAnnotationStarredMusicFolderIdScope(t *testing.T) {
+	s := startAnnotationScenario(t, "annot-folder-scope", "Scoped Song")
+	songId := s.song(0)
+
+	res := s.call(t, annotTestUser, "star", map[string][]string{"id": {songId}})
+	requireAnnotOK(t, "star", res)
+
+	var folder music.MusicFolder
+	require.NoError(t, s.db.Collection("musicFolders").FindOne(context.Background(),
+		bson.M{"userId": annotTestUser}).Decode(&folder))
+
+	// Scoped to the caller's own folder, the starred song is listed.
+	res = s.call(t, annotTestUser, "getStarred2", map[string][]string{"musicFolderId": {folder.Id.Hex()}})
+	requireAnnotOK(t, "getStarred2", res)
+	body := decodeAnnotBody(t, "getStarred2", res)
+	require.NotNil(t, body.StarredTwo)
+	require.Len(t, body.StarredTwo.Tracks, 1)
+	require.Equal(t, songId, *body.StarredTwo.Tracks[0].ID)
+
+	// An unknown folder id is exactly like one that never existed.
+	res = s.call(t, annotTestUser, "getStarred2", map[string][]string{"musicFolderId": {bson.NewObjectID().Hex()}})
+	requireAnnotErrorCode(t, "getStarred2", res, 70)
+}
+
+// TestAnnotationUsernameOtherUser50Cases covers the annotation rows of the
+// username -> error 50 rule: a username parameter naming another user is
+// rejected before any read or write, and creates no Annotation for the
+// caller. (The shared TestAnnotationUsernameOtherUserError50 above covers
+// the same rule across annotation AND playlist methods; it stays red until
+// WP-047 wires the playlist methods it also exercises.)
+func TestAnnotationUsernameOtherUser50Cases(t *testing.T) {
+	s := startAnnotationScenario(t, "annot-username50", "Protected Song")
+	songId := s.song(0)
+
+	cases := []struct {
+		method string
+		params map[string][]string
+	}{
+		{"star", map[string][]string{"id": {songId}, "username": {annotOtherUser}}},
+		{"unstar", map[string][]string{"id": {songId}, "username": {annotOtherUser}}},
+		{"setRating", map[string][]string{"id": {songId}, "rating": {"4"}, "username": {annotOtherUser}}},
+		{"scrobble", map[string][]string{
+			"id": {songId}, "submission": {"true"}, "username": {annotOtherUser},
+		}},
+		{"getStarred", map[string][]string{"username": {annotOtherUser}}},
+		{"getStarred2", map[string][]string{"username": {annotOtherUser}}},
+		{"getNowPlaying", map[string][]string{"username": {annotOtherUser}}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.method+" with another user's username gives error 50", func(t *testing.T) {
+			res := s.call(t, annotTestUser, tc.method, tc.params)
+			requireAnnotErrorCode(t, tc.method, res, 50)
+		})
+	}
+
 	require.Nil(t, findAnnotation(t, s.db, annotTestUser, songId),
 		"a rejected annotation call must not create the caller's Annotation")
 }

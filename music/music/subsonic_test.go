@@ -109,7 +109,7 @@ func TestDispatchGetUser(t *testing.T) {
 func TestDispatchUnsupportedMethods(t *testing.T) {
 	for _, method := range []string{
 		"fooBar",         // unknown method name
-		"getStarred2",    // known, annotation handler (T046), unsupported here
+		"createPlaylist", // known, playlist handler (T047), unsupported here
 		"jukeboxControl", // known, unsupported
 		"getScanStatus",  // known, unsupported
 		"getPodcasts",    // known, unsupported
