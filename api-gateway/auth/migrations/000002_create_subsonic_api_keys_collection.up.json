@@ -1,0 +1,23 @@
+[
+  {
+    "create": "subsonicApiKeys"
+  },
+  {
+    "createIndexes": "subsonicApiKeys",
+    "indexes": [
+      {
+        "key": {
+          "hash": 1
+        },
+        "name": "subsonicApiKeys_hash_idx",
+        "unique": true
+      },
+      {
+        "key": {
+          "userId": 1
+        },
+        "name": "subsonicApiKeys_userId_idx"
+      }
+    ]
+  }
+]
