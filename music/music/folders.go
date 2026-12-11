@@ -171,9 +171,23 @@ func (m *MusicProvider) addFolder(ctx context.Context, req *MusicFolderCrudReque
 		}
 	}
 
-	// Kick off the initial backfill in the background (a no-op hook until
-	// T035 - see startBackfill); ADD must not fail because of it and must
-	// not itself page the file index.
+	// keep the ingestion prefix cache current so events under the newly
+	// added folder start matching without a restart. Best-effort: a failure
+	// here does not fail the ADD - the retry path (see
+	// schedulePrefixCacheRetry) and the next ADD refresh it again.
+	//
+	// Deliberately ADD-only: REMOVE must contact no other service (see
+	// removeFolder and its tested contract), so it does NOT refresh the
+	// cache; the removed folder's cached prefix simply drops with its
+	// document, and any other folder's events keep matching on their own
+	// prefixes.
+	if err := m.refreshPrefixCache(ctx); err != nil {
+		m.log.Error("failed to refresh music folder prefix cache after ADD", "error", err)
+	}
+
+	// Kick off the initial backfill in the background (see backfill.go);
+	// ADD must not fail because of it and must not itself page the file
+	// index - startBackfill only schedules the walk and returns.
 	m.startBackfill(ctx, folder, resolvedFolder{
 		providerId:      folder.PhysicalProviderId,
 		path:            folder.PhysicalPath,
@@ -356,21 +370,4 @@ func (m *MusicProvider) countTracksUnderPrefix(ctx context.Context, providerId s
 	}
 
 	return m.db.Collection(tracksCollection).CountDocuments(ctx, filter)
-}
-
-// startBackfill is the hook ADD calls once the folder is persisted, to start
-// the initial backfill of the folder's files in the background.
-//
-// It is deliberately a no-op for now: the real backfill (T035,
-// music/music/backfill.go) is a separate work package, and until it exists
-// there is nothing to page the file index with. ADD calls this hook
-// unconditionally and never fails because of it, so T035 can drop in the
-// real implementation without touching the ADD path.
-//
-// TODO(T035): replace this no-op with the real background backfill start.
-func (m *MusicProvider) startBackfill(ctx context.Context, folder MusicFolder, p resolvedFolder) {
-	m.log.Debug("music folder backfill start is not implemented yet (T035)",
-		"folderId", folder.Id.Hex(), "userId", folder.UserId,
-		"spaceProviderId", folder.SpaceProviderId, "path", folder.Path,
-		"providerId", p.providerId, "physicalPath", p.path)
 }
