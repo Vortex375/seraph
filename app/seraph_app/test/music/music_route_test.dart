@@ -90,6 +90,52 @@ void main() {
     expect(client.callsOf('getMusicFolders'), hasLength(1));
   });
 
+  for (final library in ['empty', 'populated']) {
+    testWidgets('the $library Music page offers the main menu to leave it', (
+      tester,
+    ) async {
+      Get.put<SubsonicClient>(_FakeSubsonicClient(
+        responder: library == 'empty'
+            ? null
+            : (method, params) => method == 'getMusicFolders'
+                ? {
+                    'status': 'ok',
+                    'musicFolders': {
+                      'musicFolder': [
+                        {'id': 1, 'name': 'Music'},
+                      ],
+                    },
+                  }
+                : {'status': 'ok'},
+      ));
+      await tester.pumpWidget(GetMaterialApp(
+        home: const SizedBox.shrink(),
+        getPages: [
+          ...musicPages(),
+          GetPage(
+            name: GalleryView.routeName,
+            page: () => const Text('gallery page'),
+          ),
+        ],
+      ));
+      Get.toNamed<void>(kMusicViewRouteName);
+      await tester.pumpAndSettle();
+
+      final menu = find.byType(DropdownButton<String>);
+      expect(menu, findsOneWidget);
+      expect(tester.widget<DropdownButton<String>>(menu).value,
+          kMusicViewRouteName);
+
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gallery').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('gallery page'), findsOneWidget);
+      expect(find.byType(MusicView), findsNothing);
+    });
+  }
+
   testWidgets('playing from the real /music route queues Space paths', (
     tester,
   ) async {

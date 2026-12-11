@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:get/get.dart';
 import 'package:oidc/oidc.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
@@ -11,6 +12,7 @@ import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 
 import 'fake_audio_player.dart';
+import 'fake_share_controller.dart';
 
 /// Wraps [payload] into the envelope contents `SubsonicClient.call` returns.
 Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
@@ -26,6 +28,7 @@ void main() {
   setUp(() {
     Get.testMode = true;
     Get.reset();
+    Get.put<ShareController>(FakeShareController());
     player = FakeAudioPlayer();
     Get.put<AudioPlayerController>(player);
     Get.put(MusicPlayback());

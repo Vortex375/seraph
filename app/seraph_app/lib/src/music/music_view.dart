@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/app_bar/app_bar.dart';
 import 'package:seraph_app/src/music/music_detail_views.dart';
 import 'package:seraph_app/src/music/music_models.dart';
 import 'package:seraph_app/src/music/music_playback.dart';
@@ -136,13 +137,14 @@ class _MusicViewState extends State<MusicView> {
   @override
   Widget build(BuildContext context) {
     if (!_foldersChecked) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+      return Scaffold(
+        appBar: seraphAppBar(context, routeName: kMusicViewRouteName),
+        body: const Center(child: CircularProgressIndicator()),
       );
     }
     if (_libraryEmpty) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Music')),
+        appBar: seraphAppBar(context, routeName: kMusicViewRouteName),
         body: _EmptyLibraryPrompt(
           onAddFolder: () {
             Navigator.of(context).pushNamed(widget.musicFoldersRoute);
@@ -153,8 +155,9 @@ class _MusicViewState extends State<MusicView> {
     return DefaultTabController(
       length: 5,
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Music'),
+        appBar: seraphAppBar(
+          context,
+          routeName: kMusicViewRouteName,
           actions: [
             IconButton(
               icon: const Icon(Icons.queue_music),
