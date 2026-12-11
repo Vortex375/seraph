@@ -213,7 +213,9 @@ func TestMoveIdentityRevivesTombstone(t *testing.T) {
 
 	oldPath := mountRoot + "/p1/a.flac"
 	newPath := mountRoot + "/p2/a.flac"
-	const size = 1234567
+	// int64: Track.Size is int64, and testify's Equal is type-strict, so an
+	// untyped const would compare int against int64 and never match.
+	const size int64 = 1234567
 
 	// A file appears inside the folder: it is indexed as a live track.
 	publishFileChanged(t, nc, physicalProviderId, oldPath, events.FileChangedEventCreated, size, time.Now().Unix(), identityAudioMime)

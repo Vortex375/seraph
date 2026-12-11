@@ -74,9 +74,11 @@ type MusicProvider struct {
 	resolveSub *nats.Subscription
 
 	// prefixCache and the durable file-change consumer implement event
-	// ingestion; see ingest.go.
+	// ingestion; see ingest.go. lastPrefixSelfHeal is the nano timestamp of
+	// the last on-the-spot self-heal refresh (see selfHealPrefixCache).
 	prefixCache        *prefixCache
 	prefixRetryPending atomic.Bool
+	lastPrefixSelfHeal atomic.Int64
 	ingest             *ingestConsumer
 	ingestCancel       context.CancelFunc
 
@@ -209,6 +211,12 @@ func (m *MusicProvider) Start() error {
 			m.log.Error("failed to resume incomplete music folder backfills", "error", err)
 		}
 	}()
+
+	// background tombstone purge (identity.go): expired tombstones are
+	// deleted so they neither revive nor accumulate; the revive-miss path
+	// sweeps lazily as well. Runs on m.ctx, which Stop cancels before
+	// awaiting the wait group.
+	m.startTombstonePurge(m.ctx)
 
 	return nil
 }
