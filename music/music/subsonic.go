@@ -45,11 +45,12 @@ var subsonicHandlers = map[string]subsonicHandler{
 }
 
 // buildSubsonicHandlers returns the full dispatch table for the provider m:
-// the static system methods of subsonicHandlers plus the six browse handlers
-// (T038) bound to m. MusicProvider.New builds it once; a zero-value provider
-// (the unit tests) gets one rebuilt on demand in dispatchSubsonic.
+// the static system methods of subsonicHandlers plus the browse handlers of
+// T038 and the derived-view handlers of T045, all bound to m. MusicProvider.New
+// builds it once; a zero-value provider (the unit tests) gets one rebuilt on
+// demand in dispatchSubsonic.
 func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
-	table := make(map[string]subsonicHandler, len(subsonicHandlers)+6)
+	table := make(map[string]subsonicHandler, len(subsonicHandlers)+18)
 	for method, handler := range subsonicHandlers {
 		table[method] = handler
 	}
@@ -63,6 +64,23 @@ func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
 	table["getSong"] = m.subsonicGetSong
 	table["search2"] = m.subsonicSearch2
 	table["search3"] = m.subsonicSearch3
+
+	// Derived-view handlers (T045): per-request aggregations over the same
+	// visibility rule (data-model.md "Derived views", research.md R5); the
+	// info methods return only stored MusicBrainz data, and every list is
+	// paged.
+	table["getArtists"] = m.subsonicGetArtists
+	table["getArtist"] = m.subsonicGetArtist
+	table["getAlbum"] = m.subsonicGetAlbum
+	table["getGenres"] = m.subsonicGetGenres
+	table["getAlbumList"] = m.subsonicGetAlbumListV1
+	table["getAlbumList2"] = m.subsonicGetAlbumListV2
+	table["getRandomSongs"] = m.subsonicGetRandomSongs
+	table["getSongsByGenre"] = m.subsonicGetSongsByGenre
+	table["getArtistInfo"] = m.subsonicGetArtistInfo
+	table["getArtistInfo2"] = m.subsonicGetArtistInfo2
+	table["getAlbumInfo"] = m.subsonicGetAlbumInfo
+	table["getAlbumInfo2"] = m.subsonicGetAlbumInfo2
 
 	return table
 }

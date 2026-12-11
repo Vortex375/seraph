@@ -466,12 +466,17 @@ func TestAndFilterKeepsVisibilityPredicates(t *testing.T) {
 }
 
 func TestBuildSubsonicHandlersRegistersBrowseMethods(t *testing.T) {
-	// The six browse methods of T038 must be registered in the dispatch
-	// table; everything else keeps reporting as unsupported.
+	// The six browse methods of T038 and the twelve derived-view methods of
+	// T045 must be registered in the dispatch table; everything else keeps
+	// reporting as unsupported.
 	table := buildSubsonicHandlers(&MusicProvider{})
 	for _, method := range []string{
 		"getMusicFolders", "getIndexes", "getMusicDirectory",
 		"getSong", "search2", "search3",
+		// T045 derived views:
+		"getArtists", "getArtist", "getAlbum", "getGenres",
+		"getAlbumList", "getAlbumList2", "getRandomSongs", "getSongsByGenre",
+		"getArtistInfo", "getArtistInfo2", "getAlbumInfo", "getAlbumInfo2",
 		// and the system methods stay registered:
 		"ping", "getLicense", "getUser",
 	} {
@@ -479,10 +484,141 @@ func TestBuildSubsonicHandlersRegistersBrowseMethods(t *testing.T) {
 			t.Errorf("%s must be registered in the dispatch table", method)
 		}
 	}
-	if len(table) != 9 {
-		t.Errorf("dispatch table has %d entries, want exactly 9", len(table))
+	if len(table) != 21 {
+		t.Errorf("dispatch table has %d entries, want exactly 21", len(table))
 	}
 }
+
+// TestParseAlbumListType covers the type/order mapping of every
+// getAlbumList2 type of contracts/subsonic-api.md: all ten are recognized
+// (case-insensitively), an absent type defaults to alphabeticalByName and
+// an unrecognized one is rejected.
+func TestParseAlbumListType(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want albumListKind
+		ok   bool
+	}{
+		{"", albumListAlphabeticalByName, true},
+		{"random", albumListRandom, true},
+		{"newest", albumListNewest, true},
+		{"highest", albumListHighest, true},
+		{"frequent", albumListFrequent, true},
+		{"recent", albumListRecent, true},
+		{"alphabeticalByName", albumListAlphabeticalByName, true},
+		{"alphabeticalByArtist", albumListAlphabeticalByArtist, true},
+		{"starred", albumListStarred, true},
+		{"byYear", albumListByYear, true},
+		{"byGenre", albumListByGenre, true},
+		{"NEWEST", albumListNewest, true},
+		{"  frequent ", albumListFrequent, true},
+		{"bogus", albumListAlphabeticalByName, false},
+	} {
+		got, ok := parseAlbumListType(tc.raw)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("parseAlbumListType(%q) = (%v, %v), want (%v, %v)", tc.raw, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	// Every ordered kind has a sort spec, random does not.
+	for _, kind := range []albumListKind{
+		albumListAlphabeticalByName, albumListAlphabeticalByArtist, albumListNewest,
+		albumListHighest, albumListFrequent, albumListRecent, albumListStarred,
+		albumListByYear, albumListByGenre,
+	} {
+		if _, ordered := albumListSort(kind); !ordered {
+			t.Errorf("album list kind %v must have a sort spec", kind)
+		}
+	}
+	if _, ordered := albumListSort(albumListRandom); ordered {
+		t.Error("random must not carry a sort spec")
+	}
+}
+
+// TestValidDerivedViewIDs checks the al-/ar- id grammar of
+// contracts/subsonic-api.md ("Id formats").
+func TestValidDerivedViewIDs(t *testing.T) {
+	validAlbum := "al-0123456789abcdef0123"
+	validArtist := "ar-0123456789abcdef0123"
+	if !validAlbumID(validAlbum) || validAlbumID(validArtist) {
+		t.Error("well-formed ids must validate under their own grammar")
+	}
+	if !validArtistID(validArtist) || validArtistID(validAlbum) {
+		t.Error("well-formed ids must validate under their own grammar")
+	}
+	for _, bad := range []string{
+		"", "al-", "al-0123456789abcdef012", "al-0123456789abcdef01234",
+		"ar-0123456789ABCDEF0123", "al-0123456789abcdeF0123", "xx-0123456789abcdef0123",
+		" d:abc", validAlbum + "/x",
+	} {
+		if validAlbumID(bad) {
+			t.Errorf("album id %q must be rejected", bad)
+		}
+		if validArtistID(strings.ReplaceAll(bad, "al-", "ar-")) && strings.HasPrefix(bad, "al-") {
+			t.Errorf("artist id %q must be rejected", bad)
+		}
+	}
+}
+
+// TestPickMostFrequentGenre covers the tie rules of the album's genre
+// derivation: highest count wins, ties prefer a non-empty genre, then the
+// lexicographically smallest name.
+func TestPickMostFrequentGenre(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		buckets []genreBucket
+		want    string
+	}{
+		{"single", []genreBucket{{G: "Rock", N: 3}}, "Rock"},
+		{"highest count wins", []genreBucket{{G: "Jazz", N: 1}, {G: "Rock", N: 5}}, "Rock"},
+		{"tie prefers non-empty", []genreBucket{{G: "", N: 2}, {G: "Pop", N: 2}}, "Pop"},
+		{"tie smallest name", []genreBucket{{G: "Soul", N: 2}, {G: "Funk", N: 2}}, "Funk"},
+		{"empty histogram", nil, ""},
+	} {
+		if got := pickMostFrequentGenre(tc.buckets); got != tc.want {
+			t.Errorf("%s: pickMostFrequentGenre(%v) = %q, want %q", tc.name, tc.buckets, got, tc.want)
+		}
+	}
+}
+
+// TestArtistIndexes folds sorted artists into letter indexes: an artist
+// files under its first ASCII letter upper-cased (digits skipped, so
+// "1st Bank" files under S), names without any letter under "#".
+func TestArtistIndexes(t *testing.T) {
+	artists := []*spec.Artist{
+		{ID: strPtr("a1"), Name: "Alice"},
+		{ID: strPtr("b1"), Name: "Banana"},
+		{ID: strPtr("b2"), Name: "beatles"},
+		{ID: strPtr("u1"), Name: "Unknown Artist"},
+		{ID: strPtr("h1"), Name: "1st Bank"},
+		{ID: strPtr("p1"), Name: "!!!"},
+	}
+	indexes := artistIndexes(artists)
+
+	var letters []string
+	for _, index := range indexes {
+		letters = append(letters, index.Name)
+	}
+	want := []string{"A", "B", "U", "S", "#"}
+	if len(letters) != len(want) {
+		t.Fatalf("index letters = %v, want %v", letters, want)
+	}
+	for i, letter := range want {
+		if letters[i] != letter {
+			t.Errorf("index %d = %q, want %q", i, letters[i], letter)
+		}
+	}
+
+	var flat []*spec.Artist
+	for _, index := range indexes {
+		flat = append(flat, index.Artists...)
+	}
+	if len(flat) != len(artists) {
+		t.Errorf("flattened %d artists, want %d", len(flat), len(artists))
+	}
+}
+
+func strPtr(s string) *string { return &s }
 
 func TestSubsonicErrorHelpers(t *testing.T) {
 	// Not-found is always the plain 70 - never 40 or 50 - and the internal
