@@ -234,6 +234,13 @@ func (m *MusicProvider) Start() error {
 		}
 	}()
 
+	// background tag sweep (tagsweep.go): re-tags every non-deleted track
+	// whose tagVersion is below currentTagVersion (e.g. tracks indexed
+	// before the T011/T012 audio-metadata fields), so extraction
+	// improvements reach tracks already in the read model without user
+	// action. Runs on backfillCtx, tracked by m.wg, like the backfills.
+	m.startTagSweep(backfillCtx)
+
 	// background tombstone purge (identity.go): expired tombstones are
 	// deleted so they neither revive nor accumulate; the revive-miss path
 	// sweeps lazily as well. Runs on m.ctx, which Stop cancels before
