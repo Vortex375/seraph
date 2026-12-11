@@ -142,9 +142,12 @@ func (r *rig) doWithAuth(t *testing.T, method, query string) *httptest.ResponseR
 
 // xmlEnvelope decodes the XML subsonic-response envelope.
 type xmlEnvelope struct {
-	XMLName xml.Name  `xml:"subsonic-response"`
-	Status  string    `xml:"status,attr"`
-	Error   *xmlError `xml:"error"`
+	XMLName       xml.Name  `xml:"subsonic-response"`
+	Status        string    `xml:"status,attr"`
+	Type          string    `xml:"type,attr"`
+	ServerVersion string    `xml:"serverVersion,attr"`
+	OpenSubsonic  string    `xml:"openSubsonic,attr"`
+	Error         *xmlError `xml:"error"`
 }
 type xmlError struct {
 	Code    int    `xml:"code,attr"`
@@ -168,7 +171,11 @@ func decodeJSON(t *testing.T, body string) map[string]any {
 func TestPingSucceedsWithAuth(t *testing.T) {
 	r := newRig(t, fakeAuth{userId: "user-1"})
 
-	// XML (no f, and f=xml), over Seraph auth (bearer).
+	// XML (no f, and f=xml), over Seraph auth (bearer). The envelope keeps
+	// its own fields (type, serverVersion, openSubsonic) even though the
+	// music service's payload is empty: a forwarded success response must
+	// look exactly like a gateway-local one (contracts/subsonic-api.md
+	// "Envelope"; quickstart §4.2 checks openSubsonic: true on ping).
 	for _, query := range []string{"v=1.16.1&c=DSub", "v=1.16.1&c=DSub&f=xml"} {
 		rec := r.doWithAuth(t, "ping", query)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -176,6 +183,9 @@ func TestPingSucceedsWithAuth(t *testing.T) {
 		env := decodeXML(t, rec.Body.String())
 		assert.Equal(t, "ok", env.Status)
 		assert.Nil(t, env.Error)
+		assert.Equal(t, "seraph", env.Type)
+		assert.NotEmpty(t, env.ServerVersion)
+		assert.Equal(t, "true", env.OpenSubsonic)
 	}
 
 	// JSON.
@@ -187,6 +197,9 @@ func TestPingSucceedsWithAuth(t *testing.T) {
 	require.True(t, ok, rec.Body.String())
 	assert.Equal(t, "ok", resp["status"])
 	assert.NotContains(t, resp, "error")
+	assert.Equal(t, "seraph", resp["type"])
+	assert.Equal(t, spec.ServerVersion, resp["serverVersion"])
+	assert.Equal(t, true, resp["openSubsonic"])
 }
 
 func TestForwardedRequestCarriesStrippedMethodUserAndParams(t *testing.T) {
