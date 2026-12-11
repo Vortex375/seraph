@@ -34,5 +34,12 @@ Things that probably won't be implemented:
 - file synchronization (with the exception of photo upload) - there are great alternatives like [Syncthing](https://syncthing.net/) available
 - collaborative editing / online editing of documents in general
 
+# Music
+Seraph exposes a [Subsonic](https://www.subsonic.org/pages/api.jsp) API alongside its other protocols.
+The `music` service maintains the music library read model from user-owned Music Folders, mirroring the
+`gallery` service, and the api-gateway serves the protocol. Third-party clients are configured with the
+server URL `https://<host>/subsonic`; a method is reachable at `/subsonic/rest/<method>[.view]`, via GET
+or POST, responding in XML or JSON according to the requested format (`f`).
+
 # License
 Seraph is licensed under the GNU Affero General Public License. See the [LICENSE](LICENSE) file for details.
