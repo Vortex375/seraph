@@ -218,18 +218,21 @@ class _MusicViewState extends State<MusicView> {
               ),
             ),
           ],
-          bottom: const TabBar(
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            tabs: [
-              Tab(text: 'Starred'),
-              Tab(text: 'Artists'),
-              Tab(text: 'Albums'),
-              Tab(text: 'Years'),
-              Tab(text: 'Genres'),
-              Tab(text: 'Folders'),
-            ],
-          ),
+          bottom: _searching
+              // The tab bar is non-functional over search results.
+              ? null
+              : const TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  tabs: [
+                    Tab(text: 'Starred'),
+                    Tab(text: 'Artists'),
+                    Tab(text: 'Albums'),
+                    Tab(text: 'Years'),
+                    Tab(text: 'Genres'),
+                    Tab(text: 'Folders'),
+                  ],
+                ),
         ),
         body: _searchQuery.isEmpty
             ? TabBarView(

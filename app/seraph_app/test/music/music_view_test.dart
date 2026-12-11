@@ -190,6 +190,8 @@ void main() {
 
       await tester.tap(find.byTooltip('Search music'));
       await tester.pumpAndSettle();
+      // The tab bar hides while the search is open.
+      expect(find.byType(TabBar), findsNothing);
 
       await tester.enterText(find.byType(TextField), 'ada');
       // Debounced: nothing has gone out yet.
@@ -227,6 +229,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsNothing);
       expect(find.text('Ada Lovelace'), findsNothing);
+      expect(find.byType(TabBar), findsOneWidget);
       expect(find.byType(TabBarView), findsOneWidget);
     });
   });
