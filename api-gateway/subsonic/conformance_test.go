@@ -18,7 +18,7 @@
 
 package subsonic
 
-// Subsonic API conformance tests (tasks.md T069, US2; SC-003, FR-014).
+// Subsonic API conformance tests (SC-003, FR-014).
 //
 // Every supported method of contracts/subsonic-api.md is called through the
 // real gateway handler (the subsonicHandler wired into gin, authenticated
@@ -28,8 +28,7 @@ package subsonic
 // random port, a Testcontainers mongo:8, the stub Space resolver and a small
 // deterministic library seeded straight into Mongo (MusicFolder + live
 // Tracks with the data-model.md derived albumId/artistId, plus one starred
-// Annotation and one Playlist for the annotation/playlist methods that land
-// with T046/T047).
+// Annotation and one Playlist).
 //
 // Per case the suite asserts:
 //
@@ -41,19 +40,15 @@ package subsonic
 //     tolerates OpenSubsonic additions (unknown attributes/elements, empty
 //     dateTime values) but still rejects genuinely wrong envelopes - a
 //     negative-control test proves it;
+//   - the response carries the payload element the method is defined to
+//     answer with (an empty envelope validates against the XSD, so
+//     validity alone proves nothing about the payload);
 //   - the same call with f=json carries the same field set (the XML and JSON
 //     envelopes of one call expose the same element and attribute names).
 //
-// Test-first convention: methods whose handlers do not exist yet are present
-// in the table but skipped with the blocking task named in
-// confKnownNotImplemented (T046 annotations, T047 playlists, T072 apiKey/
-// tokenInfo auth, T073 stream/download, T074 bookmarks/play queue), so they
-// activate unchanged as those tasks land - the skip reason is the documented
-// red state.
-//
 // The byte happy paths of stream/download/getCoverArt are covered by
-// media_integration_test.go (T067), not here; only the envelope error case
-// for a foreign getCoverArt id (error 70, HTTP 200) is validated.
+// media_integration_test.go, not here; only their error envelope for an
+// unknown id (error 70, HTTP 200) is validated.
 //
 // Every method of the contract's "Unsupported methods" list plus one
 // arbitrary unknown name must return Subsonic error 0 with the message
@@ -64,26 +59,9 @@ package subsonic
 // requireConfIntegration; TestMain only tears down what was started):
 // without a Docker daemon every integration case skips cleanly.
 //
-// Known production gaps this suite surfaces are NOT fixed here (tests-only
-// WP) and NOT left red either: the affected cases skip with the follow-up
-// named, exactly like the confKnownNotImplemented cases, and activate
-// unchanged once the follow-up lands. The gaps (reported in the WP-069
-// handoff):
-//
-//  1. Gateway forwarded-envelope attribute propagation: in
-//     api-gateway/subsonic/subsonic.go the forwarded-response path copies
-//     the music payload over a fresh envelope, but envelopeFields does not
-//     exclude Type/ServerVersion/OpenSubsonic/OpenSubsonicExtensions, so
-//     every forwarded response loses the contract-required type="seraph",
-//     serverVersion and openSubsonic="true" attributes (the gateway-local
-//     getOpenSubsonicExtensions response keeps them).
-//  2. Music getIndexes attributes: getIndexes returns an empty <indexes/>
-//     without the XSD-required lastModified/ignoredArticles attributes.
-//  3. Music getAlbumList v1 isDir: getAlbumList (v1) lists <album> entries
-//     without the XSD-required isDir attribute (spec.Album.IsDir is
-//     omitempty and false).
-//
-// Everything else that is implemented today passes.
+// A case never skips once the environment is up: a skip there would hide a
+// method from the suite, so an environment that cannot come up while Docker is
+// reachable fails the test instead.
 
 import (
 	"bytes"
@@ -133,6 +111,7 @@ import (
 const (
 	confUserId = "conf-user"
 	confClient = "SeraphConformance"
+	confApiKey = "conf-api-key"
 )
 
 var (
@@ -143,6 +122,7 @@ var (
 	confMigrations     music.Migrations
 	confSetupOnce      sync.Once
 	confSetupErr       error
+	confDockerUp       bool
 )
 
 func TestMain(m *testing.M) {
@@ -166,17 +146,34 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// requireConfIntegration brings up the shared environment on first use and
-// skips the calling test when it cannot come up (no Docker daemon, no
-// container runtime).
+// requireConfIntegration brings up the shared environment on first use. It
+// skips the calling test only when no container runtime is reachable; when
+// Docker answers but the environment still fails to come up, that is a
+// failure, so a broken setup can never hide the whole suite behind skips.
 func requireConfIntegration(t *testing.T) {
 	t.Helper()
 	confSetupOnce.Do(func() {
 		confSetupErr = confSetup()
+		if confSetupErr != nil {
+			confDockerUp = confDockerReachable()
+		}
 	})
-	if confSetupErr != nil {
-		t.Skipf("conformance environment unavailable: %v", confSetupErr)
+	if confSetupErr == nil {
+		return
 	}
+	if confDockerUp {
+		t.Fatalf("conformance environment failed to come up although Docker is reachable: %v", confSetupErr)
+	}
+	t.Skipf("conformance environment unavailable (no Docker daemon): %v", confSetupErr)
+}
+
+func confDockerReachable() bool {
+	provider, err := testcontainers.NewDockerProvider()
+	if err != nil {
+		return false
+	}
+	defer provider.Close()
+	return provider.Health(context.Background()) == nil
 }
 
 func confSetup() error {
@@ -253,10 +250,11 @@ func confNorm(s string) string {
 // confGroupIDs computes the albumId/artistId pair data-model.md defines, the
 // same formula the real pipeline stores, so seeded tracks group correctly.
 func confGroupIDs(albumArtist, artist, album string) (albumId, artistId string) {
-	if albumArtist == "" {
-		albumArtist = artist
+	// The artist key is the album artist, falling back to the track artist.
+	artistInput := confNorm(albumArtist)
+	if artistInput == "" {
+		artistInput = confNorm(artist)
 	}
-	artistInput := confNorm(albumArtist) + "\x00" + confNorm(artist)
 	artistHash := sha1.Sum([]byte(artistInput))
 	artistId = "ar-" + hex.EncodeToString(artistHash[:])[:20]
 
@@ -309,11 +307,12 @@ func confSeedTrack(t *testing.T, db *mongo.Database, f confFolder, s confTrackSe
 		Channels:     2,
 		AlbumId:      albumId,
 		ArtistId:     artistId,
-		Search:       strings.ToLower(s.title + " " + s.artist + " " + s.album),
+		SearchTokens: strings.Fields(strings.ToLower(s.title + " " + s.artist + " " + s.album)),
 		CreatedAt:    now,
 	}
 	_, err := db.Collection("tracks").InsertOne(context.Background(), track)
 	require.NoError(t, err)
+	require.NoError(t, music.RebuildViews(context.Background(), db))
 	return track.Id
 }
 
@@ -330,12 +329,17 @@ func confWipe(t *testing.T, db *mongo.Database, f confFolder) {
 	require.NoError(t, err)
 	_, err = db.Collection("tracks").DeleteMany(ctx, bson.M{"providerId": f.physicalProviderId()})
 	require.NoError(t, err)
+	_, err = db.Collection("albums").DeleteMany(ctx, bson.M{})
+	require.NoError(t, err)
+	_, err = db.Collection("artists").DeleteMany(ctx, bson.M{})
+	require.NoError(t, err)
 }
 
 // confEnv is one test's fully wired environment: a running provider, the
 // seeded library's ids and the gateway engine answering /subsonic/rest/*.
 type confEnv struct {
 	engine *gin.Engine
+	db     *mongo.Database
 
 	folder confFolder
 
@@ -411,17 +415,14 @@ func confNewEnv(t *testing.T) *confEnv {
 		{relPath: "/Static Bloom/01 Static Bloom.mp3", title: "Static Bloom", artist: "Nova Lindqvist", album: "Static Bloom", genre: "Electronic", year: 2023, trackNumber: 1},
 		{relPath: "/Neon Harbor/01 Neon Harbor.mp3", title: "Neon Harbor", artist: "Pale Cartography", album: "Neon Harbor", genre: "Electronic", year: 2019, trackNumber: 1},
 	}
-	env := &confEnv{folder: folder}
+	env := &confEnv{folder: folder, db: db}
 	for _, s := range seeds {
 		env.songIds = append(env.songIds, confSeedTrack(t, db, folder, s))
 	}
 	env.albumId, env.artistId = confGroupIDs("Nova Lindqvist", "Nova Lindqvist", "Aurelian Sky")
 
-	// Listening state for the annotation/playlist methods that land with
-	// T046/T047 (data-model.md "Annotation"/"Playlist"): one starred, rated
-	// track and one playlist. The currently-unimplemented methods do not
-	// read them yet; seeding them here keeps the library complete for those
-	// tasks.
+	// Listening state (data-model.md "Annotation"/"Playlist"): one starred,
+	// rated track and one playlist.
 	starredAt := time.Now().UnixMilli()
 	_, err = db.Collection("annotations").InsertOne(context.Background(), music.Annotation{
 		UserId:    confUserId,
@@ -466,11 +467,34 @@ func confNewEnv(t *testing.T) *confEnv {
 	})
 
 	// The real gateway handler, authenticated with the fakeAuth rig.
-	result := New(Params{Log: logger, Nc: nc, Auth: fakeAuth{userId: confUserId}})
+	result := New(Params{
+		Log:     logger,
+		Nc:      nc,
+		Auth:    fakeAuth{userId: confUserId},
+		ApiKeys: newFakeApiKeyStore(map[string]string{confApiKey: confUserId}),
+	})
 	engine := gin.New()
 	result.Handler.Setup(engine, engine.Group("/api"), engine.Group("/public-api"))
 	env.engine = engine
 	return env
+}
+
+// seedPlaylist inserts one more playlist of the conformance user and returns
+// its id, for the cases that consume their fixture.
+func (e *confEnv) seedPlaylist(t *testing.T, name string) bson.ObjectID {
+	t.Helper()
+	id := bson.NewObjectID()
+	now := time.Now().UnixMilli()
+	_, err := e.db.Collection("playlists").InsertOne(context.Background(), music.Playlist{
+		Id:        id,
+		UserId:    confUserId,
+		Name:      name,
+		TrackIds:  []string{e.songIds[0].Hex()},
+		CreatedAt: now,
+		ChangedAt: now,
+	})
+	require.NoError(t, err)
+	return id
 }
 
 // ---------------------------------------------------------------------------
@@ -1166,75 +1190,13 @@ func confCheckBuiltin(name, value string) error {
 // The conformance suite.
 // ---------------------------------------------------------------------------
 
-// confKnownNotImplemented maps every supported method whose handler does not
-// exist yet to the task that implements it. The cases stay in the table and
-// skip with that task named, so they activate unchanged as the tasks land
-// (the documented red state of the test-first convention).
-var confKnownNotImplemented = map[string]string{
-	"tokenInfo":      "T072 (apiKey/tokenInfo authentication)",
-	"stream":         "T073 (stream/download; the foreign-id error-70 envelope case activates then, the byte happy path is T067)",
-	"download":       "T073 (stream/download; the foreign-id error-70 envelope case activates then, the byte happy path is T067)",
-	"star":           "T046 (annotations)",
-	"unstar":         "T046 (annotations)",
-	"setRating":      "T046 (annotations)",
-	"scrobble":       "T046 (annotations)",
-	"getStarred":     "T046 (annotations)",
-	"getStarred2":    "T046 (annotations)",
-	"getNowPlaying":  "T046 (annotations)",
-	"getPlaylists":   "T047 (playlists)",
-	"getPlaylist":    "T047 (playlists)",
-	"createPlaylist": "T047 (playlists)",
-	"updatePlaylist": "T047 (playlists)",
-	"deletePlaylist": "T047 (playlists)",
-	"getBookmarks":   "T074 (bookmarks and play queue)",
-	"createBookmark": "T074 (bookmarks and play queue)",
-	"deleteBookmark": "T074 (bookmarks and play queue)",
-	"getPlayQueue":   "T074 (bookmarks and play queue)",
-	"savePlayQueue":  "T074 (bookmarks and play queue)",
-}
-
-// confEnvelopeGap is the known gateway production gap affecting every
-// method forwarded to the music service: the forwarded-response envelope
-// loses type/serverVersion/openSubsonic because copyPayload's envelopeFields
-// does not exclude them (api-gateway/subsonic/subsonic.go). Follow-up:
-// gateway forwarded-envelope attribute propagation. Cases hitting it skip
-// until the fix lands, then activate unchanged.
-const confEnvelopeGap = "known gap: gateway forwarded-envelope attribute propagation (forwarded responses drop type/serverVersion/openSubsonic; follow-up: extend envelopeFields in api-gateway/subsonic/subsonic.go copyPayload)"
-
-// confGatewayLocalMethods are answered by the gateway itself and never
-// forwarded, so the forwarded-envelope gap does not affect them.
-var confGatewayLocalMethods = map[string]bool{
-	"getOpenSubsonicExtensions": true,
-	"getCoverArt":               true,
-}
-
-// confMethodGaps lists the per-method production gaps on top of the shared
-// forwarded-envelope gap.
-var confMethodGaps = map[string][]string{
-	"getIndexes": {
-		"known gap: music getIndexes attributes (empty <indexes/> misses the XSD-required lastModified/ignoredArticles; follow-up: music getIndexes)",
-	},
-	"getAlbumList": {
-		"known gap: music getAlbumList v1 isDir (album entries miss the XSD-required isDir; follow-up: music getAlbumList v1)",
-	},
-}
-
-// confGapsFor lists the known production gaps affecting a method; cases
-// with gaps skip until the follow-ups land.
-func confGapsFor(method string) []string {
-	var gaps []string
-	if !confGatewayLocalMethods[method] {
-		gaps = append(gaps, confEnvelopeGap)
-	}
-	gaps = append(gaps, confMethodGaps[method]...)
-	return gaps
-}
-
-// confCase is one supported-method conformance case; params are the
-// method-specific query parameters on top of v/c/f.
 type confCase struct {
-	method string
-	params map[string]string
+	method    string
+	payload   string
+	wantError int
+	params    map[string]string
+	dynamic   func(t *testing.T, env *confEnv) map[string]string
+	viaApiKey bool
 }
 
 // confSupportedCases covers every method of the "Supported methods" table
@@ -1248,68 +1210,94 @@ func confSupportedCases(t *testing.T, env *confEnv) []confCase {
 	rootDirID, err := specid.NewDirectoryID(env.folder.id.Hex(), "")
 	require.NoError(t, err)
 
+	const unknownID = "000000000000000000000000"
+
 	return []confCase{
 		// System
 		{method: "ping"},
-		{method: "getLicense"},
-		{method: "getOpenSubsonicExtensions"},
-		{method: "tokenInfo"},
-		{method: "getUser"},
+		{method: "getLicense", payload: "license"},
+		{method: "getOpenSubsonicExtensions", payload: "openSubsonicExtensions"},
+		{method: "tokenInfo", payload: "tokenInfo", viaApiKey: true},
+		{method: "getUser", payload: "user"},
 		// Browsing
-		{method: "getMusicFolders"},
-		{method: "getIndexes"},
-		{method: "getMusicDirectory", params: map[string]string{"id": rootDirID.String()}},
-		{method: "getGenres"},
-		{method: "getArtists"},
-		{method: "getArtist", params: map[string]string{"id": env.artistId}},
-		{method: "getAlbum", params: map[string]string{"id": env.albumId}},
-		{method: "getSong", params: map[string]string{"id": env.songIds[0].Hex()}},
-		{method: "getArtistInfo", params: map[string]string{"id": env.artistId}},
-		{method: "getArtistInfo2", params: map[string]string{"id": env.artistId}},
-		{method: "getAlbumInfo", params: map[string]string{"id": env.albumId}},
-		{method: "getAlbumInfo2", params: map[string]string{"id": env.albumId}},
+		{method: "getMusicFolders", payload: "musicFolders"},
+		{method: "getIndexes", payload: "indexes"},
+		{method: "getMusicDirectory", payload: "directory", params: map[string]string{"id": rootDirID.String()}},
+		{method: "getGenres", payload: "genres"},
+		{method: "getArtists", payload: "artists"},
+		{method: "getArtist", payload: "artist", params: map[string]string{"id": env.artistId}},
+		{method: "getAlbum", payload: "album", params: map[string]string{"id": env.albumId}},
+		{method: "getSong", payload: "song", params: map[string]string{"id": env.songIds[0].Hex()}},
+		{method: "getArtistInfo", payload: "artistInfo", params: map[string]string{"id": env.artistId}},
+		{method: "getArtistInfo2", payload: "artistInfo2", params: map[string]string{"id": env.artistId}},
+		{method: "getAlbumInfo", payload: "albumInfo", params: map[string]string{"id": env.albumId}},
+		{method: "getAlbumInfo2", payload: "albumInfo", params: map[string]string{"id": env.albumId}},
 		// Lists
-		{method: "getAlbumList", params: map[string]string{"type": "random"}},
-		{method: "getAlbumList2", params: map[string]string{"type": "newest"}},
-		{method: "getRandomSongs"},
-		{method: "getSongsByGenre", params: map[string]string{"genre": "Rock"}},
-		{method: "getNowPlaying"},
-		{method: "getStarred"},
-		{method: "getStarred2"},
+		{method: "getAlbumList", payload: "albumList", params: map[string]string{"type": "random"}},
+		{method: "getAlbumList2", payload: "albumList2", params: map[string]string{"type": "newest"}},
+		{method: "getRandomSongs", payload: "randomSongs"},
+		{method: "getSongsByGenre", payload: "songsByGenre", params: map[string]string{"genre": "Rock"}},
+		{method: "getNowPlaying", payload: "nowPlaying"},
+		{method: "getStarred", payload: "starred"},
+		{method: "getStarred2", payload: "starred2"},
 		// Search
-		{method: "search2", params: map[string]string{"query": ""}},
-		{method: "search3", params: map[string]string{"query": ""}},
+		{method: "search2", payload: "searchResult2", params: map[string]string{"query": ""}},
+		{method: "search3", payload: "searchResult3", params: map[string]string{"query": ""}},
 		// Playlists
-		{method: "getPlaylists"},
-		{method: "getPlaylist", params: map[string]string{"id": env.playlistId.Hex()}},
-		{method: "createPlaylist", params: map[string]string{"name": "Conformance Created", "songId": env.songIds[1].Hex()}},
-		{method: "updatePlaylist", params: map[string]string{"playlistId": env.playlistId.Hex()}},
-		{method: "deletePlaylist", params: map[string]string{"id": env.playlistId.Hex()}},
-		// Media retrieval: the byte happy paths are T067's media
-		// integration test; stream/download's envelope cases activate with
-		// T073, getCoverArt's foreign-id envelope case runs separately in
-		// TestSubsonicConformanceGetCoverArtForeignIdEnvelope.
-		{method: "stream", params: map[string]string{"id": "000000000000000000000000"}},
-		{method: "download", params: map[string]string{"id": "000000000000000000000000"}},
+		{method: "getPlaylists", payload: "playlists"},
+		{method: "getPlaylist", payload: "playlist", params: map[string]string{"id": env.playlistId.Hex()}},
+		{method: "createPlaylist", payload: "playlist", params: map[string]string{"name": "Conformance Created", "songId": env.songIds[1].Hex()}},
+		{method: "updatePlaylist", payload: "playlist", params: map[string]string{"playlistId": env.playlistId.Hex()}},
+		{method: "deletePlaylist", dynamic: func(t *testing.T, env *confEnv) map[string]string {
+			return map[string]string{"id": env.seedPlaylist(t, "Conformance Doomed").Hex()}
+		}},
+		// Media retrieval: the byte happy paths live in
+		// media_integration_test.go; here an unknown id must come back as
+		// the error envelope, never as raw bytes or a raw status.
+		{method: "stream", wantError: 70, params: map[string]string{"id": unknownID}},
+		{method: "download", wantError: 70, params: map[string]string{"id": unknownID}},
 		// Annotation
 		{method: "star", params: map[string]string{"id": env.songIds[0].Hex()}},
 		{method: "unstar", params: map[string]string{"id": env.songIds[0].Hex()}},
 		{method: "setRating", params: map[string]string{"id": env.songIds[0].Hex(), "rating": "4"}},
 		{method: "scrobble", params: map[string]string{"id": env.songIds[0].Hex(), "submission": "true"}},
 		// Bookmarks
-		{method: "getBookmarks"},
+		{method: "getBookmarks", payload: "bookmarks"},
 		{method: "createBookmark", params: map[string]string{"id": env.songIds[0].Hex(), "position": "60000"}},
 		{method: "deleteBookmark", params: map[string]string{"id": env.songIds[0].Hex()}},
-		{method: "getPlayQueue"},
+		{method: "getPlayQueue", payload: "playQueue"},
 		{method: "savePlayQueue", params: map[string]string{"id": env.songIds[0].Hex()}},
 	}
 }
 
+// confCall issues one case in the given format with the credentials the case
+// calls for.
+func confCall(t *testing.T, env *confEnv, c confCase, format string) *httptest.ResponseRecorder {
+	t.Helper()
+	params := map[string]string{}
+	for k, v := range c.params {
+		params[k] = v
+	}
+	if c.dynamic != nil {
+		for k, v := range c.dynamic(t, env) {
+			params[k] = v
+		}
+	}
+	if c.viaApiKey {
+		params["apiKey"] = confApiKey
+		req := httptest.NewRequest(http.MethodGet, "/subsonic/rest/"+c.method+"?"+confQuery(params, format), nil)
+		rec := httptest.NewRecorder()
+		env.engine.ServeHTTP(rec, req)
+		return rec
+	}
+	return confGet(t, env, "/subsonic/rest/"+c.method+"?"+confQuery(params, format))
+}
+
 // TestSubsonicConformanceSupportedMethods runs every supported method of
 // contracts/subsonic-api.md through the gateway against the seeded provider:
-// HTTP 200, an "ok" envelope with the contract's envelope fields, an
-// XSD-valid XML body and a JSON body with the same fields. Methods whose
-// handlers do not exist yet skip with their blocking task named.
+// HTTP 200, an "ok" envelope with the contract's envelope fields, the
+// method's payload element, an XSD-valid XML body and a JSON body with the
+// same fields. No case skips.
 func TestSubsonicConformanceSupportedMethods(t *testing.T) {
 	env := confNewEnv(t)
 	schema := confLoadXSD(t)
@@ -1317,34 +1305,52 @@ func TestSubsonicConformanceSupportedMethods(t *testing.T) {
 	for _, c := range confSupportedCases(t, env) {
 		c := c
 		t.Run(c.method, func(t *testing.T) {
-			if task, blocked := confKnownNotImplemented[c.method]; blocked {
-				t.Skipf("%s is not implemented yet (blocked by %s)", c.method, task)
-			}
-			if gaps := confGapsFor(c.method); len(gaps) > 0 {
-				t.Skipf("%s: %s", c.method, strings.Join(gaps, "; "))
-			}
-
 			// XML.
-			rec := confGet(t, env, "/subsonic/rest/"+c.method+"?"+confQuery(c.params, "xml"))
+			rec := confCall(t, env, c, "xml")
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Header().Get("Content-Type"), "xml")
 			xmlBody := rec.Body.Bytes()
 
 			var envelope confEnvelope
 			require.NoError(t, xml.Unmarshal(xmlBody, &envelope), rec.Body.String())
-			confCheckEnvelopeOK(t, &envelope)
+			if c.wantError != 0 {
+				assert.Equal(t, "failed", envelope.Status)
+				require.NotNil(t, envelope.Error, rec.Body.String())
+				assert.Equal(t, c.wantError, envelope.Error.Code)
+			} else {
+				confCheckEnvelopeOK(t, &envelope)
+			}
 			require.NoError(t, schema.confValidateXML(xmlBody),
 				"%s XML response is not valid against subsonic-rest-api-1.16.1.xsd", c.method)
+			if c.payload != "" {
+				node, err := confParseXMLNode(xmlBody)
+				require.NoError(t, err)
+				var names []string
+				for _, child := range node.Children {
+					names = append(names, child.Name)
+				}
+				assert.Contains(t, names, c.payload, "%s XML response lacks its <%s> element", c.method, c.payload)
+			}
 
 			// JSON, same call: envelope plus field parity with the XML.
-			rec = confGet(t, env, "/subsonic/rest/"+c.method+"?"+confQuery(c.params, "json"))
+			rec = confCall(t, env, c, "json")
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Header().Get("Content-Type"), "json")
 
 			body := decodeJSON(t, rec.Body.String())
 			resp, ok := body["subsonic-response"].(map[string]any)
 			require.True(t, ok, rec.Body.String())
-			confCheckEnvelopeOKJSON(t, resp)
+			if c.wantError != 0 {
+				assert.Equal(t, "failed", resp["status"])
+				errObj, ok := resp["error"].(map[string]any)
+				require.True(t, ok, rec.Body.String())
+				assert.InDelta(t, float64(c.wantError), errObj["code"], 0.0001)
+			} else {
+				confCheckEnvelopeOKJSON(t, resp)
+			}
+			if c.payload != "" {
+				assert.Contains(t, resp, c.payload, "%s JSON response lacks its %q element", c.method, c.payload)
+			}
 			// The whole JSON body (wrapper key included) mirrors the XML
 			// document's root element name.
 			confCheckParity(t, xmlBody, body)
@@ -1356,12 +1362,6 @@ func TestSubsonicConformanceSupportedMethods(t *testing.T) {
 // of the contract: the .view suffix on GET and the OpenSubsonic formPost
 // behaviour (form-encoded POST body).
 func TestSubsonicConformanceViewSuffixAndFormPost(t *testing.T) {
-	// Both delivery variants call forwarded methods, so they hit the same
-	// known gaps as the supported-method cases and skip until those land.
-	if gaps := confGapsFor("getLicense"); len(gaps) > 0 {
-		t.Skipf("delivery-variant cases hit the same gaps: %s", strings.Join(gaps, "; "))
-	}
-
 	env := confNewEnv(t)
 	schema := confLoadXSD(t)
 
@@ -1372,6 +1372,7 @@ func TestSubsonicConformanceViewSuffixAndFormPost(t *testing.T) {
 	require.NoError(t, xml.Unmarshal(rec.Body.Bytes(), &envelope), rec.Body.String())
 	confCheckEnvelopeOK(t, &envelope)
 	require.NoError(t, schema.confValidateXML(rec.Body.Bytes()))
+	assert.Contains(t, rec.Body.String(), "<license")
 
 	// Form-encoded POST (formPost v1): parameters come from the body.
 	form := url.Values{"v": {"1.16.1"}, "c": {confClient}, "query": {""}}
@@ -1380,6 +1381,7 @@ func TestSubsonicConformanceViewSuffixAndFormPost(t *testing.T) {
 	require.NoError(t, xml.Unmarshal(rec.Body.Bytes(), &envelope), rec.Body.String())
 	confCheckEnvelopeOK(t, &envelope)
 	require.NoError(t, schema.confValidateXML(rec.Body.Bytes()))
+	assert.Contains(t, rec.Body.String(), "<searchResult3")
 }
 
 // confUnsupportedMethods is the contract's "Unsupported methods" list,
@@ -1451,8 +1453,8 @@ func TestSubsonicConformanceUnsupportedMethods(t *testing.T) {
 // TestSubsonicConformanceGetCoverArtForeignIdEnvelope covers the envelope
 // error case of a byte endpoint (contracts/subsonic-api.md "Envelope"): a
 // foreign or unknown cover-art id answers the error envelope with HTTP 200,
-// never raw bytes or a raw status. The happy-path bytes are T067's
-// media_integration_test.go, not re-validated here.
+// never raw bytes or a raw status. The happy-path bytes are covered
+// by media_integration_test.go, not re-validated here.
 func TestSubsonicConformanceGetCoverArtForeignIdEnvelope(t *testing.T) {
 	env := confNewEnv(t)
 	schema := confLoadXSD(t)
@@ -1480,8 +1482,8 @@ func TestSubsonicConformanceGetCoverArtForeignIdEnvelope(t *testing.T) {
 // TestSubsonicConformanceGetOpenSubsonicExtensionsUnauthenticated checks
 // the extension advertisement of contracts/subsonic-api.md: the method
 // needs no authentication and advertises formPost v1 plus the
-// apiKeyAuthentication v1 that arrived with T072. This case needs no Docker (the plain in-process rig
-// of subsonic_test.go suffices), so it runs even without the integration
+// apiKeyAuthentication v1. This case needs no Docker (the plain in-process
+// rig of subsonic_test.go suffices), so it runs even without the integration
 // environment.
 func TestSubsonicConformanceGetOpenSubsonicExtensionsUnauthenticated(t *testing.T) {
 	r := newRig(t, fakeAuth{fail: true})
@@ -1516,9 +1518,8 @@ func TestSubsonicConformanceGetOpenSubsonicExtensionsUnauthenticated(t *testing.
 	require.True(t, ok, rec.Body.String())
 	require.Len(t, versions, 1)
 	assert.InDelta(t, float64(1), versions[0], 0.0001)
-	// T072 landed: the extension list advertises apiKeyAuthentication v1.
 	ext, ok := byName["apiKeyAuthentication"]
-	require.True(t, ok, "apiKeyAuthentication must be advertised since T072")
+	require.True(t, ok, "apiKeyAuthentication must be advertised")
 	keyVersions, ok := ext["versions"].([]any)
 	require.True(t, ok, rec.Body.String())
 	require.Len(t, keyVersions, 1)

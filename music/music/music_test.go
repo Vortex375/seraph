@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 

@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with Seraph.  If not, see <http://www.gnu.org/licenses/>.
 
-package music
+package musicapi
 
 import (
 	"encoding/json"

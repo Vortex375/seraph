@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -49,6 +49,13 @@ import (
 // with the same fingerprint; older tombstones are never revived and are
 // purged from Mongo.
 const identityTTL = 7 * 24 * time.Hour
+
+// identityMoveWindow is how long after a file appeared (or disappeared) a
+// matching fingerprint still counts as the other half of the same move. The
+// two halves of a move are separate events handled by parallel workers, so
+// either may be processed first; the window only has to span the delivery
+// delay between them.
+const identityMoveWindow = 10 * time.Minute
 
 // tombstonePurgeInterval is how often the background purge sweeps expired
 // tombstones. The revive-miss path in reviveOrPurgeTombstone also sweeps
@@ -192,4 +199,132 @@ func (m *MusicProvider) startTombstonePurge(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// carryIdentity is the delete-time half of move identity: when old is about
+// to be tombstoned and the same file (same fingerprint) was already created
+// somewhere else within identityMoveWindow, the create was handled first and
+// found no tombstone to revive, so the new Track got a new id. Everything
+// that references old's id (stars, ratings, play counts, playlist entries,
+// bookmarks, the play queue) moves to the new Track. Idempotent: running it
+// again finds nothing left to move.
+func (m *MusicProvider) carryIdentity(ctx context.Context, old *Track) error {
+	if old.Fingerprint == "" {
+		return nil
+	}
+	var successor Track
+	err := m.db.Collection(tracksCollection).FindOne(ctx, bson.M{
+		"fingerprint": old.Fingerprint,
+		"deleted":     false,
+		"_id":         bson.M{"$ne": old.Id},
+		"createdAt":   bson.M{"$gte": time.Now().Add(-identityMoveWindow).UnixMilli()},
+	}, options.FindOne().SetSort(bson.M{"createdAt": -1})).Decode(&successor)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("while looking for the successor of %s: %w", old.Id.Hex(), err)
+	}
+	return m.moveReferences(ctx, old.Id.Hex(), successor.Id.Hex())
+}
+
+// adoptIdentity is the create-time counterpart of carryIdentity: a Track that
+// was just inserted takes over the references of a tombstone with the same
+// fingerprint from within identityMoveWindow. It covers the create racing a
+// delete that tombstoned the old file after the in-place revive looked.
+func (m *MusicProvider) adoptIdentity(ctx context.Context, created *Track) error {
+	if created.Fingerprint == "" {
+		return nil
+	}
+	var predecessor Track
+	err := m.db.Collection(tracksCollection).FindOne(ctx, bson.M{
+		"fingerprint": created.Fingerprint,
+		"deleted":     true,
+		"_id":         bson.M{"$ne": created.Id},
+		"deletedAt":   bson.M{"$gte": time.Now().Add(-identityMoveWindow).UnixMilli()},
+	}, options.FindOne().SetSort(bson.M{"deletedAt": -1})).Decode(&predecessor)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("while looking for the predecessor of %s: %w", created.Id.Hex(), err)
+	}
+	return m.moveReferences(ctx, predecessor.Id.Hex(), created.Id.Hex())
+}
+
+// moveReferences re-points every per-user record that names the track id
+// from at the track id to. Annotations and bookmarks are unique per user and
+// track: where the user already has one for the target, the two are merged
+// (the stronger signal of each wins) and the old one is dropped.
+func (m *MusicProvider) moveReferences(ctx context.Context, from, to string) error {
+	cur, err := m.db.Collection(annotationsCollection).Find(ctx, bson.M{"itemId": from})
+	if err != nil {
+		return fmt.Errorf("while moving annotations: %w", err)
+	}
+	var annotations []Annotation
+	if err := cur.All(ctx, &annotations); err != nil {
+		return fmt.Errorf("while moving annotations: %w", err)
+	}
+	for _, ann := range annotations {
+		coll := m.db.Collection(annotationsCollection)
+		_, err := coll.UpdateOne(ctx, bson.M{"_id": ann.Id}, bson.M{"$set": bson.M{"itemId": to}})
+		if err == nil {
+			continue
+		}
+		if !mongo.IsDuplicateKeyError(err) {
+			return fmt.Errorf("while moving annotation %s: %w", ann.Id.Hex(), err)
+		}
+		var target Annotation
+		if err := coll.FindOne(ctx, bson.M{"userId": ann.UserId, "itemId": to}).Decode(&target); err != nil {
+			return fmt.Errorf("while merging annotation %s: %w", ann.Id.Hex(), err)
+		}
+		merged := bson.M{
+			"playCount":    target.PlayCount + ann.PlayCount,
+			"lastPlayedAt": max(target.LastPlayedAt, ann.LastPlayedAt),
+		}
+		if target.StarredAt == nil && ann.StarredAt != nil {
+			merged["starredAt"] = *ann.StarredAt
+		}
+		if target.Rating == 0 {
+			merged["rating"] = ann.Rating
+		}
+		if _, err := coll.UpdateOne(ctx, bson.M{"_id": target.Id}, bson.M{"$set": merged}); err != nil {
+			return fmt.Errorf("while merging annotation %s: %w", ann.Id.Hex(), err)
+		}
+		if _, err := coll.DeleteOne(ctx, bson.M{"_id": ann.Id}); err != nil {
+			return fmt.Errorf("while merging annotation %s: %w", ann.Id.Hex(), err)
+		}
+	}
+
+	arrayFilter := options.UpdateMany().SetArrayFilters([]any{bson.M{"e": from}})
+	for _, coll := range []string{playlistsCollection, playQueuesCollection} {
+		if _, err := m.db.Collection(coll).UpdateMany(ctx, bson.M{"trackIds": from},
+			bson.M{"$set": bson.M{"trackIds.$[e]": to}}, arrayFilter); err != nil {
+			return fmt.Errorf("while moving %s entries: %w", coll, err)
+		}
+	}
+	if _, err := m.db.Collection(playQueuesCollection).UpdateMany(ctx, bson.M{"currentId": from},
+		bson.M{"$set": bson.M{"currentId": to}}); err != nil {
+		return fmt.Errorf("while moving play queue positions: %w", err)
+	}
+
+	bookmarks := m.db.Collection(bookmarksCollection)
+	bcur, err := bookmarks.Find(ctx, bson.M{"trackId": from})
+	if err != nil {
+		return fmt.Errorf("while moving bookmarks: %w", err)
+	}
+	var moved []Bookmark
+	if err := bcur.All(ctx, &moved); err != nil {
+		return fmt.Errorf("while moving bookmarks: %w", err)
+	}
+	for _, bm := range moved {
+		_, err := bookmarks.UpdateOne(ctx, bson.M{"_id": bm.Id}, bson.M{"$set": bson.M{"trackId": to}})
+		if mongo.IsDuplicateKeyError(err) {
+			_, err = bookmarks.DeleteOne(ctx, bson.M{"_id": bm.Id})
+		}
+		if err != nil {
+			return fmt.Errorf("while moving bookmark %s: %w", bm.Id.Hex(), err)
+		}
+	}
+	return nil
 }

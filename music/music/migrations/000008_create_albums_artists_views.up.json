@@ -1,0 +1,63 @@
+[
+  {
+    "create": "albums"
+  },
+  {
+    "createIndexes": "albums",
+    "indexes": [
+      {
+        "key": { "locations.providerId": 1, "sortName": 1, "_id": 1 },
+        "name": "albums_provider_sortName_idx"
+      },
+      {
+        "key": { "locations.providerId": 1, "sortArtist": 1, "sortName": 1, "_id": 1 },
+        "name": "albums_provider_sortArtist_idx"
+      },
+      {
+        "key": { "locations.providerId": 1, "createdAt": -1, "_id": 1 },
+        "name": "albums_provider_createdAt_idx"
+      },
+      {
+        "key": { "locations.providerId": 1, "year": -1, "_id": 1 },
+        "name": "albums_provider_year_idx"
+      },
+      {
+        "key": { "genres": 1, "sortName": 1, "_id": 1 },
+        "name": "albums_genres_sortName_idx"
+      },
+      {
+        "key": { "artistId": 1, "sortName": 1, "_id": 1 },
+        "name": "albums_artistId_sortName_idx"
+      },
+      {
+        "key": { "searchTokens": 1 },
+        "name": "albums_searchTokens_idx"
+      }
+    ]
+  },
+  {
+    "create": "artists"
+  },
+  {
+    "createIndexes": "artists",
+    "indexes": [
+      {
+        "key": { "locations.providerId": 1, "sortName": 1, "_id": 1 },
+        "name": "artists_provider_sortName_idx"
+      },
+      {
+        "key": { "searchTokens": 1 },
+        "name": "artists_searchTokens_idx"
+      }
+    ]
+  },
+  {
+    "createIndexes": "tracks",
+    "indexes": [
+      {
+        "key": { "searchTokens": 1 },
+        "name": "tracks_searchTokens_idx"
+      }
+    ]
+  }
+]

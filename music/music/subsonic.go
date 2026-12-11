@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -21,21 +21,22 @@ package music
 import (
 	"context"
 	"encoding/json"
+	"umbasa.net/seraph/music/musicapi"
 
 	"umbasa.net/seraph/subsonic/params"
 	"umbasa.net/seraph/subsonic/spec"
 )
 
 // subsonicHandler executes one Subsonic API method. The payload is encoded
-// into [MusicSubsonicResponse.Body] by the dispatcher; on a non-nil
+// into [musicapi.MusicSubsonicResponse.Body] by the dispatcher; on a non-nil
 // [spec.Error] the error is reported instead.
-type subsonicHandler func(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error)
+type subsonicHandler func(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error)
 
 // subsonicHandlers is the dispatch table of registered Subsonic methods. It
 // holds the static, provider-independent system methods; getOpenSubsonicExtensions
 // and tokenInfo are answered by the api-gateway (see
-// specs/001-subsonic-music-library, tasks T021/T023). The browse handlers of
-// library.go (T038) are methods on [MusicProvider] and are bound to the
+// specs/001-subsonic-music-library). The browse handlers of
+// library.go are methods on [MusicProvider] and are bound to the
 // provider in buildSubsonicHandlers. Every other method - known but
 // unregistered or completely unknown - reports as unsupported.
 var subsonicHandlers = map[string]subsonicHandler{
@@ -46,7 +47,7 @@ var subsonicHandlers = map[string]subsonicHandler{
 
 // buildSubsonicHandlers returns the full dispatch table for the provider m:
 // the static system methods of subsonicHandlers plus the browse handlers of
-// T038 and the derived-view handlers of T045, all bound to m. MusicProvider.New
+// the browse and derived-view handlers, all bound to m. MusicProvider.New
 // builds it once; a zero-value provider (the unit tests) gets one rebuilt on
 // demand in dispatchSubsonic.
 func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
@@ -55,7 +56,7 @@ func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
 		table[method] = handler
 	}
 
-	// Browse handlers (T038): every track query goes through the caller's
+	// Browse handlers: every track query goes through the caller's
 	// freshly resolved Music Folders (access.go); malformed, unknown or not
 	// visible ids report Subsonic error 70.
 	table["getMusicFolders"] = m.subsonicGetMusicFolders
@@ -65,7 +66,7 @@ func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
 	table["search2"] = m.subsonicSearch2
 	table["search3"] = m.subsonicSearch3
 
-	// Derived-view handlers (T045): per-request aggregations over the same
+	// Derived-view handlers: per-request aggregations over the same
 	// visibility rule (data-model.md "Derived views", research.md R5); the
 	// info methods return only stored MusicBrainz data, and every list is
 	// paged.
@@ -82,7 +83,7 @@ func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
 	table["getAlbumInfo"] = m.subsonicGetAlbumInfo
 	table["getAlbumInfo2"] = m.subsonicGetAlbumInfo2
 
-	// Bookmark and play-queue handlers (T074, US2): per-user listening
+	// Bookmark and play-queue handlers: per-user listening
 	// state (data-model.md "Bookmark"/"PlayQueue"); ids pass the visibility
 	// rule first and responses hide, but never delete, entries whose track
 	// is a tombstone (FR-016).
@@ -92,7 +93,7 @@ func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
 	table["getPlayQueue"] = m.subsonicGetPlayQueue
 	table["savePlayQueue"] = m.subsonicSavePlayQueue
 
-	// Annotation handlers (T046, US3): per-user stars/ratings/play counts
+	// Annotation handlers: per-user stars/ratings/play counts
 	// (data-model.md "Annotation") plus the process-local NowPlaying store
 	// (data-model.md "NowPlaying (in memory)"). Every id passes the
 	// visibility rule first - foreign, tombstoned or folder-less ids report
@@ -106,7 +107,7 @@ func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
 	table["getStarred2"] = m.subsonicGetStarred2
 	table["getNowPlaying"] = m.subsonicGetNowPlaying
 
-	// Playlist handlers (T047, US3): the caller's own Playlists
+	// Playlist handlers: the caller's own Playlists
 	// (data-model.md "Playlist"); playlists are never shared or public, a
 	// username parameter naming another user is error 50, unknown or foreign
 	// playlist ids are the plain error 70, and responses hide - but never
@@ -123,8 +124,8 @@ func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
 // unsupportedSubsonic builds the response for methods Seraph does not
 // implement (FR-014): error code 0 with the message
 // "<method> is not supported by Seraph".
-func unsupportedSubsonic(method string) *MusicSubsonicResponse {
-	return &MusicSubsonicResponse{
+func unsupportedSubsonic(method string) *musicapi.MusicSubsonicResponse {
+	return &musicapi.MusicSubsonicResponse{
 		Error: &spec.Error{
 			Code:    0,
 			Message: method + " is not supported by Seraph",
@@ -135,23 +136,16 @@ func unsupportedSubsonic(method string) *MusicSubsonicResponse {
 
 // dispatchSubsonic executes the Subsonic method, dispatching to the
 // registered handler or reporting the method as unsupported. The dispatch
-// table is the provider's (built in New from buildSubsonicHandlers); a
-// provider without one - the zero value of the unit tests - falls back to
-// building one on the spot.
-func (m *MusicProvider) dispatchSubsonic(ctx context.Context, userId, client, method string, p params.Params) *MusicSubsonicResponse {
-	table := m.subsonicHandlers
-	if table == nil {
-		table = buildSubsonicHandlers(m)
-	}
-
-	handler, ok := table[method]
+// table is the provider's, built in New from buildSubsonicHandlers.
+func (m *MusicProvider) dispatchSubsonic(ctx context.Context, userId, client, method string, p params.Params) *musicapi.MusicSubsonicResponse {
+	handler, ok := m.subsonicHandlers[method]
 	if !ok {
 		return unsupportedSubsonic(method)
 	}
 
 	payload, err := handler(ctx, userId, client, p)
 	if err != nil {
-		return &MusicSubsonicResponse{
+		return &musicapi.MusicSubsonicResponse{
 			Error: err,
 			Body:  json.RawMessage("{}"),
 		}
@@ -159,7 +153,7 @@ func (m *MusicProvider) dispatchSubsonic(ctx context.Context, userId, client, me
 
 	body, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
-		return &MusicSubsonicResponse{
+		return &musicapi.MusicSubsonicResponse{
 			Error: &spec.Error{
 				Code:    0,
 				Message: marshalErr.Error(),
@@ -168,21 +162,21 @@ func (m *MusicProvider) dispatchSubsonic(ctx context.Context, userId, client, me
 		}
 	}
 
-	return &MusicSubsonicResponse{
+	return &musicapi.MusicSubsonicResponse{
 		Body: body,
 	}
 }
 
 // subsonicPing answers the ping method with an empty payload; clients only
 // check that the call succeeds.
-func subsonicPing(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
-	return struct{}{}, nil
+func subsonicPing(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
+	return &spec.Response{}, nil
 }
 
 // subsonicGetLicense answers the getLicense method. Seraph licenses carry no
 // expiry, so the license is always valid (contracts/subsonic-api.md).
-func subsonicGetLicense(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
-	return spec.Licence{Valid: true}, nil
+func subsonicGetLicense(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
+	return &spec.Response{Licence: &spec.Licence{Valid: true}}, nil
 }
 
 // subsonicGetUser answers the getUser method for the authenticated caller
@@ -190,8 +184,8 @@ func subsonicGetLicense(ctx context.Context, userId, client string, p params.Par
 // returned. The roles are fixed per contracts/subsonic-api.md (R11): stream,
 // download, playlist and coverArt are allowed; admin, settings, upload,
 // podcast, share and jukebox are not.
-func subsonicGetUser(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
-	return spec.User{
+func subsonicGetUser(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
+	return &spec.Response{User: &spec.User{
 		Username:          userId,
 		StreamRole:        true,
 		DownloadRole:      true,
@@ -204,8 +198,12 @@ func subsonicGetUser(ctx context.Context, userId, client string, p params.Params
 		ShareRole:         false,
 		JukeboxRole:       false,
 		ScrobblingEnabled: false,
-	}, nil
+	}}, nil
 }
+
+// The payloads of getLicense and getUser: the gateway copies a handler's
+// payload into the envelope by field name, so a bare struct would be dropped.
+type ()
 
 // toParams converts the raw request parameter map into [params.Params] (a
 // url.Values alias) for the Subsonic parameter helpers.

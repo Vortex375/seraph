@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -18,7 +18,7 @@
 
 package music_test
 
-// Access integration tests (tasks.md T029), covering the visibility rule of
+// Access integration tests, covering the visibility rule of
 // specs/001-subsonic-music-library/data-model.md ("Derived views →
 // Visibility rule"): a track is visible to a user if and only if it isn't
 // deleted, has no tagError, and its (providerId, path) lies under one of the
@@ -38,31 +38,17 @@ package music_test
 //  3. spaces.changed re-point (FR-003, contracts/music-nats.md): a Space
 //     re-pointed at a new physical location via a real spaces.changed event
 //     makes the tracks follow the new prefix.
-//
-// These tests are written first (test-first, like T026/T027): against the
-// current code they fail red - the dispatcher reports search3/getSong as
-// unsupported (error 0) and no spaces.changed consumer exists yet - and they
-// must pass unchanged once T031-T038 (in particular the T037 spaces.changed
-// consumer and the T038 browse handlers) land.
-//
-// Track seeding goes straight into Mongo (the assumption of T029): folder
-// CRUD (T031) and ingest (T033) are not implemented yet either, and the
-// access tests exercise the read side only, so a deterministic seeded Track
-// document isolates them from the ingest pipeline. The re-point scenario
-// additionally drives the ingest pipeline through a real FileChanged event,
-// because "tracks follow the new prefix" is only observable at the boundary
-// where indexed tracks meet the Subsonic responses.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"path"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
@@ -117,6 +103,9 @@ type accessResolveStub struct {
 	// crudReads counts every spaces.crud READ the stub has seen, so tests
 	// can observe redelivery of an unacked spaces.changed message.
 	crudReads atomic.Int32
+	// resolves counts every spaces.resolve request, so tests can assert how
+	// many folder resolutions one Subsonic request costs.
+	resolves atomic.Int32
 }
 
 func newAccessResolveStub(t *testing.T, nc *nats.Conn) *accessResolveStub {
@@ -148,6 +137,7 @@ func newAccessResolveStub(t *testing.T, nc *nats.Conn) *accessResolveStub {
 func (s *accessResolveStub) handleResolve(msg *nats.Msg) {
 	req := spaces.SpaceResolveRequest{}
 	json.Unmarshal(msg.Data, &req)
+	s.resolves.Add(1)
 
 	resp := spaces.SpaceResolveResponse{}
 
@@ -355,13 +345,6 @@ func (s *accessResolveStub) publishSpaceChanged(spaceId, change string) {
 	require.NoError(s.t, s.nc.Flush())
 }
 
-// ensureSpaceChangedStream creates (or reattaches to) the
-// SERAPH_SPACES_CHANGED stream spaces.changed is published on. The music
-// provider's own consumer (T037) will own this stream in production; until
-// it lands the tests create it themselves, exactly like
-// identity_integration_test.go's ensureFileChangedStream does for the
-// file-change stream. CreateOrUpdateStream is idempotent, so the tests keep
-// working once T037 creates the same stream.
 func ensureSpaceChangedStream(t *testing.T, nc *nats.Conn) {
 	t.Helper()
 
@@ -382,10 +365,6 @@ func clearAccessData(t *testing.T, db *mongo.Database) {
 	clearMusicData(t, db)
 }
 
-// seedAccessFolder inserts a MusicFolder document directly into Mongo (the
-// folder CRUD, T031, is not implemented yet). The persisted physical
-// resolution matches the stub's current mount; the visibility rule resolves
-// the folder through Spaces fresh per request anyway.
 func seedAccessFolder(t *testing.T, db *mongo.Database, userId, spaceProviderId, folderPath, providerId, mountPath string) bson.ObjectID {
 	t.Helper()
 
@@ -414,25 +393,26 @@ func seedAccessTrack(t *testing.T, db *mongo.Database, id bson.ObjectID, provide
 	t.Helper()
 
 	track := music.Track{
-		Id:          id,
-		ProviderId:  providerId,
-		Path:        filePath,
-		Dir:         path.Dir(filePath),
-		Size:        1234,
-		ModTime:     time.Now().UnixMilli(),
-		Mime:        "audio/mpeg",
-		Suffix:      "mp3",
-		Title:       title,
-		Artist:      "Access Artist",
-		Album:       "Access Album",
-		AlbumArtist: "Access Artist",
-		AlbumId:     "al-000000000000000000a1",
-		ArtistId:    "ar-000000000000000000b1",
-		Search:      strings.ToLower(title + " access artist access album access artist"),
-		CreatedAt:   time.Now().UnixMilli(),
+		Id:           id,
+		ProviderId:   providerId,
+		Path:         filePath,
+		Dir:          path.Dir(filePath),
+		Size:         1234,
+		ModTime:      time.Now().UnixMilli(),
+		Mime:         "audio/mpeg",
+		Suffix:       "mp3",
+		Title:        title,
+		Artist:       "Access Artist",
+		Album:        "Access Album",
+		AlbumArtist:  "Access Artist",
+		AlbumId:      "al-000000000000000000a1",
+		ArtistId:     "ar-000000000000000000b1",
+		SearchTokens: music.SearchTokensFor(title, "Access Artist", "Access Album", "Access Artist"),
+		CreatedAt:    time.Now().UnixMilli(),
 	}
 	_, err := db.Collection("tracks").InsertOne(context.Background(), track)
 	require.NoError(t, err)
+	require.NoError(t, music.RebuildViews(context.Background(), db))
 }
 
 // startAccessProvider brings up the music provider for an access test: it
@@ -484,13 +464,13 @@ func accessSearch3Tracks(t *testing.T, nc *nats.Conn, userId, query string) []*s
 
 // accessGetSong runs getSong for the user and song id and returns the raw
 // response, so callers can assert on either a successful song or the error.
-func accessGetSong(t *testing.T, nc *nats.Conn, userId, songId string) *music.MusicSubsonicResponse {
+func accessGetSong(t *testing.T, nc *nats.Conn, userId, songId string) *musicapi.MusicSubsonicResponse {
 	t.Helper()
 	return subsonicCall(t, nc, userId, "getSong", map[string][]string{"id": {songId}})
 }
 
 // accessRequireSong asserts a getSong succeeded and returns the song.
-func accessRequireSong(t *testing.T, res *music.MusicSubsonicResponse) *spec.TrackChild {
+func accessRequireSong(t *testing.T, res *musicapi.MusicSubsonicResponse) *spec.TrackChild {
 	t.Helper()
 
 	require.NotNil(t, res, "getSong returned no response")
@@ -510,7 +490,7 @@ func accessRequireSong(t *testing.T, res *music.MusicSubsonicResponse) *spec.Tra
 // which would confirm the id exists - and no data on the response. The
 // assertions are on spec.Error.Code and the payload only, never on the
 // error text.
-func requireAccessNotFound(t *testing.T, res *music.MusicSubsonicResponse) {
+func requireAccessNotFound(t *testing.T, res *musicapi.MusicSubsonicResponse) {
 	t.Helper()
 
 	require.NotNil(t, res.Error, "expected a Subsonic error, got body: %s", res.Body)
@@ -531,7 +511,7 @@ func accessTrackId(tr *spec.TrackChild) string {
 	return *tr.ID
 }
 
-// TestAccessRevokedHidesTracks is T029 scenario 1 (FR-003, SC-006): once the
+// TestAccessRevokedHidesTracks is scenario 1 (FR-003, SC-006): once the
 // user's Space access is revoked, the tracks it held disappear from the
 // user's view - search3 returns empty and getSong for a previously visible
 // song id returns error 70. The revocation is effected the way the real
@@ -552,9 +532,6 @@ func TestAccessRevokedHidesTracks(t *testing.T) {
 	songId := bson.NewObjectID()
 	seedAccessTrack(t, db, songId, providerId, mountPath+"/albums/revoked-song.mp3", "Revoked Song")
 
-	// Sanity: while the access holds, the track is visible - search3 lists
-	// it and getSong returns it. (Fails red today: the dispatcher reports
-	// search3/getSong as unsupported, error 0.)
 	tracks := accessSearch3Tracks(t, nc, userId, "")
 	require.Len(t, tracks, 1, "the seeded track must be visible while access holds")
 	require.Equal(t, songId.Hex(), accessTrackId(tracks[0]))
@@ -579,7 +556,7 @@ func TestAccessRevokedHidesTracks(t *testing.T) {
 	requireAccessNotFound(t, accessGetSong(t, nc, userId, songId.Hex()))
 }
 
-// TestAccessForeignUserIdsReportNotFound is T029 scenario 2 (FR-002,
+// TestAccessForeignUserIdsReportNotFound is scenario 2 (FR-002,
 // SC-006): a second user with no Music Folders of their own gets a plain
 // error 70 for the first user's ids - on every id-shaped lookup - never 50,
 // never data, and no probeable difference from an id that never existed.
@@ -599,7 +576,6 @@ func TestAccessForeignUserIdsReportNotFound(t *testing.T) {
 	songId := bson.NewObjectID()
 	seedAccessTrack(t, db, songId, providerId, mountPath+"/albums/foreign-song.mp3", "Foreign Song")
 
-	// Sanity: the owner sees the track (red today: search3 is unsupported).
 	tracks := accessSearch3Tracks(t, nc, owner, "")
 	require.Len(t, tracks, 1, "the owner must see their own track")
 	require.Equal(t, songId.Hex(), accessTrackId(tracks[0]))
@@ -616,13 +592,6 @@ func TestAccessForeignUserIdsReportNotFound(t *testing.T) {
 	require.Equal(t, foreignSong.Error.Code, missingSong.Error.Code,
 		"a foreign id and a missing id must not be distinguishable")
 
-	// The other id-shaped lookups behave the same. The owner's Music Folder
-	// root is its own directory id (contracts/subsonic-api.md, Id formats:
-	// d:<base64url(musicFolderId + "/" + relPath)>, with an empty relPath
-	// for the root), computed here with the shared specid encoder. The
-	// owner can browse it - sanity, red today like the rest - and the
-	// stranger asking for the very same id gets a plain 70: a foreign user
-	// cannot probe the owner's folder root.
 	folderRootId, err := specid.NewDirectoryID(folderId.Hex(), "")
 	require.NoError(t, err)
 
@@ -638,7 +607,7 @@ func TestAccessForeignUserIdsReportNotFound(t *testing.T) {
 		"a user with no Music Folders must see no tracks (FR-002)")
 }
 
-// TestAccessRepointFollowsSpace is T029 scenario 3 (FR-003,
+// TestAccessRepointFollowsSpace is scenario 3 (FR-003,
 // contracts/music-nats.md): a spaces.changed event that re-points a Space at
 // a new physical location makes the tracks follow the new prefix. The test
 // publishes a real events.SpaceChangedEvent - as
@@ -665,8 +634,6 @@ func TestAccessRepointFollowsSpace(t *testing.T) {
 	oldSongId := bson.NewObjectID()
 	seedAccessTrack(t, db, oldSongId, oldProviderId, oldMountPath+"/albums/old-song.mp3", "Old Repoint Song")
 
-	// Sanity: while the Space points at the old mount, the track is visible
-	// (red today: search3 is unsupported).
 	tracks := accessSearch3Tracks(t, nc, userId, "")
 	require.Len(t, tracks, 1, "the seeded track must be visible before the re-point")
 	require.Equal(t, oldSongId.Hex(), accessTrackId(tracks[0]))
@@ -685,7 +652,7 @@ func TestAccessRepointFollowsSpace(t *testing.T) {
 	requireAccessNotFound(t, accessGetSong(t, nc, userId, oldSongId.Hex()))
 
 	// Ingestion follows the re-point: a file created at the NEW prefix is
-	// indexed (the spaces.changed consumer, T037, re-resolves the ingest
+	// indexed (the spaces.changed consumer re-resolves the ingest
 	// prefix cache) and browsable through the new resolution.
 	newPath := newMountPath + "/albums/new-song.mp3"
 	fakeAudioTags(t, nc, map[string]audiometadata.TagsResponse{

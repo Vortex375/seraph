@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats-server/v2/server"
@@ -36,7 +37,6 @@ import (
 	"golang.org/x/net/webdav"
 	"umbasa.net/seraph/file-provider/fileprovider"
 	"umbasa.net/seraph/logging"
-	"umbasa.net/seraph/music/music"
 	"umbasa.net/seraph/subsonic/spec"
 	"umbasa.net/seraph/thumbnailer/thumbnailer"
 	"umbasa.net/seraph/tracing"
@@ -76,12 +76,12 @@ type mediaRig struct {
 	nc     *nats.Conn
 
 	mu           sync.Mutex
-	resolveCalls []music.MusicResolveRequest
+	resolveCalls []musicapi.MusicResolveRequest
 	thumbCalls   []thumbnailer.ThumbnailRequest
 
 	// resolve overrides the resolver's response; nil means the default
 	// (a visible item resolving to a physical file).
-	resolve func(music.MusicResolveRequest) music.MusicResolveResponse
+	resolve func(musicapi.MusicResolveRequest) musicapi.MusicResolveResponse
 }
 
 func newMediaRig(t *testing.T) *mediaRig {
@@ -125,8 +125,8 @@ func newMediaRig(t *testing.T) *mediaRig {
 	r := &mediaRig{nc: nc}
 
 	// Stub seraph.music.resolve: the resolver's verdict is the test's input.
-	resolveSub, err := nc.Subscribe(music.MusicResolveTopic, func(msg *nats.Msg) {
-		req := music.MusicResolveRequest{}
+	resolveSub, err := nc.Subscribe(musicapi.MusicResolveTopic, func(msg *nats.Msg) {
+		req := musicapi.MusicResolveRequest{}
 		require.NoError(t, json.Unmarshal(msg.Data, &req))
 
 		r.mu.Lock()
@@ -134,12 +134,12 @@ func newMediaRig(t *testing.T) *mediaRig {
 		res := r.resolve
 		r.mu.Unlock()
 
-		var out music.MusicResolveResponse
+		var out musicapi.MusicResolveResponse
 		if res != nil {
 			out = res(req)
 		} else {
-			out = music.MusicResolveResponse{
-				Kind:       music.MusicResolveKindFile,
+			out = musicapi.MusicResolveResponse{
+				Kind:       musicapi.MusicResolveKindFile,
 				ProviderId: mediaProviderID,
 				Path:       "source/cover.jpg",
 			}
@@ -172,17 +172,11 @@ func newMediaRig(t *testing.T) *mediaRig {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = thumbSub.Unsubscribe() })
 
-	// Stub seraph.music.subsonic exactly like the real music service's
-	// dispatch: a method the service does not register itself is reported as
-	// unsupported (error 0, "<method> is not supported by Seraph", FR-014).
-	// Today stream/download are still forwarded by the gateway and land here;
-	// once they are served by the gateway itself (T073) they never hit this
-	// stub.
-	subsonicSub, err := nc.Subscribe(music.MusicSubsonicTopic, func(msg *nats.Msg) {
-		req := music.MusicSubsonicRequest{}
+	subsonicSub, err := nc.Subscribe(musicapi.MusicSubsonicTopic, func(msg *nats.Msg) {
+		req := musicapi.MusicSubsonicRequest{}
 		require.NoError(t, json.Unmarshal(msg.Data, &req))
 
-		res := music.MusicSubsonicResponse{
+		res := musicapi.MusicSubsonicResponse{
 			Error: &spec.Error{Code: 0, Message: req.Method + " is not supported by Seraph"},
 			Body:  json.RawMessage("{}"),
 		}
@@ -193,20 +187,20 @@ func newMediaRig(t *testing.T) *mediaRig {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = subsonicSub.Unsubscribe() })
 
-	result := New(Params{Log: logger, Nc: nc, Auth: fakeAuth{userId: "user-42"}})
+	result := New(Params{Log: logger, Nc: nc, Auth: fakeAuth{userId: "user-42"}, ApiKeys: newFakeApiKeyStore(nil)})
 	engine := gin.New()
 	result.Handler.Setup(engine, engine.Group("/api"), engine.Group("/public-api"))
 	r.engine = engine
 	return r
 }
 
-func (r *mediaRig) calls() ([]music.MusicResolveRequest, []thumbnailer.ThumbnailRequest) {
+func (r *mediaRig) calls() ([]musicapi.MusicResolveRequest, []thumbnailer.ThumbnailRequest) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.resolveCalls, r.thumbCalls
 }
 
-func (r *mediaRig) setResolve(res func(music.MusicResolveRequest) music.MusicResolveResponse) {
+func (r *mediaRig) setResolve(res func(musicapi.MusicResolveRequest) musicapi.MusicResolveResponse) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.resolve = res
@@ -236,9 +230,9 @@ func (r *mediaRig) get(t *testing.T, method, query string) *httptest.ResponseRec
 // response model), the verdict the stream/download tests need.
 func (r *mediaRig) seedAudioResolve() {
 	content := audioContent()
-	r.setResolve(func(music.MusicResolveRequest) music.MusicResolveResponse {
-		return music.MusicResolveResponse{
-			Kind:       music.MusicResolveKindFile,
+	r.setResolve(func(musicapi.MusicResolveRequest) musicapi.MusicResolveResponse {
+		return musicapi.MusicResolveResponse{
+			Kind:       musicapi.MusicResolveKindFile,
 			ProviderId: mediaProviderID,
 			Path:       audioPath,
 			Mime:       "audio/mpeg",
@@ -268,7 +262,7 @@ func TestGetCoverArtServesRenderedCoverArt(t *testing.T) {
 	require.Len(t, resolveCalls, 1)
 	assert.Equal(t, "user-42", resolveCalls[0].UserId)
 	assert.Equal(t, "song-1", resolveCalls[0].Id)
-	assert.Equal(t, music.MusicResolvePurposeCover, resolveCalls[0].Purpose)
+	assert.Equal(t, musicapi.MusicResolvePurposeCover, resolveCalls[0].Purpose)
 
 	// Absent size: the thumbnailer pre-warmed default.
 	require.Len(t, thumbCalls, 1)
@@ -334,8 +328,8 @@ func TestGetCoverArtKindNoneGivesErrorEnvelope(t *testing.T) {
 // invisible id) is surfaced as the resolver's own Subsonic error.
 func TestGetCoverArtForeignIdGivesError70(t *testing.T) {
 	r := newMediaRig(t)
-	r.setResolve(func(music.MusicResolveRequest) music.MusicResolveResponse {
-		return music.MusicResolveResponse{
+	r.setResolve(func(musicapi.MusicResolveRequest) musicapi.MusicResolveResponse {
+		return musicapi.MusicResolveResponse{
 			Error: &spec.Error{Code: 70, Message: "the requested data was not found"},
 		}
 	})
@@ -357,8 +351,8 @@ func TestGetCoverArtForeignIdGivesError70(t *testing.T) {
 
 	// kind "none" from the resolver is answered the same way.
 	r2 := newMediaRig(t)
-	r2.setResolve(func(music.MusicResolveRequest) music.MusicResolveResponse {
-		return music.MusicResolveResponse{Kind: music.MusicResolveKindNone}
+	r2.setResolve(func(musicapi.MusicResolveRequest) musicapi.MusicResolveResponse {
+		return musicapi.MusicResolveResponse{Kind: musicapi.MusicResolveKindNone}
 	})
 	rec = r2.get(t, "getCoverArt", "v=1.16.1&id=song-without-art")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -407,7 +401,7 @@ func TestGetCoverArtRequiresAuth(t *testing.T) {
 	t.Cleanup(nc.Close)
 
 	logger := logging.New(logging.Params{})
-	result := New(Params{Log: logger, Nc: nc, Auth: fakeAuth{fail: true}})
+	result := New(Params{Log: logger, Nc: nc, Auth: fakeAuth{fail: true}, ApiKeys: newFakeApiKeyStore(nil)})
 	engine := gin.New()
 	result.Handler.Setup(engine, engine.Group("/api"), engine.Group("/public-api"))
 
@@ -453,11 +447,14 @@ func TestStreamRangeReturns206(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("bytes 1000-1999/%d", len(content)), rec.Header().Get("Content-Range"))
 	assert.Contains(t, rec.Header().Get("Content-Type"), "audio/mpeg")
 
+	streamRec := r.get(t, "stream", "v=1.16.1&c=DSub&id=song-1")
+	assert.Empty(t, streamRec.Header().Get("Content-Disposition"), "stream is not an attachment")
+
 	resolveCalls, _ := r.calls()
-	require.Len(t, resolveCalls, 1)
+	require.GreaterOrEqual(t, len(resolveCalls), 1)
 	assert.Equal(t, "user-42", resolveCalls[0].UserId)
 	assert.Equal(t, "song-1", resolveCalls[0].Id)
-	assert.Equal(t, music.MusicResolvePurposeAudio, resolveCalls[0].Purpose)
+	assert.Equal(t, musicapi.MusicResolvePurposeAudio, resolveCalls[0].Purpose)
 
 	// The .view suffix reaches the same handler; Range still applies.
 	rec = httptest.NewRecorder()
@@ -479,12 +476,17 @@ func TestDownloadReturnsFullFile(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, audioContent(), rec.Body.Bytes())
 	assert.Contains(t, rec.Header().Get("Content-Type"), "audio/mpeg")
+	assert.Equal(t, `attachment; filename=track-4096.mp3`, rec.Header().Get("Content-Disposition"),
+		"download names the saved file")
+
+	streamRec := r.get(t, "stream", "v=1.16.1&c=DSub&id=song-1")
+	assert.Empty(t, streamRec.Header().Get("Content-Disposition"), "stream is not an attachment")
 
 	resolveCalls, _ := r.calls()
-	require.Len(t, resolveCalls, 1)
+	require.GreaterOrEqual(t, len(resolveCalls), 1)
 	assert.Equal(t, "user-42", resolveCalls[0].UserId)
 	assert.Equal(t, "song-1", resolveCalls[0].Id)
-	assert.Equal(t, music.MusicResolvePurposeAudio, resolveCalls[0].Purpose)
+	assert.Equal(t, musicapi.MusicResolvePurposeAudio, resolveCalls[0].Purpose)
 
 	// The .view suffix behaves like everywhere else.
 	rec = r.get(t, "download.view", "v=1.16.1&id=song-1")
@@ -513,8 +515,8 @@ func TestStreamIgnoresMaxBitRateAndFormat(t *testing.T) {
 // bytes, on both byte endpoints.
 func TestStreamForeignIdGivesError70(t *testing.T) {
 	r := newMediaRig(t)
-	r.setResolve(func(music.MusicResolveRequest) music.MusicResolveResponse {
-		return music.MusicResolveResponse{
+	r.setResolve(func(musicapi.MusicResolveRequest) musicapi.MusicResolveResponse {
+		return musicapi.MusicResolveResponse{
 			Error: &spec.Error{Code: 70, Message: "the requested data was not found"},
 		}
 	})
@@ -531,7 +533,7 @@ func TestStreamForeignIdGivesError70(t *testing.T) {
 	resolveCalls, _ := r.calls()
 	require.Len(t, resolveCalls, 1)
 	assert.Equal(t, "foreign-1", resolveCalls[0].Id)
-	assert.Equal(t, music.MusicResolvePurposeAudio, resolveCalls[0].Purpose)
+	assert.Equal(t, musicapi.MusicResolvePurposeAudio, resolveCalls[0].Purpose)
 
 	// download fails the same way: HTTP 200 + failed envelope, no bytes.
 	rec = r.get(t, "download", "v=1.16.1&id=foreign-1")

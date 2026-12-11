@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -18,7 +18,7 @@
 
 package music_test
 
-// Move-identity integration tests (tasks.md T027, research.md R4): the tests
+// Move-identity integration tests: the tests
 // drive the music provider exclusively through real SERAPH_FILE_CHANGED
 // events on the embedded JetStream - the way the file-indexer does in
 // production - and assert on the resulting Mongo track documents.
@@ -29,11 +29,6 @@ package music_test
 // same fingerprint at a new path revives the tombstone in place (same _id);
 // tombstones older than 7 days are not revived and get purged; a file with
 // the same tags but a different size does not match.
-//
-// These tests are the tests-first deliverable of T027: ingest (T033) and
-// move identity (T034) are not implemented yet, so against the current code
-// they fail red (no track document ever appears). They are written to pass
-// unchanged once those land.
 
 import (
 	"context"
@@ -62,10 +57,6 @@ const (
 	identityTick = 50 * time.Millisecond
 )
 
-// ensureFileChangedStream creates (or reattaches to) the durable
-// file-change stream the music ingest consumer reads from (T033 will own
-// this in production; until it lands the tests create it themselves so the
-// events published here have somewhere to go).
 func ensureFileChangedStream(t *testing.T, nc *nats.Conn) {
 	t.Helper()
 
@@ -79,11 +70,6 @@ func ensureFileChangedStream(t *testing.T, nc *nats.Conn) {
 	require.NoError(t, err)
 }
 
-// seedMusicFolder inserts a MusicFolder document directly into Mongo: the
-// folder CRUD (T031) is not implemented yet, and the tests only need the
-// folder record ingest visibility is derived from. The folder sits under the
-// stubbed physical mount of subscribeSpaceResolve ('/mounted/'+spaceProviderId
-// on 'physical-'+spaceProviderId).
 func seedMusicFolder(t *testing.T, db *mongo.Database, userId, spaceProviderId, path, physicalProviderId, physicalPath string) {
 	t.Helper()
 

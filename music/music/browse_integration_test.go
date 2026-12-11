@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -18,31 +18,23 @@
 
 package music_test
 
-// Subsonic browse integration tests (tasks.md T030, spec 001 US1):
+// Subsonic browse integration tests:
 // getMusicFolders returns the caller's folders, getIndexes/getMusicDirectory
 // derive the directory tree from live tracks' dir values with R6 ids and
 // absent empty folders, getSong returns the tag fields with the Space path on
 // children, search3 with query="" pages through all visible tracks, and a
 // nested-folder overlap never lists a track twice.
 //
-// These tests are written first and must fail red against the current code:
-// the dispatcher reports getMusicFolders/getIndexes/getMusicDirectory/
-// getSong/search3 as unsupported (error 0, "<method> is not supported by
-// Seraph"), so every call fails its assertions cleanly - no panics - and they
-// must pass unchanged once the browse handlers in library.go land.
-//
 // MusicFolder and Track documents are seeded straight into Mongo (the
-// assumption of T029/T041, reused here): the browse tests exercise the read
+// assumption of reused here): the browse tests exercise the read
 // side only, so driving them through the ingest/backfill pipelines would
 // couple them to unrelated pieces of work. Seeded Tracks match the live-track
 // shape of data-model.md (deleted=false, no tagError) and carry the derived
 // albumId/artistId computed exactly as data-model.md defines them. Access
-// revocation / error 70 stays in T029; artist/album grouping stays in T041.
+// revocation / error 70 stays in the access tests; artist/album grouping stays in the library tests.
 
 import (
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -112,11 +104,6 @@ func browseParams(kv ...string) map[string][]string {
 	return p
 }
 
-// browseCall runs one Subsonic method and decodes its payload into the shared
-// spec response. While the handler is unimplemented (the red state of this
-// work package) the dispatcher answers "<method> is not supported by
-// Seraph"; the FailNow below makes that failure carry the method name and
-// error code instead of panicking on the nil body.
 func browseCall(t *testing.T, nc *nats.Conn, userId, method string, params map[string][]string) spec.Response {
 	t.Helper()
 
@@ -155,23 +142,10 @@ func browseNorm(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
 }
 
-// browseGroupIDs computes the albumId/artistId pair data-model.md defines:
-// albumId is "al-" + hex(sha1(norm(albumArtist‖artist) + "\x00" +
-// norm(album)))[:20], artistId is "ar-" + hex(sha1(norm(albumArtist‖
-// artist)))[:20]; compilations use "Various Artists". Same formula the real
-// pipeline stores, so seeded tracks group correctly once the handlers land.
+// browseGroupIDs computes the albumId/artistId pair of the real ingest
+// pipeline for the seeded tags.
 func browseGroupIDs(albumArtist, artist, album string) (albumId, artistId string) {
-	if albumArtist == "" {
-		albumArtist = artist
-	}
-	artistInput := browseNorm(albumArtist) + "\x00" + browseNorm(artist)
-	artistHash := sha1.Sum([]byte(artistInput))
-	artistId = "ar-" + hex.EncodeToString(artistHash[:])[:20]
-
-	albumHash := sha1.Sum([]byte(artistInput + "\x00" + browseNorm(album)))
-	albumId = "al-" + hex.EncodeToString(albumHash[:])[:20]
-
-	return albumId, artistId
+	return music.AlbumIdFor(albumArtist, artist, album, false), music.ArtistIdFor(albumArtist, artist, false)
 }
 
 // browseTrackSeed describes one Track document to seed: relPath inside the
@@ -219,11 +193,12 @@ func browseSeedTrack(t *testing.T, db *mongo.Database, f browseFolder, s browseT
 		Channels:     2,
 		AlbumId:      albumId,
 		ArtistId:     artistId,
-		Search:       strings.ToLower(s.title + " " + s.artist + " " + s.album),
+		SearchTokens: music.SearchTokensFor(s.title, s.artist, s.album, s.artist),
 		CreatedAt:    time.Now().UnixMilli(),
 	}
 	_, err := db.Collection("tracks").InsertOne(context.Background(), track)
 	require.NoError(t, err)
+	require.NoError(t, music.RebuildViews(context.Background(), db))
 
 	return track.Id
 }
@@ -311,9 +286,6 @@ type browseMusicFoldersPayload struct {
 	} `json:"musicFolders,omitempty"`
 }
 
-// browseGetMusicFolders calls getMusicFolders once and returns the decoded
-// folder entries. It fails cleanly - naming the method and error code - while
-// the handler is still unimplemented (the red state of this work package).
 func browseGetMusicFolders(t *testing.T, nc *nats.Conn, userId string) []browseMusicFoldersEntry {
 	t.Helper()
 
@@ -343,7 +315,7 @@ type browseMusicFoldersEntry struct {
 	Name string
 }
 
-// TestBrowseGetMusicFoldersReturnsCallerFoldersOnly covers T030 bullet 1:
+// TestBrowseGetMusicFoldersReturnsCallerFoldersOnly covers
 // getMusicFolders lists exactly the caller's Music Folders - never another
 // user's - keyed by their 24-hex ObjectIDs (R6), and empty for a user without
 // folders.
@@ -388,7 +360,7 @@ func TestBrowseGetMusicFoldersReturnsCallerFoldersOnly(t *testing.T) {
 // (2) getIndexes/getMusicDirectory derive the tree from track dirs (R6)
 // ---------------------------------------------------------------------------
 
-// TestBrowseDirectoryTreeDerivedFromTrackDirs covers T030 bullet 2:
+// TestBrowseDirectoryTreeDerivedFromTrackDirs covers
 // getIndexes at the folder root and getMusicDirectory below it derive the
 // children from live tracks' dir values (R6) - nested children appear under
 // their parent directory id, directory ids encode the musicFolderId plus the
@@ -421,7 +393,7 @@ func TestBrowseDirectoryTreeDerivedFromTrackDirs(t *testing.T) {
 	subDirId := albums.dirID(t, "/Sub")
 
 	// getIndexes at the folder root answers with the typed indexes payload;
-	// the artist/album grouping inside it belongs to T041, so only the shape
+	// the artist/album grouping inside it belongs to the library tests, so only the shape
 	// is asserted here.
 	indexesOut := browseCall(t, nc, userId, "getIndexes", browseParams("musicFolderId", albums.id.Hex()))
 	require.NotNil(t, indexesOut.Indexes, "getIndexes must carry the indexes element")
@@ -488,7 +460,7 @@ func TestBrowseDirectoryTreeDerivedFromTrackDirs(t *testing.T) {
 // (3) getSong returns tag fields; child paths are Space paths
 // ---------------------------------------------------------------------------
 
-// TestBrowseGetSongReturnsTagsAndSpacePath covers T030 bullet 3: getSong
+// TestBrowseGetSongReturnsTagsAndSpacePath covers getSong
 // returns the track's tag fields, the song id is the Track _id as a 24-hex
 // ObjectID, and any child/path element carries the Space path
 // (`<spaceProviderId>/<path in space>`, contracts/subsonic-api.md "Id
@@ -553,7 +525,7 @@ func TestBrowseGetSongReturnsTagsAndSpacePath(t *testing.T) {
 // (4) search3 with query="" pages through all visible tracks
 // ---------------------------------------------------------------------------
 
-// TestBrowseSearch3EmptyQueryPagesAllVisibleTracks covers T030 bullet 4:
+// TestBrowseSearch3EmptyQueryPagesAllVisibleTracks covers
 // search3 with query="" lists everything visible (contracts/subsonic-api.md:
 // 'query="" lists everything (paged), as clients doing a full sync expect'),
 // paging consistently via songOffset/songCount across multiple pages with the
@@ -638,7 +610,7 @@ func TestBrowseSearch3EmptyQueryPagesAllVisibleTracks(t *testing.T) {
 // (5) a nested-folder overlap doesn't list a track twice
 // ---------------------------------------------------------------------------
 
-// TestBrowseNestedFolderDoesNotListTrackTwice covers T030 bullet 5: a track
+// TestBrowseNestedFolderDoesNotListTrackTwice covers a track
 // reachable through a nested-folder overlap - here a Music Folder and one
 // nested inside it, same user - appears exactly once in the results, not
 // once per folder that covers it.

@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -22,16 +22,23 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"umbasa.net/seraph/music/musicapi"
 
 	"umbasa.net/seraph/subsonic/spec"
 )
 
-// dispatchFor tests dispatches with empty params for a fixed caller. The
-// zero-value provider builds its dispatch table on demand (see
-// dispatchSubsonic); the system methods need no provider state.
-func dispatchFor(t *testing.T, method string) *MusicSubsonicResponse {
+// newDispatchProvider is a provider with just its dispatch table, enough for
+// the methods that need no database.
+func newDispatchProvider() *MusicProvider {
+	m := &MusicProvider{}
+	m.subsonicHandlers = buildSubsonicHandlers(m)
+	return m
+}
+
+// dispatchFor dispatches with empty params for a fixed caller.
+func dispatchFor(t *testing.T, method string) *musicapi.MusicSubsonicResponse {
 	t.Helper()
-	return (&MusicProvider{}).dispatchSubsonic(context.Background(), "alice", "testclient", method, nil)
+	return newDispatchProvider().dispatchSubsonic(context.Background(), "alice", "testclient", method, nil)
 }
 
 // TestDispatchPing verifies ping answers with an empty success payload.
@@ -41,8 +48,12 @@ func TestDispatchPing(t *testing.T) {
 	if resp.Error != nil {
 		t.Fatalf("expected no error for ping, got: %+v", resp.Error)
 	}
-	if string(resp.Body) != "{}" {
-		t.Errorf("expected empty body %q, got %q", "{}", string(resp.Body))
+	var body spec.Response
+	if err := json.Unmarshal(resp.Body, &body); err != nil {
+		t.Fatalf("ping body does not decode: %v", err)
+	}
+	if body.Licence != nil || body.User != nil {
+		t.Errorf("expected no payload, got %s", resp.Body)
 	}
 }
 
@@ -53,11 +64,13 @@ func TestDispatchGetLicense(t *testing.T) {
 	if resp.Error != nil {
 		t.Fatalf("expected no error for getLicense, got: %+v", resp.Error)
 	}
-	var licence spec.Licence
-	if err := json.Unmarshal(resp.Body, &licence); err != nil {
+	var body struct {
+		License spec.Licence `json:"license"`
+	}
+	if err := json.Unmarshal(resp.Body, &body); err != nil {
 		t.Fatalf("failed to decode getLicense body: %v", err)
 	}
-	if !licence.Valid {
+	if !body.License.Valid {
 		t.Error("expected getLicense to report valid=true")
 	}
 }
@@ -65,16 +78,19 @@ func TestDispatchGetLicense(t *testing.T) {
 // TestDispatchGetUser verifies getUser ignores any username parameter and
 // returns the caller's record with the fixed contract roles.
 func TestDispatchGetUser(t *testing.T) {
-	resp := (&MusicProvider{}).dispatchSubsonic(context.Background(), "alice", "testclient", "getUser",
+	resp := newDispatchProvider().dispatchSubsonic(context.Background(), "alice", "testclient", "getUser",
 		map[string][]string{"username": {"someone-else"}})
 
 	if resp.Error != nil {
 		t.Fatalf("expected no error for getUser, got: %+v", resp.Error)
 	}
-	var user spec.User
-	if err := json.Unmarshal(resp.Body, &user); err != nil {
+	var body struct {
+		User spec.User `json:"user"`
+	}
+	if err := json.Unmarshal(resp.Body, &body); err != nil {
 		t.Fatalf("failed to decode getUser body: %v", err)
 	}
+	user := body.User
 
 	// Caller only: the username parameter must be ignored.
 	if user.Username != "alice" {
@@ -104,7 +120,7 @@ func TestDispatchGetUser(t *testing.T) {
 	}
 }
 
-// TestPlaylistMethodsRegistered verifies the five playlist methods of T047
+// TestPlaylistMethodsRegistered verifies the five playlist methods
 // are part of the provider's dispatch table (no longer reported as error 0
 // "not supported").
 func TestPlaylistMethodsRegistered(t *testing.T) {
@@ -153,9 +169,9 @@ func TestDispatchUnsupportedMethods(t *testing.T) {
 // TestHandleSubsonicDelegates verifies MusicProvider.handleSubsonic delegates
 // to the dispatcher: ping succeeds and unknown methods report as unsupported.
 func TestHandleSubsonicDelegates(t *testing.T) {
-	m := &MusicProvider{}
+	m := newDispatchProvider()
 
-	resp := m.handleSubsonic(context.Background(), &MusicSubsonicRequest{
+	resp := m.handleSubsonic(context.Background(), &musicapi.MusicSubsonicRequest{
 		UserId: "alice",
 		Client: "testclient",
 		Method: "ping",
@@ -164,7 +180,7 @@ func TestHandleSubsonicDelegates(t *testing.T) {
 		t.Fatalf("expected ping to succeed via handleSubsonic, got: %+v", resp.Error)
 	}
 
-	resp = m.handleSubsonic(context.Background(), &MusicSubsonicRequest{
+	resp = m.handleSubsonic(context.Background(), &musicapi.MusicSubsonicRequest{
 		UserId: "alice",
 		Client: "testclient",
 		Method: "fooBar",

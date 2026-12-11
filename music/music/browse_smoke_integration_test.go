@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -18,10 +18,10 @@
 
 package music_test
 
-// Smoke test for the T038 browse handlers (WP-038): the full client round
+// Smoke test for the browse handlers: the full client round
 // trip through the real harness - getMusicFolders -> directory id ->
 // getMusicDirectory -> getSong - and a search3 walk with songCount=1 that
-// visits every visible track exactly once. It complements the official T030
+// visits every visible track exactly once. It complements the official
 // tests (which page with songCount=2 and never chain the calls); here the
 // ids produced by one call feed straight into the next, the way a client
 // browses. Helpers come from browse_integration_test.go (same package).

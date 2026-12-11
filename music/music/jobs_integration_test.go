@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with Seraph.  If not, see <http://www.gnu.org/licenses/>.
 
-// Integration tests for US4's job reporting (task T058, FR-009): the music
+// Integration tests for job reporting (FR-009): the music
 // service reports background progress through Seraph's existing Job
 // reporting on seraph.jobs.<key>, as contracts/music-nats.md (Published)
 // requires:
@@ -33,10 +33,6 @@
 //
 // The job watcher is modelled after gallery/gallery/jobs_integration_test.go.
 //
-// Per the test-first split (T058 before T060) these tests are expected to
-// fail (red) until the music service emits job events via messaging.NewJob
-// with those exact keys; they must pass unchanged once T060 lands.
-//
 // Helpers are defined with file-specific names so parallel test WPs cannot
 // collide on shared identifiers; the harness (requireIntegration,
 // startMusicProvider, the stub file index and the wait helpers) is shared
@@ -49,13 +45,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"umbasa.net/seraph/audio-metadata/audiometadata"
 	"umbasa.net/seraph/events"
-	"umbasa.net/seraph/music/music"
 )
 
 // ---------------------------------------------------------------------------
@@ -127,10 +123,10 @@ func (w *musicJobsWatcher) waitState(t *testing.T, key, state string) events.Job
 
 // findMusicFolderInfo returns the LIST entry for folderId, or ok=false when
 // the folder is not listed for userId.
-func findMusicFolderInfo(t *testing.T, nc *nats.Conn, userId, folderId string) (music.MusicFolderInfo, bool) {
+func findMusicFolderInfo(t *testing.T, nc *nats.Conn, userId, folderId string) (musicapi.MusicFolderInfo, bool) {
 	t.Helper()
-	res := musicFolderCrud(t, nc, &music.MusicFolderCrudRequest{
-		Operation: music.MusicFolderOperationList,
+	res := musicFolderCrud(t, nc, &musicapi.MusicFolderCrudRequest{
+		Operation: musicapi.MusicFolderOperationList,
 		UserId:    userId,
 	})
 	require.Equal(t, "", res.Error)
@@ -139,20 +135,13 @@ func findMusicFolderInfo(t *testing.T, nc *nats.Conn, userId, folderId string) (
 			return f, true
 		}
 	}
-	return music.MusicFolderInfo{}, false
+	return musicapi.MusicFolderInfo{}, false
 }
 
 // ---------------------------------------------------------------------------
 // Test 1: the backfill Batch Job + the LIST scanState progression
 // ---------------------------------------------------------------------------
 
-// TestMusicBackfillReportsBatchJobAndScanState drives one full backfill via
-// the stub file index and asserts both halves of US4's job reporting for it:
-// the "music.backfill.<folderId>" Batch Job runs and completes with a
-// monotonically increasing done count matching the fixture, and LIST reports
-// the folder's scanState going from "backfilling" (freshly added, backfill
-// unfinished) to "idle" with the fixture's trackCount once it lands.
-//
 // The backfill walk is paused mid-way through the fixture (the stub's
 // beforeReply gate blocks the first continuation page), so the test can
 // deterministically observe the folder WHILE its backfill runs, instead of
@@ -209,7 +198,7 @@ func TestMusicBackfillReportsBatchJobAndScanState(t *testing.T) {
 	// (a) While the backfill runs, LIST reports the folder as "backfilling".
 	waitForMusicCondition(t, func() bool {
 		info, ok := findMusicFolderInfo(t, nc, backfillUserId, folderId)
-		return ok && info.ScanState == music.MusicScanStateBackfilling
+		return ok && info.ScanState == musicapi.MusicScanStateBackfilling
 	}, "LIST never reported scanState \"backfilling\" for the freshly added folder while its backfill was running")
 
 	// The backfill really is mid-walk (first page done, continuation held):
@@ -217,10 +206,9 @@ func TestMusicBackfillReportsBatchJobAndScanState(t *testing.T) {
 	select {
 	case <-gateArrived:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the backfill never paged the stub file index - no backfill is walking the fixture (T035)")
+		t.Fatal("the backfill never paged the stub file index - no backfill is walking the fixture")
 	}
 
-	// (b) Let the backfill land.
 	close(release)
 	waitForMusicTrackCount(t, db, backfillPhysicalPid, 4)
 
@@ -228,18 +216,15 @@ func TestMusicBackfillReportsBatchJobAndScanState(t *testing.T) {
 	// fixture's track count.
 	waitForMusicCondition(t, func() bool {
 		info, ok := findMusicFolderInfo(t, nc, backfillUserId, folderId)
-		return ok && info.ScanState == music.MusicScanStateIdle && info.TrackCount == 4
+		return ok && info.ScanState == musicapi.MusicScanStateIdle && info.TrackCount == 4
 	}, "LIST never reported scanState \"idle\" with trackCount 4 after the backfill completed")
 
 	// (d) The Batch Job under music.backfill.<folderId> ran and completed.
 	backfillKey := "music.backfill." + folderId
 
-	// Red until T060: no code under music/music/ publishes JobEvents yet;
-	// T060 must add a messaging.NewJob(m.nc, backfillKey, ...) report in the
-	// backfill path (see gallery/gallery/backfill.go for the pattern).
 	require.True(t, jobs.hasKey(backfillKey),
 		"no JobEvent was published on key %q: the music service does not yet emit backfill job progress "+
-			"(T060: publish via messaging.NewJob like gallery's backfill.go does)", backfillKey)
+			"(publish via messaging.NewJob like gallery's backfill.go does)", backfillKey)
 
 	evs := jobs.all(backfillKey)
 	assert.Equal(t, "running", evs[0].State,
@@ -271,11 +256,6 @@ func TestMusicBackfillReportsBatchJobAndScanState(t *testing.T) {
 // asserts the "music.ingest" Queue Job is published: running while the
 // event is in the backlog, idle at zero once the queue has drained
 // ([messaging.Job.Pending] semantics).
-//
-// The audio-tags responder is gated, so the published event stays in flight
-// (unacked) while the test observes the running state instead of racing the
-// ingest consumer's drain. Red until T060 (job emission) and T033 (the
-// ingest consumer that fetches tags per event) land.
 func TestMusicIngestQueueJobIsPublished(t *testing.T) {
 	requireIntegration(t)
 
@@ -319,7 +299,7 @@ func TestMusicIngestQueueJobIsPublished(t *testing.T) {
 	case <-tagsArrived:
 	case <-time.After(15 * time.Second):
 		t.Fatal("ingest never requested tags for the published file-change event " +
-			"(T033: the SERAPH_MUSIC_INGEST consumer does not exist yet)")
+			"(the SERAPH_MUSIC_INGEST consumer does not exist yet)")
 	}
 
 	// No event is required to have arrived by the instant the tags request
@@ -336,8 +316,6 @@ func TestMusicIngestQueueJobIsPublished(t *testing.T) {
 	assert.Greater(t, running.Pending, int64(0),
 		"the ingest queue job must report a backlog (Pending > 0) while the published file is still in flight")
 
-	// Drain: release the gate, let the event land, then the queue job must
-	// report idle at zero.
 	close(tagsGate)
 	waitForTrack(t, db, "physical-music", physicalPath)
 

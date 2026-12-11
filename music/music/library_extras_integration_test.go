@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -18,14 +18,6 @@
 
 package music_test
 
-// Extra US3 integration coverage (tasks.md T045): the methods the T041 red
-// suite does not target - getAlbumList (v1), getRandomSongs,
-// getSongsByGenre, getArtistInfo/getArtistInfo2, getAlbumInfo/getAlbumInfo2
-// and the search2 artist/album groups - plus the error-70 contract for
-// foreign/invisible album, artist and genre ids (data-model.md Visibility
-// rule). New assertions live HERE rather than in library_integration_test.go
-// so the T041 contract suite stays untouched.
-//
 // Seeding reuses the helpers of library_integration_test.go (same package):
 // tracks and annotations go straight into Mongo, the Space resolver is a
 // stub, and folder documents are seeded directly.
@@ -259,16 +251,11 @@ func TestExtrasGetArtistInfoAndAlbumInfo(t *testing.T) {
 	assert.Empty(t, albumBody.AlbumInfo.Notes)
 	assert.Empty(t, albumBody.AlbumInfo.LastFMURL)
 
-	// getAlbumInfo2 answers under its own response key (checked on the raw
-	// body: spec.Response carries no albumInfo2 field to decode into).
-	rawAlbum := map[string]json.RawMessage{}
-	require.NoError(t, json.Unmarshal(mustBodyOf(t, nc, "pino", "getAlbumInfo2", libraryParams("id", set.cherry.albumId)), &rawAlbum))
-	var albumInfoTwo struct {
-		MusicBrainzID string `json:"musicBrainzId"`
-	}
-	require.Contains(t, rawAlbum, "albumInfo2")
-	require.NoError(t, json.Unmarshal(rawAlbum["albumInfo2"], &albumInfoTwo))
-	assert.Equal(t, "mb-album-cherry", albumInfoTwo.MusicBrainzID)
+	// getAlbumInfo2 answers under the albumInfo element, like getAlbumInfo:
+	// the gateway decodes only that key into the response envelope.
+	albumTwo := libraryCall(t, nc, "pino", "getAlbumInfo2", libraryParams("id", set.cherry.albumId))
+	require.NotNil(t, albumTwo.AlbumInfo, "getAlbumInfo2 must decode into albumInfo")
+	assert.Equal(t, "mb-album-cherry", albumTwo.AlbumInfo.MusicBrainzID)
 
 	// An artist without any stored MusicBrainz id still answers successfully,
 	// with an empty id.

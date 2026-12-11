@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -30,7 +31,7 @@ import (
 	"umbasa.net/seraph/subsonic/spec"
 )
 
-// Playlist integration tests (tasks.md T047), covering the Subsonic playlist
+// Playlist integration tests, covering the Subsonic playlist
 // methods against the Playlist section of data-model.md: creation with and
 // without initial songs, per-caller listing, stored-index update semantics,
 // deletion, FR-016 hiding (tombstones, purged files, revoked access, entries
@@ -40,7 +41,7 @@ import (
 // visible seeded track per title, annotOtherUser has no Space at all.
 
 // plDecode decodes a response body into spec.Response.
-func plDecode(t *testing.T, method string, res *music.MusicSubsonicResponse) spec.Response {
+func plDecode(t *testing.T, method string, res *musicapi.MusicSubsonicResponse) spec.Response {
 	t.Helper()
 
 	body := spec.Response{}
@@ -49,7 +50,7 @@ func plDecode(t *testing.T, method string, res *music.MusicSubsonicResponse) spe
 }
 
 // plRequireOK asserts a Subsonic call succeeded.
-func plRequireOK(t *testing.T, method string, res *music.MusicSubsonicResponse) {
+func plRequireOK(t *testing.T, method string, res *musicapi.MusicSubsonicResponse) {
 	t.Helper()
 
 	require.NotNil(t, res, "%s returned no response", method)
@@ -57,7 +58,7 @@ func plRequireOK(t *testing.T, method string, res *music.MusicSubsonicResponse) 
 }
 
 // plRequireErr asserts the response carries the given Subsonic error code.
-func plRequireErr(t *testing.T, method string, res *music.MusicSubsonicResponse, code int) {
+func plRequireErr(t *testing.T, method string, res *musicapi.MusicSubsonicResponse, code int) {
 	t.Helper()
 
 	require.NotNil(t, res, "%s returned no response", method)
@@ -177,7 +178,8 @@ func TestPlaylistCreateWithInitialSongs(t *testing.T) {
 
 // TestPlaylistStoredIndexSemantics covers updatePlaylist: songIdToAdd appends
 // (or inserts at songIdOffset), songIndexToRemove removes by index into the
-// STORED list, name renames, and a foreign playlist gives 70 without being
+// visible list (equal to the stored one here, see
+// TestPlaylistRemoveIndexIsVisibleIndex), name renames, and a foreign playlist gives 70 without being
 // touched.
 func TestPlaylistStoredIndexSemantics(t *testing.T) {
 	s := startAnnotationScenario(t, "pl-update", "One", "Two", "Three")
@@ -207,7 +209,7 @@ func TestPlaylistStoredIndexSemantics(t *testing.T) {
 	require.NotNil(t, body.Playlist)
 	require.Equal(t, []string{s.song(0), s.song(1), s.song(2)}, plEntryIDs(t, body.Playlist))
 
-	// Remove by 0-based index into the STORED list: index 1 drops One.
+	// Remove by 0-based index: index 1 drops One.
 	res = s.call(t, annotTestUser, "updatePlaylist", map[string][]string{
 		"playlistId":        {id},
 		"songIndexToRemove": {"1"},
@@ -374,8 +376,6 @@ func TestPlaylistUsernameOtherUserError50(t *testing.T) {
 	require.Empty(t, stored.TrackIds, "a rejected call must not modify the caller's playlist")
 }
 
-// TestPlaylistNameRequired gives error 10 when the name is missing or empty
-// on create, and when it is present-but-empty on update.
 func TestPlaylistNameRequired(t *testing.T) {
 	s := startAnnotationScenario(t, "pl-name", "")
 

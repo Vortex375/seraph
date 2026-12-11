@@ -21,16 +21,18 @@ package subsonic
 import (
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/gin-gonic/gin"
 	"umbasa.net/seraph/file-provider/fileprovider"
 	"umbasa.net/seraph/messaging"
-	"umbasa.net/seraph/music/music"
 	"umbasa.net/seraph/subsonic/spec"
 	"umbasa.net/seraph/thumbnailer/thumbnailer"
 	"umbasa.net/seraph/util"
@@ -71,13 +73,13 @@ func (h *subsonicHandler) handleGetCoverArt(ctx *gin.Context, params url.Values,
 		}
 	}
 
-	resolveReq := music.MusicResolveRequest{
+	resolveReq := musicapi.MusicResolveRequest{
 		UserId:  userId,
 		Id:      id,
-		Purpose: music.MusicResolvePurposeCover,
+		Purpose: musicapi.MusicResolvePurposeCover,
 	}
-	resolveRes := music.MusicResolveResponse{}
-	if err := messaging.Request(ctx.Request.Context(), h.nc, music.MusicResolveTopic, messaging.Json(&resolveReq), messaging.Json(&resolveRes)); err != nil {
+	resolveRes := musicapi.MusicResolveResponse{}
+	if err := messaging.Request(ctx.Request.Context(), h.nc, musicapi.MusicResolveTopic, messaging.Json(&resolveReq), messaging.Json(&resolveRes)); err != nil {
 		h.log.Error("cover art resolve failed", "id", id, "error", err)
 		h.writeResponse(ctx, params, spec.NewError(0, "internal error"))
 		return
@@ -88,7 +90,7 @@ func (h *subsonicHandler) handleGetCoverArt(ctx *gin.Context, params url.Values,
 		h.writeResponse(ctx, params, spec.NewError(resolveRes.Error.Code, "%s", resolveRes.Error.Message))
 		return
 	}
-	if resolveRes.Kind != music.MusicResolveKindFile {
+	if resolveRes.Kind != musicapi.MusicResolveKindFile {
 		h.writeResponse(ctx, params, spec.NewError(70, "the requested data was not found"))
 		return
 	}
@@ -147,34 +149,34 @@ func (h *subsonicHandler) handleGetCoverArt(ctx *gin.Context, params url.Values,
 // The userId always comes from the authenticated session; the client can
 // never steer the access check.
 func (h *subsonicHandler) handleStream(ctx *gin.Context, params url.Values, userId string) {
-	h.serveAudioFile(ctx, params, userId)
+	h.serveAudioFile(ctx, params, userId, false)
 }
 
 // handleDownload serves the complete original file bytes of one song
 // (R8). It is the same code path as handleStream: both differ only in
 // client intent.
 func (h *subsonicHandler) handleDownload(ctx *gin.Context, params url.Values, userId string) {
-	h.serveAudioFile(ctx, params, userId)
+	h.serveAudioFile(ctx, params, userId, true)
 }
 
 // serveAudioFile resolves the song id via seraph.music.resolve (purpose
 // "audio"), opens the resolved physical file and serves it with
 // http.ServeContent (Range/206, If-Modified-Since, Content-Length). All
 // error detection happens before any byte is served.
-func (h *subsonicHandler) serveAudioFile(ctx *gin.Context, params url.Values, userId string) {
+func (h *subsonicHandler) serveAudioFile(ctx *gin.Context, params url.Values, userId string, attachment bool) {
 	id := params.Get("id")
 	if id == "" {
 		h.writeResponse(ctx, params, spec.NewError(10, "required parameter missing: %s", "id"))
 		return
 	}
 
-	resolveReq := music.MusicResolveRequest{
+	resolveReq := musicapi.MusicResolveRequest{
 		UserId:  userId,
 		Id:      id,
-		Purpose: music.MusicResolvePurposeAudio,
+		Purpose: musicapi.MusicResolvePurposeAudio,
 	}
-	resolveRes := music.MusicResolveResponse{}
-	if err := messaging.Request(ctx.Request.Context(), h.nc, music.MusicResolveTopic, messaging.Json(&resolveReq), messaging.Json(&resolveRes)); err != nil {
+	resolveRes := musicapi.MusicResolveResponse{}
+	if err := messaging.Request(ctx.Request.Context(), h.nc, musicapi.MusicResolveTopic, messaging.Json(&resolveReq), messaging.Json(&resolveRes)); err != nil {
 		h.log.Error("audio resolve failed", "id", id, "error", err)
 		h.writeResponse(ctx, params, spec.NewError(0, "internal error"))
 		return
@@ -185,7 +187,7 @@ func (h *subsonicHandler) serveAudioFile(ctx *gin.Context, params url.Values, us
 		h.writeResponse(ctx, params, spec.NewError(resolveRes.Error.Code, "%s", resolveRes.Error.Message))
 		return
 	}
-	if resolveRes.Kind != music.MusicResolveKindFile {
+	if resolveRes.Kind != musicapi.MusicResolveKindFile {
 		h.writeResponse(ctx, params, spec.NewError(70, "the requested data was not found"))
 		return
 	}
@@ -199,6 +201,10 @@ func (h *subsonicHandler) serveAudioFile(ctx *gin.Context, params url.Values, us
 	defer source.close()
 
 	ctx.Header("Content-Type", source.mime)
+	if attachment {
+		// download saves the file: name it after the stored file.
+		ctx.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(resolveRes.Path)}))
+	}
 	http.ServeContent(ctx.Writer, ctx.Request, "", source.modTime, source.reader)
 }
 
@@ -218,7 +224,7 @@ type mediaSource struct {
 // This is where a future transcoder plugs in: when transcoding is
 // implemented (maxBitRate / format / timeOffset from the request), this
 // function - and only this function - decides which reader serves the bytes.
-func (h *subsonicHandler) selectMediaSource(ctx *gin.Context, resolveRes *music.MusicResolveResponse) (*mediaSource, error) {
+func (h *subsonicHandler) selectMediaSource(ctx *gin.Context, resolveRes *musicapi.MusicResolveResponse) (*mediaSource, error) {
 	client := fileprovider.NewFileProviderClient(resolveRes.ProviderId, h.nc, h.logger)
 	file, err := client.OpenFile(ctx.Request.Context(), resolveRes.Path, os.O_RDONLY, 0)
 	if err != nil {

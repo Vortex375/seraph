@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats-server/v2/server"
@@ -37,7 +38,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"umbasa.net/seraph/api-gateway/auth"
 	"umbasa.net/seraph/logging"
-	"umbasa.net/seraph/music/music"
 	"umbasa.net/seraph/subsonic/spec"
 )
 
@@ -63,7 +63,7 @@ func (a fakeAuth) IsSpaceAdmin(context.Context) bool { return false }
 
 type rig struct {
 	engine *gin.Engine
-	calls  []music.MusicSubsonicRequest
+	calls  []musicapi.MusicSubsonicRequest
 	nc     *nats.Conn
 }
 
@@ -86,17 +86,17 @@ func newRig(t *testing.T, a auth.Auth) *rig {
 	t.Cleanup(nc.Close)
 
 	r := &rig{nc: nc}
-	sub, err := nc.Subscribe(music.MusicSubsonicTopic, func(msg *nats.Msg) {
-		req := music.MusicSubsonicRequest{}
+	sub, err := nc.Subscribe(musicapi.MusicSubsonicTopic, func(msg *nats.Msg) {
+		req := musicapi.MusicSubsonicRequest{}
 		require.NoError(t, json.Unmarshal(msg.Data, &req))
 		r.calls = append(r.calls, req)
 
-		var res music.MusicSubsonicResponse
+		var res musicapi.MusicSubsonicResponse
 		switch req.Method {
 		case "notFound":
-			res = music.MusicSubsonicResponse{Error: &spec.Error{Code: 70, Message: "the requested data was not found"}}
+			res = musicapi.MusicSubsonicResponse{Error: &spec.Error{Code: 70, Message: "the requested data was not found"}}
 		default:
-			res = music.MusicSubsonicResponse{Body: json.RawMessage(`{}`)}
+			res = musicapi.MusicSubsonicResponse{Body: json.RawMessage(`{}`)}
 		}
 		data, err := json.Marshal(&res)
 		require.NoError(t, err)
@@ -105,7 +105,7 @@ func newRig(t *testing.T, a auth.Auth) *rig {
 	require.NoError(t, err)
 	t.Cleanup(func() { sub.Unsubscribe() })
 
-	result := New(Params{Log: logging.New(logging.Params{}), Nc: nc, Auth: a})
+	result := New(Params{Log: logging.New(logging.Params{}), Nc: nc, Auth: a, ApiKeys: newFakeApiKeyStore(nil)})
 	engine := gin.New()
 	result.Handler.Setup(engine, engine.Group("/api"), engine.Group("/public-api"))
 	r.engine = engine

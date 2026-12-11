@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -27,6 +27,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -108,6 +109,10 @@ type MusicProvider struct {
 	nowPlaying nowPlayingStore
 	nowFunc    func() time.Time
 
+	// viewLocks serializes the recomputation of one album or artist view
+	// (views.go).
+	viewLocks viewLocks
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -166,12 +171,12 @@ func (m *MusicProvider) Start() error {
 
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 
-	sub, err := m.nc.QueueSubscribe(MusicFolderCrudTopic, MusicFolderCrudTopic, func(msg *nats.Msg) {
+	sub, err := m.nc.QueueSubscribe(musicapi.MusicFolderCrudTopic, musicapi.MusicFolderCrudTopic, func(msg *nats.Msg) {
 		ctx := messaging.ExtractTraceContext(context.Background(), msg)
 		ctx, span := m.tracer.Start(ctx, "handleMusicFolderCrud")
 		defer span.End()
 
-		req := MusicFolderCrudRequest{}
+		req := musicapi.MusicFolderCrudRequest{}
 		json.Unmarshal(msg.Data, &req)
 
 		resp := m.handleFolderCrud(ctx, &req)
@@ -183,12 +188,12 @@ func (m *MusicProvider) Start() error {
 	}
 	m.crudSub = sub
 
-	subsub, err := m.nc.QueueSubscribe(MusicSubsonicTopic, MusicSubsonicTopic, func(msg *nats.Msg) {
+	subsub, err := m.nc.QueueSubscribe(musicapi.MusicSubsonicTopic, musicapi.MusicSubsonicTopic, func(msg *nats.Msg) {
 		ctx := messaging.ExtractTraceContext(context.Background(), msg)
 		ctx, span := m.tracer.Start(ctx, "handleMusicSubsonic")
 		defer span.End()
 
-		req := MusicSubsonicRequest{}
+		req := musicapi.MusicSubsonicRequest{}
 		json.Unmarshal(msg.Data, &req)
 
 		resp := m.handleSubsonic(ctx, &req)
@@ -200,12 +205,12 @@ func (m *MusicProvider) Start() error {
 	}
 	m.subsub = subsub
 
-	resolveSub, err := m.nc.QueueSubscribe(MusicResolveTopic, MusicResolveTopic, func(msg *nats.Msg) {
+	resolveSub, err := m.nc.QueueSubscribe(musicapi.MusicResolveTopic, musicapi.MusicResolveTopic, func(msg *nats.Msg) {
 		ctx := messaging.ExtractTraceContext(context.Background(), msg)
 		ctx, span := m.tracer.Start(ctx, "handleMusicResolve")
 		defer span.End()
 
-		req := MusicResolveRequest{}
+		req := musicapi.MusicResolveRequest{}
 		json.Unmarshal(msg.Data, &req)
 
 		resp := m.handleResolve(ctx, &req)
@@ -279,7 +284,7 @@ func (m *MusicProvider) Start() error {
 
 	// background tag sweep (tagsweep.go): re-tags every non-deleted track
 	// whose tagVersion is below currentTagVersion (e.g. tracks indexed
-	// before the T011/T012 audio-metadata fields), so extraction
+	// before the newer audio-metadata fields), so extraction
 	// improvements reach tracks already in the read model without user
 	// action. Runs on backfillCtx, tracked by m.wg, like the backfills.
 	m.startTagSweep(backfillCtx)
@@ -289,6 +294,10 @@ func (m *MusicProvider) Start() error {
 	// sweeps lazily as well. Runs on m.ctx, which Stop cancels before
 	// awaiting the wait group.
 	m.startTombstonePurge(m.ctx)
+
+	// a library indexed before the album and artist views existed gets them
+	// built once (views.go)
+	m.rebuildViewsIfEmpty(m.ctx)
 
 	return nil
 }
@@ -344,15 +353,15 @@ func (m *MusicProvider) Stop() error {
 // handleSubsonic executes one Subsonic API call by dispatching to the
 // registered handlers (see subsonic.go). Unregistered and unknown methods
 // report as unsupported.
-func (m *MusicProvider) handleSubsonic(ctx context.Context, req *MusicSubsonicRequest) *MusicSubsonicResponse {
+func (m *MusicProvider) handleSubsonic(ctx context.Context, req *musicapi.MusicSubsonicRequest) *musicapi.MusicSubsonicResponse {
 	return m.dispatchSubsonic(ctx, req.UserId, req.Client, req.Method, toParams(req.Params))
 }
 
 // handleResolve resolves a song, album or artist to the physical file the
-// gateway should serve (T048): purpose "audio" the track's own file,
+// gateway should serve: purpose "audio" the track's own file,
 // purpose "cover" the CoverImage-rule file or kind "none". Every miss is a
 // plain Subsonic error 70 - see resolve.go.
-func (m *MusicProvider) handleResolve(ctx context.Context, req *MusicResolveRequest) *MusicResolveResponse {
+func (m *MusicProvider) handleResolve(ctx context.Context, req *musicapi.MusicResolveRequest) *musicapi.MusicResolveResponse {
 	return m.resolveMusic(ctx, req)
 }
 

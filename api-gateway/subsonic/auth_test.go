@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats-server/v2/server"
@@ -34,7 +35,6 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"umbasa.net/seraph/api-gateway/auth"
 	"umbasa.net/seraph/logging"
-	"umbasa.net/seraph/music/music"
 )
 
 // This file covers the authentication matrix of
@@ -47,15 +47,10 @@ import (
 //	| Authorization Bearer/Basic   |                                                                  |
 //	  or session cookie            | Seraph's existing auth; failure -> 40                       |
 //	| nothing at all               | 10                                                          |
-//
-// plus "getOpenSubsonicExtensions needs no authentication". The tests are
-// written test-first (repo convention): everything except the delegation and
-// extensions rows stays red until T072 implements R7 steps 1-2. Key material
-// is never logged, and no test requires such logging.
 
 // fakeApiKeyStore is an in-memory double for auth.ApiKeyStore whose Lookup
 // reports validity from a fixed key->user map. Revocation semantics live in
-// the real store (T065/T070); at this layer a revoked key is simply a lookup
+// the real store; at this layer a revoked key is simply a lookup
 // miss, which is what both the unknown and revoked variants produce.
 type fakeApiKeyStore struct {
 	users map[string]string
@@ -114,12 +109,12 @@ func newAuthMatrixRig(t *testing.T, a auth.Auth, keyStore auth.ApiKeyStore) *rig
 	t.Cleanup(nc.Close)
 
 	r := &rig{nc: nc}
-	sub, err := nc.Subscribe(music.MusicSubsonicTopic, func(msg *nats.Msg) {
-		req := music.MusicSubsonicRequest{}
+	sub, err := nc.Subscribe(musicapi.MusicSubsonicTopic, func(msg *nats.Msg) {
+		req := musicapi.MusicSubsonicRequest{}
 		require.NoError(t, json.Unmarshal(msg.Data, &req))
 		r.calls = append(r.calls, req)
 
-		data, err := json.Marshal(&music.MusicSubsonicResponse{Body: json.RawMessage(`{}`)})
+		data, err := json.Marshal(&musicapi.MusicSubsonicResponse{Body: json.RawMessage(`{}`)})
 		require.NoError(t, err)
 		require.NoError(t, msg.Respond(data))
 	})
@@ -196,8 +191,26 @@ func TestApiKeyValidRunsAsKeyOwner(t *testing.T) {
 	}
 }
 
+// OpenSubsonic: API key callers must name their client; signed-in Seraph
+// callers may omit c.
+func TestApiKeyCallerWithoutClientIsError10(t *testing.T) {
+	store := newFakeApiKeyStore(map[string]string{testApiKey: testKeyOwner})
+	r := newAuthMatrixRig(t, fakeAuth{userId: testSessionUserId}, store)
+
+	rec := r.do(t, "ping", "v=1.16.1&apiKey="+testApiKey)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env := decodeXML(t, rec.Body.String())
+	require.NotNil(t, env.Error)
+	assert.Equal(t, 10, env.Error.Code)
+	assert.Empty(t, r.calls, "the request is not forwarded")
+
+	rec = r.doWithAuth(t, "ping", "v=1.16.1")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Nil(t, decodeXML(t, rec.Body.String()).Error, "Seraph's own callers may omit c")
+}
+
 // Row 2: unknown or revoked apiKey -> 44. Revocation lives in the key store
-// (T065/T070): a revoked key is a lookup miss here, same as an unknown one.
+// : a revoked key is a lookup miss here, same as an unknown one.
 func TestApiKeyUnknownOrRevokedGivesError44(t *testing.T) {
 	store := newFakeApiKeyStore(map[string]string{"other": testKeyOwner})
 	r := newAuthMatrixRig(t, fakeAuth{fail: true}, store)
@@ -334,10 +347,6 @@ func serveShaped(t *testing.T, r *rig, query string, shape authShape) *httptest.
 	return rec
 }
 
-// Row 6d: no credentials at all -> 10, not 40. Even a Seraph auth that would
-// accept the call cannot rescue it: the client sent no credential-shaped
-// material whatsoever, which the contract maps to the missing-parameter
-// error 10. Red until T072 classifies requests before running the auth chain.
 func TestNoCredentialsGivesError10(t *testing.T) {
 	r := newAuthMatrixRig(t, fakeAuth{userId: testSessionUserId}, newFakeApiKeyStore(map[string]string{testApiKey: testKeyOwner}))
 

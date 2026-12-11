@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -31,7 +31,7 @@ import (
 	"umbasa.net/seraph/subsonic/specid"
 )
 
-// This file implements the Subsonic playlist handlers (tasks.md T047, US3):
+// This file implements the Subsonic playlist handlers:
 // getPlaylists, getPlaylist, createPlaylist, updatePlaylist and
 // deletePlaylist over the playlists collection of migration 000005.
 //
@@ -47,9 +47,9 @@ import (
 // Entries in Playlist.TrackIds whose track is a tombstone, purged, or not
 // visible to the caller are left out of responses but KEPT in the stored
 // list, and come back when the track is revived or access returns (FR-016).
-// The updatePlaylist songIdToAdd/songIdOffset insertions and the
-// songIndexToRemove removals are 0-based positions into the STORED list, not
-// the filtered response list.
+// The updatePlaylist songIndexToRemove indices are 0-based positions in the
+// list the client saw (the visible entries), mapped to stored positions; the
+// songIdOffset insertion position is a 0-based position in the stored list.
 
 // playlistsCollection is the Mongo collection holding the Playlist records
 // (data-model.md; the collection and its {userId, changedAt: -1} index come
@@ -57,16 +57,9 @@ import (
 const playlistsCollection = "playlists"
 
 // Payloads the handlers return: the dispatcher marshals them straight into
-// [MusicSubsonicResponse.Body], and the api-gateway unmarshals the body into
+// [musicapi.MusicSubsonicResponse.Body], and the api-gateway unmarshals the body into
 // [spec.Response], so the json tags below are the wire contract.
-type (
-	playlistPayload struct {
-		Playlist *spec.Playlist `json:"playlist"`
-	}
-	playListsPayload struct {
-		Playlists *spec.Playlists `json:"playlists"`
-	}
-)
+type ()
 
 // subsonicGetPlaylists answers getPlaylists with the caller's playlists,
 // newest change first (the {userId, changedAt: -1} index of migration
@@ -74,7 +67,7 @@ type (
 // the VISIBLE entries only; entries that are tombstoned, purged or not
 // visible stay hidden here but remain stored (FR-016). One batched query
 // resolves every referenced track, whatever the number of playlists.
-func (m *MusicProvider) subsonicGetPlaylists(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
+func (m *MusicProvider) subsonicGetPlaylists(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
 	if sErr := checkSubsonicUsername(p, userId); sErr != nil {
 		return nil, sErr
 	}
@@ -116,13 +109,13 @@ func (m *MusicProvider) subsonicGetPlaylists(ctx context.Context, userId, client
 		list = append(list, resp)
 	}
 
-	return &playListsPayload{Playlists: &spec.Playlists{List: list}}, nil
+	return &spec.Response{Playlists: &spec.Playlists{List: list}}, nil
 }
 
 // subsonicGetPlaylist answers getPlaylist with one of the caller's
 // playlists, including its visible entries in the stored order. An unknown
 // or foreign playlist id is a plain error 70.
-func (m *MusicProvider) subsonicGetPlaylist(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
+func (m *MusicProvider) subsonicGetPlaylist(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
 	if sErr := checkSubsonicUsername(p, userId); sErr != nil {
 		return nil, sErr
 	}
@@ -145,13 +138,14 @@ func (m *MusicProvider) subsonicGetPlaylist(ctx context.Context, userId, client 
 // the ordered initial TrackIds after passing the visibility rule (a missing
 // or invisible song is a plain error 70), and "comment" is optional. The new
 // Playlist is returned complete, entries included.
-func (m *MusicProvider) subsonicCreatePlaylist(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
+func (m *MusicProvider) subsonicCreatePlaylist(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
 	if sErr := checkSubsonicUsername(p, userId); sErr != nil {
 		return nil, sErr
 	}
 
+	_, replacing := p["playlistId"]
 	name := p.GetOr("name", "")
-	if name == "" {
+	if name == "" && !replacing {
 		return nil, subsonicMissingParam("name")
 	}
 
@@ -162,6 +156,34 @@ func (m *MusicProvider) subsonicCreatePlaylist(ctx context.Context, userId, clie
 
 	if sErr := m.requireVisibleSongs(ctx, userId, trackIds); sErr != nil {
 		return nil, sErr
+	}
+
+	if replacing {
+		// createPlaylist with a playlistId replaces the songs of that
+		// playlist (and renames it when a name is given).
+		plId, sErr := playlistIDParam(p)
+		if sErr != nil {
+			return nil, sErr
+		}
+		pl, sErr := m.ownedPlaylist(ctx, userId, plId)
+		if sErr != nil {
+			return nil, sErr
+		}
+		set := bson.M{"trackIds": trackIds, "changedAt": time.Now().UnixMilli()}
+		if name != "" {
+			set["name"] = name
+		}
+		if _, err := m.db.Collection(playlistsCollection).UpdateOne(ctx,
+			bson.M{"_id": pl.Id, "userId": userId}, bson.M{"$set": set}); err != nil {
+			m.log.Error("while replacing playlist songs", "error", err, "userId", userId, "playlistId", pl.Id.Hex())
+			return nil, subsonicInternal()
+		}
+		pl.TrackIds = trackIds
+		pl.ChangedAt = set["changedAt"].(int64)
+		if name != "" {
+			pl.Name = name
+		}
+		return m.playlistPayloadFor(ctx, userId, pl)
 	}
 
 	now := time.Now().UnixMilli()
@@ -190,7 +212,7 @@ func (m *MusicProvider) subsonicCreatePlaylist(ctx context.Context, userId, clie
 // passing the visibility rule. "name" and "comment" are updated when present
 // - a present-but-empty name is error 10. changedAt is stamped on every
 // successful update; the updated playlist is returned complete.
-func (m *MusicProvider) subsonicUpdatePlaylist(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
+func (m *MusicProvider) subsonicUpdatePlaylist(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
 	if sErr := checkSubsonicUsername(p, userId); sErr != nil {
 		return nil, sErr
 	}
@@ -219,14 +241,36 @@ func (m *MusicProvider) subsonicUpdatePlaylist(ctx context.Context, userId, clie
 
 	trackIds := pl.TrackIds
 
-	// Removals first, so the indices refer to the stored list as it was
-	// before this call; insertion positions then apply to the list after
-	// removals.
-	remove, sErr := indexRemovals(p, len(trackIds))
+	// Removal indices are positions in the list the client saw: the visible
+	// entries. They map to stored positions here, so hidden entries (kept in
+	// the stored list, FR-016) never shift what the client meant. Removals
+	// apply first; insertion positions then apply to the list after them.
+	removeVisible, sErr := indexRemovals(p)
 	if sErr != nil {
 		return nil, sErr
 	}
-	if len(remove) > 0 {
+	if len(removeVisible) > 0 {
+		_, filter, err := m.visibleBrowse(ctx, userId)
+		if err != nil {
+			m.log.Error("while updating playlist", "error", err, "userId", userId)
+			return nil, subsonicInternal()
+		}
+		visible := m.visibleTracksByIDs(ctx, filter, trackIds)
+		remove := make(map[int]bool, len(removeVisible))
+		seen := 0
+		for stored, id := range trackIds {
+			if _, ok := visible[id]; !ok {
+				continue
+			}
+			if removeVisible[seen] {
+				remove[stored] = true
+				delete(removeVisible, seen)
+			}
+			seen++
+		}
+		if len(removeVisible) > 0 {
+			return nil, &spec.Error{Code: 10, Message: "required parameter is out of range: songIndexToRemove"}
+		}
 		kept := make([]string, 0, len(trackIds))
 		for i, id := range trackIds {
 			if !remove[i] {
@@ -288,7 +332,7 @@ func (m *MusicProvider) subsonicUpdatePlaylist(ctx context.Context, userId, clie
 // subsonicDeletePlaylist answers deletePlaylist by removing the caller's
 // playlist. An unknown or foreign playlist id is a plain error 70 - both
 // before and after the deletion, so a deleted playlist cannot be probed.
-func (m *MusicProvider) subsonicDeletePlaylist(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
+func (m *MusicProvider) subsonicDeletePlaylist(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
 	if sErr := checkSubsonicUsername(p, userId); sErr != nil {
 		return nil, sErr
 	}
@@ -309,14 +353,14 @@ func (m *MusicProvider) subsonicDeletePlaylist(ctx context.Context, userId, clie
 	}
 
 	// Like ping: clients only check that the call succeeded.
-	return struct{}{}, nil
+	return &spec.Response{}, nil
 }
 
 // ---------------------------------------------------------------------------
 // helpers
 
 // playlistIDParam parses the playlist id parameter: "playlistId" (the name
-// the T042 tests and the api-gateway conformance suite use for
+// the annotation tests and the api-gateway conformance suite use for
 // updatePlaylist) with "id" tolerated for the single-playlist methods. A
 // missing id is error 10; a malformed one is the plain error 70, exactly like
 // the track ids of bookmarks.go.
@@ -402,9 +446,9 @@ func (m *MusicProvider) requireVisibleSongs(ctx context.Context, userId string, 
 }
 
 // indexRemovals collects the removal indices of updatePlaylist from the
-// "songIndexToRemove" and "index" parameters into a set; an index outside
-// the stored list is error 10 rather than a silent no-op.
-func indexRemovals(p params.Params, storedLen int) (map[int]bool, *spec.Error) {
+// "songIndexToRemove" and "index" parameters into a set of positions in the
+// visible list; a negative index is error 10.
+func indexRemovals(p params.Params) (map[int]bool, *spec.Error) {
 	remove := make(map[int]bool)
 	for _, key := range []string{"songIndexToRemove", "index"} {
 		vals, err := p.GetIntList(key)
@@ -415,7 +459,7 @@ func indexRemovals(p params.Params, storedLen int) (map[int]bool, *spec.Error) {
 			return nil, subsonicMissingParam(key)
 		}
 		for _, idx := range vals {
-			if idx < 0 || idx >= storedLen {
+			if idx < 0 {
 				return nil, &spec.Error{Code: 10, Message: "required parameter is out of range: " + key}
 			}
 			remove[idx] = true
@@ -426,7 +470,7 @@ func indexRemovals(p params.Params, storedLen int) (map[int]bool, *spec.Error) {
 
 // playlistPayloadFor resolves one playlist's entries under the caller's
 // freshly resolved visibility rule and wraps the response payload.
-func (m *MusicProvider) playlistPayloadFor(ctx context.Context, userId string, pl *Playlist) (*playlistPayload, *spec.Error) {
+func (m *MusicProvider) playlistPayloadFor(ctx context.Context, userId string, pl *Playlist) (*spec.Response, *spec.Error) {
 	folders, filter, err := m.visibleBrowse(ctx, userId)
 	if err != nil {
 		m.log.Error("while reading playlist", "error", err, "userId", userId, "playlistId", pl.Id.Hex())
@@ -438,7 +482,7 @@ func (m *MusicProvider) playlistPayloadFor(ctx context.Context, userId string, p
 	if sErr != nil {
 		return nil, sErr
 	}
-	return &playlistPayload{Playlist: resp}, nil
+	return &spec.Response{Playlist: resp}, nil
 }
 
 // playlistResponse builds the Subsonic playlist payload for pl from the

@@ -81,7 +81,12 @@ purged, and their annotations dropped from listings.
 **Rationale**: Seraph has no move event. A WebDAV MOVE reaches the File Index as a remove plus a create
 with a new `fileId`. The File Index's `imoHash` isn't carried on events or list entries, and adding it
 to both contracts is more change than matching on size plus tags, which the service already has. The 7-day
-window covers moves done in two steps (copy, then delete).
+window covers moves done as delete, then create. A move done as create, then delete (a copy that is then
+removed, or two ingest workers racing) has no tombstone to revive when the create arrives, so the identity
+moves at the second event instead: a delete finds a live track with the same fingerprint created in the last
+10 minutes and re-points the old track's annotations, playlist and queue entries and bookmarks at it, and a
+create finds a recent tombstone and does the same. Ingest events only ever act on the live document at a
+path, never on a tombstone parked there.
 
 **Alternatives considered**: *Id = hash of path.* Rejected: it breaks on every move, which FR-016
 forbids. *Carry `imoHash` on `FileChangedEvent`.* Rejected for now: it's an Avro schema change across
@@ -92,18 +97,19 @@ mismatches.
 
 **Decision**: Tracks are stored once per physical file, as gallery photos are. Each track carries a
 deterministic `albumId` (hash of normalized album artist, falling back to artist, plus album name) and
-`artistId` (hash of normalized album artist). There are no album or artist collections. For each
+`artistId` (hash of the same artist key, see data-model.md). Derived `albums` and `artists` collections,
+maintained on ingest, carry the sort keys, genres and the directories their tracks live in. For each
 request, the service resolves the user's Music Folders to physical prefixes (fresh, as
-`resolveFoldersForUser` does) and runs an aggregation over tracks under those prefixes. Indexes:
-`(providerId, path)`, `(albumId)`, `(artistId)`, `(genre)`, `(year)`, plus a normalized `search` field.
+`resolveFoldersForUser` does), pages ids from the views under those prefixes, and aggregates counts from
+the tracks of just those ids. Search matches anchored word prefixes on a multikey `searchTokens` index.
 
-**Rationale**: Users' folder sets differ, so any materialized album list would be per user and would
-have to be rebuilt on every folder add or remove and every Space change. For Seraph's home scale (one to a
-few users, tens of thousands of tracks), an indexed aggregation is fast enough, with nothing to keep
-consistent. `// ponytail: per-request aggregation; materialize a per-user projection if the scaling
-benchmark shows page cost growing with library size (SC-005).`
+**Rationale**: Users' folder sets differ, so a per-user list would have to be rebuilt on every folder add
+or remove and every Space change. The views are global and keep only the `(providerId, dir)` locations of
+their tracks, so the per-user filter is a range on them, and the cost of a page follows the page size
+rather than the library (measured in `.scratch/001-subsonic-music-library/scaling-rerun.md`, SC-005).
+The per-request aggregation this replaced grew with the track count.
 
-**Alternatives considered**: *Per-user materialized library.* Deferred, as above. *Album identity by
+**Alternatives considered**: *Per-user materialized library.* Rejected, as above. *Album identity by
 folder.* Rejected: the spec requires one album across two folders.
 
 ## R6. Folder browsing ids

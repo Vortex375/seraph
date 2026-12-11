@@ -1,6 +1,6 @@
 //go:build scaling
 
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -18,12 +18,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with Seraph.  If not, see <http://www.gnu.org/licenses/>.
 
-// Opt-in scaling benchmark (WP-078, SC-001/SC-002/SC-004/SC-005). Gated
-// behind the "scaling" build tag so it never runs in the default
-// `go test ./...`: run it with `go test -tags scaling -v ./music/...` on a
-// machine with Docker (the integration environment brings up an embedded
-// NATS and a mongo:8 testcontainer). 100k-track runs take a while; every
-// measured value is logged with the t.Log prefix "SCALING".
 package music_test
 
 import (
@@ -34,9 +28,9 @@ import (
 	"path"
 	"regexp"
 	"sort"
-	"strings"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
@@ -63,6 +57,10 @@ const (
 	scalingProviderId   = "physical-music"
 	scalingRoot         = "/mounted/music"
 	scalingInsertChunks = 5_000
+
+	// scalingSubUser has a Music Folder on one artist's subtree only
+	// (about 1.5k of the 100k tracks).
+	scalingSubUser = "subfolder-user"
 )
 
 // scalingSearchQuery matches exactly one seeded album (~10 tracks) whatever
@@ -134,7 +132,7 @@ func scalingTrackDoc(i int) music.Track {
 		AlbumId:      albumId,
 		ArtistId:     artistId,
 		Fingerprint:  fmt.Sprintf("%040x", int64(i)+1),
-		Search:       strings.ToLower(title + " " + artist + " " + album + " " + artist),
+		SearchTokens: music.SearchTokensFor(title, artist, album, artist),
 		CreatedAt:    base + int64(i)*1000,
 		TagVersion:   1,
 		TagError:     "",
@@ -153,6 +151,10 @@ func bulkSeedScalingTracks(t *testing.T, db *mongo.Database, from, to int) time.
 
 	_, err := db.Collection("tracks").DeleteMany(context.Background(), bson.M{"providerId": scalingProviderId})
 	require.NoError(t, err)
+	for _, name := range []string{"albums", "artists"} {
+		_, err = db.Collection(name).DeleteMany(context.Background(), bson.M{})
+		require.NoError(t, err)
+	}
 
 	start := time.Now()
 	for batchStart := from; batchStart < to; batchStart += scalingInsertChunks {
@@ -164,6 +166,9 @@ func bulkSeedScalingTracks(t *testing.T, db *mongo.Database, from, to int) time.
 		_, err := db.Collection("tracks").InsertMany(context.Background(), docs)
 		require.NoError(t, err)
 	}
+	// The album and artist views are derived from the tracks; build them the
+	// way the service's start-up rebuild does.
+	require.NoError(t, music.RebuildViews(context.Background(), db))
 	return time.Since(start)
 }
 
@@ -357,10 +362,16 @@ func measureMedianLatency(t *testing.T, name string, budget time.Duration, maxIt
 func TestScalingPageCostFlatAndIndexed(t *testing.T) {
 	requireIntegration(t)
 
-	nc, db := startIngestProvider(t, accessibleMusic(), musicFolderSeed{
+	accessible := accessibleMusic()
+	accessible[scalingSubUser] = []string{"music"}
+	nc, db := startIngestProvider(t, accessible, musicFolderSeed{
 		userId:          scalingUser,
 		spaceProviderId: "music",
 		path:            "/",
+	}, musicFolderSeed{
+		userId:          scalingSubUser,
+		spaceProviderId: "music",
+		path:            "/artist000",
 	})
 
 	// The seeded Music Folder's ObjectID hex is the folder half of every
@@ -368,13 +379,15 @@ func TestScalingPageCostFlatAndIndexed(t *testing.T) {
 	var folderDoc struct {
 		ID bson.ObjectID `bson:"_id"`
 	}
-	require.NoError(t, db.Collection("musicFolders").FindOne(context.Background(), bson.M{}).Decode(&folderDoc))
+	require.NoError(t, db.Collection("musicFolders").FindOne(context.Background(), bson.M{"userId": scalingUser}).Decode(&folderDoc))
 	folderHex := folderDoc.ID.Hex()
 
 	// Constant targets across sizes: the queried album always exists.
 	const probeAlbum = 42
 	probeDirRel := fmt.Sprintf("artist%03d/album%06d", (probeAlbum/10)%64, probeAlbum)
 	dirID, err := specid.NewDirectoryID(folderHex, probeDirRel)
+	require.NoError(t, err)
+	rootID, err := specid.NewDirectoryID(folderHex, "")
 	require.NoError(t, err)
 
 	type result struct {
@@ -420,6 +433,20 @@ func TestScalingPageCostFlatAndIndexed(t *testing.T) {
 				require.Nil(t, res.Error, "getMusicDirectory failed")
 			}))
 
+		record("getMusicDirectory(root)", measureMedianLatency(t, fmt.Sprintf("getMusicDirectory(root)@%d", size),
+			2*time.Second, 5, func() {
+				res := subsonicCall(t, nc, scalingUser, "getMusicDirectory", map[string][]string{
+					"id": {rootID.String()},
+				})
+				require.Nil(t, res.Error, "getMusicDirectory(root) failed")
+			}))
+
+		record("getIndexes", measureMedianLatency(t, fmt.Sprintf("getIndexes@%d", size),
+			2*time.Second, 5, func() {
+				res := subsonicCall(t, nc, scalingUser, "getIndexes", map[string][]string{})
+				require.Nil(t, res.Error, "getIndexes failed")
+			}))
+
 		record("search3", measureMedianLatency(t, fmt.Sprintf("search3@%d", size),
 			2*time.Second, 5, func() {
 				res := subsonicCall(t, nc, scalingUser, "search3", map[string][]string{
@@ -446,7 +473,7 @@ func TestScalingPageCostFlatAndIndexed(t *testing.T) {
 
 		record("resolve(audio)", measureMedianLatency(t, fmt.Sprintf("resolve(audio)@%d", size),
 			2*time.Second, 5, func() {
-				res := resolveCall(t, nc, scalingUser, songID, music.MusicResolvePurposeAudio)
+				res := resolveCall(t, nc, scalingUser, songID, musicapi.MusicResolvePurposeAudio)
 				require.Nil(t, res.Error, "resolve failed")
 			}))
 	}
@@ -455,13 +482,36 @@ func TestScalingPageCostFlatAndIndexed(t *testing.T) {
 		queries(size)
 	}
 
+	// ---- a folder that is a small subtree of a big provider ------------
+	// The albums/artists views are indexed by provider, so a user whose
+	// folder covers one artist's directory must not pay for the whole
+	// provider (data is still the 100k library here).
+	for _, c := range []struct {
+		method string
+		params map[string][]string
+	}{
+		{"getAlbumList2", map[string][]string{"type": {"newest"}, "size": {"20"}}},
+		{"getAlbumList2", map[string][]string{"type": {"alphabeticalByName"}, "size": {"20"}}},
+		{"getArtists", map[string][]string{"size": {"20"}}},
+	} {
+		name := c.method + "(subfolder)"
+		if t, ok := c.params["type"]; ok {
+			name = c.method + "(subfolder," + t[0] + ")"
+		}
+		m := measureMedianLatency(t, name+"@100000", 2*time.Second, 5, func() {
+			res := subsonicCall(t, nc, scalingSubUser, c.method, c.params)
+			require.Nil(t, res.Error, "%s failed", name)
+		})
+		t.Logf("SCALING subfolder %s: %v", name, m.Round(time.Microsecond))
+	}
+
 	// ---- verdicts -------------------------------------------------------
 	// Regression guard: no query may degrade superlinearly. Each step grows
 	// the data 10x; allow up to 100x latency growth per step (generous: a
 	// perfectly linear full-library aggregation already grows 10x per step,
 	// and the guard only catches pathological blowup like O(n^2)).
 	guardStepGrowth := 100.0
-	for _, name := range []string{"getAlbumList2", "getArtists", "getMusicDirectory", "search3"} {
+	for _, name := range []string{"getAlbumList2", "getArtists", "getMusicDirectory", "getMusicDirectory(root)", "getIndexes", "search3"} {
 		values := medians[name]
 		require.Len(t, values, len(scalingSizes), "missing measurements for %s", name)
 		g1 := values[1].Seconds() / math.Max(values[0].Seconds(), 1e-6)
@@ -475,7 +525,7 @@ func TestScalingPageCostFlatAndIndexed(t *testing.T) {
 	// R5 verdict input: whether page cost grew materially (>=10x) from 1k to
 	// 100k for any of the four queries. Logged, not asserted - the follow-up
 	// decision belongs to the work-package review, not to this benchmark.
-	for _, name := range []string{"getAlbumList2", "getArtists", "getMusicDirectory", "search3"} {
+	for _, name := range []string{"getAlbumList2", "getArtists", "getMusicDirectory", "getMusicDirectory(root)", "getIndexes", "search3"} {
 		values := medians[name]
 		growth := values[2].Seconds() / math.Max(values[0].Seconds(), 1e-6)
 		verdict := "flat"
@@ -594,74 +644,67 @@ func scalingRequireIndexed(t *testing.T, db *mongo.Database, label string, size 
 	}
 }
 
-// scalingAssertExplainPlans verifies the data-access leaves of the four
-// query paths at the given library size (pattern:
-// file-indexer/fileindexer/list_integration_test.go):
+// scalingAssertExplainPlans verifies the data-access leaves of the query
+// paths at the given library size (pattern:
+// file-indexer/fileindexer/list_integration_test.go). Every leaf must be an
+// index scan; the album/artist list paths run on the derived views, so they
+// are explained there.
 //
-//   - getMusicDirectory: Find with the visibility filter composed with
-//     library.go's directorySubtreeFilter ($or of the dir equality and the
-//     dir prefix range), sorted by _id. Bounded by construction on
-//     (providerId, dir) -> IXSCAN tracks_providerId_dir_idx.
-//   - search3 (song group): Find with the visibility filter plus the
-//     unanchored regex on search, sorted by _id. The stable _id ordering
-//     drives an _id_ index scan with the regex as residual filter -> IXSCAN
-//     _id_.
-//   - getAlbumList2 / getArtists / search3's album+artist groups: the
-//     aggregations' whole collection access is their leading $match stage;
-//     the later $group/$sort stages operate over the matched set and cannot
-//     change which index $match rides, so explaining the $match prefix
-//     explains the data access. The visibility-only match rides
-//     tracks_providerId_dir_idx; the regex-augmented search-group match
-//     stays an index scan but its chosen index moves with collection stats.
-//
-// (The albumId/artistId indexes are not on any of these four paths - they
-// serve the id-keyed getAlbum/getArtist lookups - so they are not asserted
-// here.)
+//   - getMusicDirectory: the skip-scan step (one child lookup on the
+//     {providerId, dir} range) and the direct-children Find on dir equality.
+//   - album list: the views Find with the folder filter, sorted and limited.
+//   - search3 songs: the token filter on tracks.
 func scalingAssertExplainPlans(t *testing.T, db *mongo.Database, size int) {
 	t.Helper()
 
 	visible := scalingVisibleFilter()
 
-	// getMusicDirectory: visibility + directory subtree predicate.
-	dirFilter := bson.M{"$and": bson.A{
-		visible,
-		bson.M{"providerId": scalingProviderId},
-		bson.M{"$or": bson.A{
-			bson.M{"dir": scalingTrackDir(0)},
-			bson.M{"dir": bson.M{"$gte": scalingTrackDir(0) + "/", "$lt": scalingTrackDir(0) + "0"}},
-		}},
-	}}
-	scalingRequireIndexed(t, db, "getMusicDirectory", size, bson.D{
+	scalingRequireIndexed(t, db, "getMusicDirectory(child skip-scan)", size, bson.D{
 		{Key: "find", Value: "tracks"},
-		{Key: "filter", Value: dirFilter},
+		{Key: "filter", Value: bson.M{
+			"providerId": scalingProviderId,
+			"dir":        bson.M{"$gte": scalingRoot + "/", "$lt": scalingRoot + "0"},
+			"deleted":    bson.M{"$ne": true},
+			"tagError":   bson.M{"$in": bson.A{"", nil}},
+		}},
+		{Key: "sort", Value: bson.M{"dir": 1}},
+		{Key: "limit", Value: 1},
+	}, "tracks_providerId_dir_idx")
+
+	scalingRequireIndexed(t, db, "getMusicDirectory(direct tracks)", size, bson.D{
+		{Key: "find", Value: "tracks"},
+		{Key: "filter", Value: bson.M{"$and": bson.A{visible, bson.M{"providerId": scalingProviderId, "dir": scalingTrackDir(0)}}}},
 		{Key: "sort", Value: bson.M{"_id": 1}},
 	}, "tracks_providerId_dir_idx")
 
-	// search3 song group: visibility + unanchored regex on search.
-	searchRegex := bson.M{"search": bson.M{"$regex": regexp.QuoteMeta(strings.ToLower(scalingSearchQuery))}}
-	searchFilter := bson.M{"$and": bson.A{visible, searchRegex}}
+	viewFilter := bson.M{"locations.providerId": scalingProviderId}
+	scalingRequireIndexed(t, db, "getAlbumList2(albums view, newest)", size, bson.D{
+		{Key: "find", Value: "albums"},
+		{Key: "filter", Value: viewFilter},
+		{Key: "sort", Value: bson.D{{Key: "createdAt", Value: -1}, {Key: "_id", Value: 1}}},
+		{Key: "limit", Value: 20},
+	}, "albums_provider_createdAt_idx")
+	scalingRequireIndexed(t, db, "getArtists(artists view)", size, bson.D{
+		{Key: "find", Value: "artists"},
+		{Key: "filter", Value: viewFilter},
+		{Key: "sort", Value: bson.D{{Key: "sortName", Value: 1}, {Key: "_id", Value: 1}}},
+		{Key: "limit", Value: 20},
+	}, "artists_provider_sortName_idx")
+
+	var and bson.A
+	for _, tok := range music.SearchTokensFor(scalingSearchQuery, "", "", "") {
+		and = append(and, bson.M{"searchTokens": bson.M{"$regex": "^" + regexp.QuoteMeta(tok)}})
+	}
 	scalingRequireIndexed(t, db, "search3(songs)", size, bson.D{
 		{Key: "find", Value: "tracks"},
-		{Key: "filter", Value: searchFilter},
+		{Key: "filter", Value: bson.M{"$and": append(bson.A{visible}, and...)}},
 		{Key: "sort", Value: bson.M{"_id": 1}},
-	}, "_id_")
-
-	// getAlbumList2 / getArtists share the visibility-only $match prefix;
-	// it is the whole collection access of both aggregations.
-	scalingRequireIndexed(t, db, "getAlbumList2+getArtists($match)", size, bson.D{
-		{Key: "aggregate", Value: "tracks"},
-		{Key: "pipeline", Value: bson.A{bson.M{"$match": visible}}},
-		{Key: "cursor", Value: bson.M{}},
-	}, "tracks_providerId_dir_idx")
-
-	// search3's album/artist groups use the same $match plus the search
-	// regex. Which index the planner picks here moves with collection stats
-	// (observed: tracks_providerId_dir_idx below 100k, tracks_deleted_deletedAt_idx
-	// at 100k); what must hold at every size is that the data access stays an
-	// index scan - never a collection scan - so no single index name is pinned.
-	scalingRequireIndexed(t, db, "search3(groups $match)", size, bson.D{
-		{Key: "aggregate", Value: "tracks"},
-		{Key: "pipeline", Value: bson.A{bson.M{"$match": searchFilter}}},
-		{Key: "cursor", Value: bson.M{}},
+		{Key: "limit", Value: 20},
+	})
+	scalingRequireIndexed(t, db, "search3(albums view)", size, bson.D{
+		{Key: "find", Value: "albums"},
+		{Key: "filter", Value: bson.M{"$and": append(bson.A{viewFilter}, and...)}},
+		{Key: "sort", Value: bson.D{{Key: "sortName", Value: 1}, {Key: "_id", Value: 1}}},
+		{Key: "limit", Value: 20},
 	})
 }

@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -118,7 +118,7 @@ type TrackPrototype struct {
 	AlbumId      entities.Definable[string]        `bson:"albumId" json:"albumId"`
 	ArtistId     entities.Definable[string]        `bson:"artistId" json:"artistId"`
 	Fingerprint  entities.Definable[string]        `bson:"fingerprint" json:"-"`
-	Search       entities.Definable[string]        `bson:"search" json:"-"`
+	SearchTokens entities.Definable[[]string]      `bson:"searchTokens" json:"-"`
 	CreatedAt    entities.Definable[int64]         `bson:"createdAt" json:"createdAt"`
 	TagVersion   entities.Definable[int]           `bson:"tagVersion" json:"-"`
 	TagError     entities.Definable[string]        `bson:"tagError" json:"-"`
@@ -176,10 +176,11 @@ type Track struct {
 	// HasPicture is true when the file carries embedded cover art
 	HasPicture bool `bson:"hasPicture" json:"hasPicture"`
 
-	// AlbumId is "al-" + hex(sha1(norm(albumArtist + artist) + "\x00" +
-	// norm(album)))[:20]; ArtistId is "ar-" + hex(sha1(norm(albumArtist +
-	// artist)))[:20]. Compilations use "Various Artists" for the artist.
-	// The ids are derived from tags, so re-indexing recomputes them.
+	// AlbumId is "al-" + hex(sha1(key + "\x00" + norm(album)))[:20];
+	// ArtistId is "ar-" + hex(sha1(key))[:20], where key is the normalized
+	// album artist, falling back to the artist, and "Various Artists" for
+	// compilations (see artistKey). The ids are derived from tags, so
+	// re-indexing recomputes them.
 	AlbumId  string `bson:"albumId" json:"albumId"`
 	ArtistId string `bson:"artistId" json:"artistId"`
 
@@ -188,9 +189,9 @@ type Track struct {
 	// tombstone/revive logic can link old and new locations.
 	Fingerprint string `bson:"fingerprint" json:"-"`
 
-	// Search is the normalized "title artist album albumArtist" string used
-	// by search3.
-	Search string `bson:"search" json:"-"`
+	// SearchTokens are the normalized words of title, artist, album and
+	// album artist that search matches by prefix (multikey-indexed).
+	SearchTokens []string `bson:"searchTokens" json:"-"`
 
 	// CreatedAt is the time the track was first indexed, in milliseconds
 	// since the Unix epoch (getAlbumList?type=newest).

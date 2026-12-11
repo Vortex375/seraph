@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -56,18 +56,6 @@ import (
 // can only upsert what the File Index already contains, while a rescan can
 // discover what the File Index does NOT yet contain and, as a side effect of
 // walking it, gets the File Index itself caught up too.
-//
-// There is no rescanUpsert: unlike backfill, this file writes NOTHING
-// directly into the tracks collection for an unchanged file. The write path
-// stays singular - the ingest consumer's upsert, triggered by the
-// FileChangedEvent this walk causes the file-indexer to publish - so RESCAN
-// inherits every property already proven about that path for free, rather
-// than re-deriving them for a second write path. An already-up-to-date
-// folder therefore changes nothing and produces no duplicates: every file's
-// FileInfoEvent lands on file-indexer's existing (providerId, path)
-// document, ModTime/Size/Mode compare equal, no FileChangedEvent is
-// published, and nothing downstream ever sees this folder's rescan happened
-// at all.
 //
 // The one thing the walk does fix directly here is the other direction:
 // tombstoneMissing tombstones live Tracks whose files vanished from disk

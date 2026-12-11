@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -18,35 +18,16 @@
 
 package music_test
 
-// Library aggregation integration tests (tasks.md T041, spec 001 US3):
+// Library aggregation integration tests:
 // getArtists, getArtist, getAlbum and getGenres group visible tracks by
 // albumId/artistId (data-model.md "Derived views"), every getAlbumList2 type
 // from contracts/subsonic-api.md returns the right order and honours
 // musicFolderId, search3 returns artist/album/song results, and untagged
 // tracks group under "Unknown Artist" / "Unknown Album" (spec.md Edge
 // Cases).
-//
-// These tests are written first and must fail red against the current code:
-// the dispatcher reports getArtists/getArtist/getAlbum/getGenres/
-// getAlbumList2/search3 as unsupported (error 0, "<method> is not supported
-// by Seraph"), so every call fails its assertions cleanly - no panics - and
-// they must pass unchanged once the T045 aggregations in library.go land.
-//
-// Track seeding goes straight into Mongo (the assumption of T029, reused
-// here): the ingest consumer (T033) and the tag/id computation (T032) are
-// not implemented yet either, and driving the library aggregations through
-// the ingest pipeline would couple these tests to two more pieces of
-// incomplete work. The albumId/artistId of each seeded Track are computed
-// by libraryTrackIds below, exactly as data-model.md defines them, so the
-// grouping under test is the real one once T045 groups by the stored ids.
-// Annotation documents (stars, ratings, play counts, last played) are
-// inserted directly too, for the same reason: the annotation handlers (T046)
-// are a separate work package.
 
 import (
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"path"
 	"strings"
@@ -100,34 +81,10 @@ type libraryTrack struct {
 	artistId string
 }
 
-// libraryNorm mirrors data-model.md's norm(): lower-case, trimmed, inner
-// whitespace collapsed. (NFKC is a no-op for the ASCII tag values the tests
-// seed, so the helper keeps the id computation dependency-free.)
-func libraryNorm(s string) string {
-	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
-}
-
-// libraryTrackIds computes the albumId/artistId pair data-model.md defines:
-// albumId is "al-" + hex(sha1(norm(albumArtist‖artist) + "\x00" +
-// norm(album)))[:20], artistId is "ar-" + hex(sha1(norm(albumArtist‖
-// artist)))[:20]; compilations use "Various Artists" for the artist. It is
-// the same formula T032 computes at ingest time, so the ids the tests seed
-// are the ids the real pipeline will store.
+// libraryTrackIds computes the albumId/artistId pair of the real ingest
+// pipeline for the seeded tags.
 func libraryTrackIds(albumArtist, artist, album string, compilation bool) (albumId, artistId string) {
-	if albumArtist == "" {
-		albumArtist = artist
-	}
-	if compilation {
-		artist = "Various Artists"
-	}
-	artistInput := libraryNorm(albumArtist) + "\x00" + libraryNorm(artist)
-	artistHash := sha1.Sum([]byte(artistInput))
-	artistId = "ar-" + hex.EncodeToString(artistHash[:])[:20]
-
-	albumHash := sha1.Sum([]byte(artistInput + "\x00" + libraryNorm(album)))
-	albumId = "al-" + hex.EncodeToString(albumHash[:])[:20]
-
-	return albumId, artistId
+	return music.AlbumIdFor(albumArtist, artist, album, compilation), music.ArtistIdFor(albumArtist, artist, compilation)
 }
 
 // seedLibraryTrack inserts a live, tag-clean Track document under
@@ -174,19 +131,16 @@ func seedLibraryTrack(t *testing.T, db *mongo.Database, providerId, physicalPath
 		Compilation:  s.compilation,
 		AlbumId:      albumId,
 		ArtistId:     artistId,
-		Search:       strings.ToLower(title + " " + s.artist + " " + s.album + " " + albumArtist),
+		SearchTokens: music.SearchTokensFor(title, s.artist, s.album, albumArtist),
 		CreatedAt:    createdAt,
 	}
 	_, err := db.Collection("tracks").InsertOne(context.Background(), track)
 	require.NoError(t, err)
+	require.NoError(t, music.RebuildViews(context.Background(), db))
 
 	return libraryTrack{songId: track.Id, albumId: albumId, artistId: artistId}
 }
 
-// seedLibraryAnnotation inserts an Annotation document directly (the
-// annotation handlers, T046, are not implemented yet): stars, rating, play
-// count and last played for (userId, itemId). starredAt of 0 means "not
-// starred"; the zero timestamps mean "never".
 func seedLibraryAnnotation(t *testing.T, db *mongo.Database, userId, itemId string, starredAt int64, rating, playCount int, lastPlayedAt int64) {
 	t.Helper()
 
@@ -207,7 +161,7 @@ func seedLibraryAnnotation(t *testing.T, db *mongo.Database, userId, itemId stri
 // startLibraryProvider brings up the music provider for a library test: it
 // wipes the read model (tracks, folders, cover images AND annotations - the
 // starred/frequent/recent/highest types read annotations), seeds the given
-// Music Folders directly into Mongo (folder CRUD, T031, is not implemented
+// Music Folders directly into Mongo (folder CRUD is not implemented
 // yet), installs the stub Space resolver and only then starts the provider.
 // It returns the connection, the database and the ObjectIDs of the seeded
 // Music Folder documents - the musicFolderId values the getAlbumList2
@@ -264,11 +218,6 @@ func libraryParams(kv ...string) map[string][]string {
 	return p
 }
 
-// libraryCall runs one Subsonic method and decodes its payload into the
-// shared spec response. While the handler is unimplemented (the red state
-// of this work package) the dispatcher answers "<method> is not supported
-// by Seraph"; the FailNow below makes that failure carry the method name
-// instead of panicking on the nil error.
 func libraryCall(t *testing.T, nc *nats.Conn, userId, method string, params map[string][]string) spec.Response {
 	t.Helper()
 
@@ -277,7 +226,7 @@ func libraryCall(t *testing.T, nc *nats.Conn, userId, method string, params map[
 
 	if res.Error != nil {
 		require.FailNowf(t, "unexpected Subsonic error",
-			"%s must be implemented (T045), got error %d: %s",
+			"%s must be implemented, got error %d: %s",
 			method, res.Error.Code, res.Error.Message)
 	}
 
@@ -418,9 +367,13 @@ func seedLibraryAlbumSet(t *testing.T, db *mongo.Database, root string) libraryA
 		}),
 	}
 
-	seedLibraryAnnotation(t, db, "pino", set.apple.albumId, 0, 5, 1, libraryBaseMs+1000)
-	seedLibraryAnnotation(t, db, "pino", set.banana.albumId, libraryStarredAtMs(), 3, 10, libraryBaseMs+3000)
-	seedLibraryAnnotation(t, db, "pino", set.cherry.albumId, libraryStarredAtMs(), 1, 5, libraryBaseMs+2000)
+	// Ratings and stars live on the albums; plays are recorded on songs.
+	seedLibraryAnnotation(t, db, "pino", set.apple.albumId, 0, 5, 0, 0)
+	seedLibraryAnnotation(t, db, "pino", set.banana.albumId, libraryStarredAtMs(), 3, 0, 0)
+	seedLibraryAnnotation(t, db, "pino", set.cherry.albumId, libraryStarredAtMs(), 1, 0, 0)
+	seedLibraryAnnotation(t, db, "pino", set.apple.songId.Hex(), 0, 0, 1, libraryBaseMs+1000)
+	seedLibraryAnnotation(t, db, "pino", set.banana.songId.Hex(), 0, 0, 10, libraryBaseMs+3000)
+	seedLibraryAnnotation(t, db, "pino", set.cherry.songId.Hex(), 0, 0, 5, libraryBaseMs+2000)
 
 	return set
 }
@@ -946,4 +899,63 @@ func TestLibraryUntaggedTracksGroupUnderUnknownArtistAndAlbum(t *testing.T) {
 	assert.Equal(t, 1, unknownAlbum.TrackCount)
 	assert.Equal(t, "Unknown Artist", libraryAlbumArtistName(unknownAlbum),
 		"the unknown album's artist display must be Unknown Artist")
+}
+
+// TestLibraryGetAlbumList2ByYearRange: fromYear/toYear are inclusive bounds in
+// either order; from < to lists oldest first, from > to newest first, and 0 is
+// a real bound (the app's fromYear=<now>&toYear=0 means everything, newest first).
+func TestLibraryGetAlbumList2ByYearRange(t *testing.T) {
+	requireIntegration(t)
+
+	nc, db, _ := startLibraryProvider(t, libraryAccessibleMusic(), albumsFolder)
+	set := seedLibraryAlbumSet(t, db, "/mounted/music/albums")
+
+	for _, tc := range []struct {
+		name     string
+		from, to string
+		want     []string
+	}{
+		{"ascending", "1999", "2001", []string{set.apple.albumId, set.banana.albumId}},
+		{"descending", "2003", "2001", []string{set.cherry.albumId, set.banana.albumId}},
+		{"toYear zero", "2026", "0", []string{set.cherry.albumId, set.banana.albumId, set.apple.albumId}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := libraryCall(t, nc, "pino", "getAlbumList2",
+				libraryParams("type", "byYear", "fromYear", tc.from, "toYear", tc.to, "size", "50"))
+			require.NotNil(t, body.AlbumsTwo)
+			assert.Equal(t, tc.want, libraryAlbumIds(body.AlbumsTwo.List))
+		})
+	}
+}
+
+// TestLibrarySongCreated: a song carries its created time.
+func TestLibrarySongCreated(t *testing.T) {
+	requireIntegration(t)
+
+	nc, db, _ := startLibraryProvider(t, libraryAccessibleMusic(), albumsFolder)
+	set := seedLibraryAlbumSet(t, db, "/mounted/music/albums")
+	body := libraryCall(t, nc, "pino", "getAlbum", libraryParams("id", set.apple.albumId))
+	require.NotNil(t, body.Album)
+	require.Len(t, body.Album.Tracks, 1)
+	song := body.Album.Tracks[0]
+	assert.Equal(t, libraryBaseMs, song.CreatedAt.UnixMilli())
+}
+
+// TestLibraryGetStarredV1HasAlbumsAndArtists: legacy getStarred lists starred
+// albums (as directory entries) and artists like getStarred2.
+func TestLibraryGetStarredV1HasAlbumsAndArtists(t *testing.T) {
+	requireIntegration(t)
+
+	nc, db, _ := startLibraryProvider(t, libraryAccessibleMusic(), albumsFolder)
+	set := seedLibraryAlbumSet(t, db, "/mounted/music/albums")
+	seedLibraryAnnotation(t, db, "pino", set.banana.artistId, libraryStarredAtMs(), 0, 0, 0)
+
+	body := libraryCall(t, nc, "pino", "getStarred", nil)
+	require.NotNil(t, body.Starred)
+	assert.ElementsMatch(t, []string{set.banana.albumId, set.cherry.albumId}, libraryAlbumIds(body.Starred.Albums))
+	for _, a := range body.Starred.Albums {
+		assert.True(t, a.IsDir)
+	}
+	require.Len(t, body.Starred.Artists, 1)
+	assert.Equal(t, set.banana.artistId, *body.Starred.Artists[0].ID)
 }

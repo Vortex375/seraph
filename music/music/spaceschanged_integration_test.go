@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -18,7 +18,7 @@
 
 package music_test
 
-// Spaces.changed consumer integration tests (T037), ported from
+// Spaces.changed consumer integration tests, ported from
 // gallery/gallery/spaceschanged_integration_test.go's stubSpaces pattern:
 // the tests drive the music service's REAL durable JetStream consumer
 // (SERAPH_MUSIC_SPACES_CHANGED, see spaceschanged.go) end to end - the
@@ -167,12 +167,6 @@ func TestIngestionFollowsRePointedSpace(t *testing.T) {
 	resolveCount := countSpaceResolves(t, nc)
 	spaceId := stub.addSpace(userId, spaceProviderId, oldProviderId, oldMountPath)
 
-	// Warm the prefix cache: a real ADD resolves the folder through Spaces
-	// when it is inserted, but here the Space record only comes into
-	// existence after the provider started (the startup refresh saw no
-	// Space and excluded the folder), so announce the Space once - the very
-	// reaction any spaces.changed for a referenced Space triggers - and
-	// wait for that refresh pass to land.
 	stub.publishSpaceChanged(spaceId, events.SpaceChangedEventUpdated)
 	require.Eventually(t, func() bool {
 		return resolveCount.Load() > 0
@@ -197,8 +191,6 @@ func TestIngestionFollowsRePointedSpace(t *testing.T) {
 	// which the refresh writes as it re-resolves - is polled for
 	requireFolderPrefix(t, db, userId, newProviderId, newMountPath+"/albums")
 
-	// the persisted prefix is written just before the cache set swaps; give
-	// that swap the moment to land before the negative assertion below
 	time.Sleep(300 * time.Millisecond)
 
 	// ingestion follows the re-point: a file created at the NEW physical
@@ -243,9 +235,6 @@ func TestIngestionStopsAfterAccessRevoked(t *testing.T) {
 	resolveCount := countSpaceResolves(t, nc)
 	spaceId := stub.addSpace(userId, spaceProviderId, providerId, mountPath)
 
-	// Warm the prefix cache (see TestIngestionFollowsRePointedSpace): the
-	// Space record only exists after the provider started, so announce it
-	// once and wait for that refresh pass to land.
 	stub.publishSpaceChanged(spaceId, events.SpaceChangedEventUpdated)
 	require.Eventually(t, func() bool {
 		return resolveCount.Load() > 0
@@ -317,9 +306,6 @@ func TestDeletedSpaceLeavesFolderHarmlesslyUnresolvable(t *testing.T) {
 	doomedId := stub.addSpace(userId, doomedSpaceProviderId, doomedProviderId, doomedMountPath)
 	stub.addSpace(userId, safeSpaceProviderId, safeProviderId, safeMountPath)
 
-	// Warm the prefix cache (see TestIngestionFollowsRePointedSpace): one
-	// announcement refreshes EVERY configured folder, so both Spaces' mounts
-	// land in the cache in that single pass - one resolve per folder.
 	stub.publishSpaceChanged(doomedId, events.SpaceChangedEventUpdated)
 	require.Eventually(t, func() bool {
 		return resolveCount.Load() >= 2

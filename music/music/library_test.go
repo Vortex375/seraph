@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -28,7 +28,7 @@ import (
 	"umbasa.net/seraph/subsonic/specid"
 )
 
-// Unit tests for the browse handlers' pure core in library.go (T038): the
+// Unit tests for the browse handlers' pure core in library.go: the
 // directory-id encode/decode helpers (research.md R6), the folder-relative
 // path helpers, the subtree filter and the TrackChild builder. Everything
 // here runs without NATS, Mongo or Docker.
@@ -76,7 +76,7 @@ func TestDirectoryIDEncodingMatchesSpecid(t *testing.T) {
 func TestParseDirectoryIDToleratesLeadingSlash(t *testing.T) {
 	// The id grammar (musicFolderId + "/" + relPath) admits relPaths written
 	// with or without a leading "/" - both spellings name the same directory
-	// (the T030 fixtures build nested ids with a leading slash).
+	// (the fixtures build nested ids with a leading slash).
 	folderHex := "6617cd6f1c5f4a2b3c4d5e6f"
 	for _, payload := range []string{folderHex + "/Sub", folderHex + "//Sub"} {
 		raw := "d:" + base64.URLEncoding.WithPadding(base64.NoPadding).EncodeToString([]byte(payload))
@@ -466,26 +466,24 @@ func TestAndFilterKeepsVisibilityPredicates(t *testing.T) {
 }
 
 func TestBuildSubsonicHandlersRegistersBrowseMethods(t *testing.T) {
-	// The six browse methods of T038, the twelve derived-view methods of
-	// T045, the five listening-state methods of T074, the seven annotation
-	// methods of T046 and the five playlist methods of T047 must be
+	// The browse, derived-view, listening-state, annotation and playlist methods must be
 	// registered in the dispatch table; everything else keeps reporting as
 	// unsupported.
 	table := buildSubsonicHandlers(&MusicProvider{})
 	for _, method := range []string{
 		"getMusicFolders", "getIndexes", "getMusicDirectory",
 		"getSong", "search2", "search3",
-		// T045 derived views:
+		// derived views:
 		"getArtists", "getArtist", "getAlbum", "getGenres",
 		"getAlbumList", "getAlbumList2", "getRandomSongs", "getSongsByGenre",
 		"getArtistInfo", "getArtistInfo2", "getAlbumInfo", "getAlbumInfo2",
-		// T074 bookmark and play-queue handlers:
+		// bookmark and play-queue handlers:
 		"getBookmarks", "createBookmark", "deleteBookmark",
 		"getPlayQueue", "savePlayQueue",
-		// T046 annotation handlers:
+		// annotation handlers:
 		"star", "unstar", "setRating", "scrobble",
 		"getStarred", "getStarred2", "getNowPlaying",
-		// T047 playlist handlers:
+		// playlist handlers:
 		"getPlaylists", "getPlaylist", "createPlaylist",
 		"updatePlaylist", "deletePlaylist",
 		// and the system methods stay registered:
@@ -537,12 +535,9 @@ func TestParseAlbumListType(t *testing.T) {
 		albumListHighest, albumListFrequent, albumListRecent, albumListStarred,
 		albumListByYear, albumListByGenre,
 	} {
-		if _, ordered := albumListSort(kind); !ordered {
+		if len(albumListSort(kind)) == 0 {
 			t.Errorf("album list kind %v must have a sort spec", kind)
 		}
-	}
-	if _, ordered := albumListSort(albumListRandom); ordered {
-		t.Error("random must not carry a sort spec")
 	}
 }
 

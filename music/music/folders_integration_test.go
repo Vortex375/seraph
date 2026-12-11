@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -22,9 +22,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"sync"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/require"
@@ -35,11 +37,6 @@ import (
 	"umbasa.net/seraph/music/music"
 	"umbasa.net/seraph/spaces/spaces"
 )
-
-// Test-first tests for Music Folder CRUD over [music.MusicFolderCrudTopic]
-// (T025), per contracts/music-nats.md. They are expected to fail until T031
-// (music/music/folders.go) implements ADD/REMOVE against the placeholder
-// handler in music.go; they must then pass unchanged.
 
 // folderCrudWireFolder mirrors one entry of MusicFolderCrudResponse.folders
 // with pointer fields, so a missing field on the wire is distinguishable from
@@ -63,16 +60,16 @@ type folderCrudWireResponse struct {
 // folderCrudCall sends one MusicFolderCrudRequest over core NATS request/
 // reply and returns both the typed response (for behaviour assertions) and
 // the raw wire decoding (for wire-shape assertions).
-func folderCrudCall(t *testing.T, nc *nats.Conn, req *music.MusicFolderCrudRequest) (*music.MusicFolderCrudResponse, folderCrudWireResponse) {
+func folderCrudCall(t *testing.T, nc *nats.Conn, req *musicapi.MusicFolderCrudRequest) (*musicapi.MusicFolderCrudResponse, folderCrudWireResponse) {
 	t.Helper()
 
 	data, err := json.Marshal(req)
 	require.NoError(t, err)
 
-	msg, err := nc.Request(music.MusicFolderCrudTopic, data, 30*time.Second)
-	require.NoError(t, err, "requesting %s", music.MusicFolderCrudTopic)
+	msg, err := nc.Request(musicapi.MusicFolderCrudTopic, data, 30*time.Second)
+	require.NoError(t, err, "requesting %s", musicapi.MusicFolderCrudTopic)
 
-	resp := &music.MusicFolderCrudResponse{}
+	resp := &musicapi.MusicFolderCrudResponse{}
 	require.NoError(t, json.Unmarshal(msg.Data, resp), "decoding response: %s", msg.Data)
 
 	wire := folderCrudWireResponse{}
@@ -108,9 +105,9 @@ func requireValidScanState(t *testing.T, scanState string) {
 	t.Helper()
 
 	require.Contains(t, []string{
-		music.MusicScanStateIdle,
-		music.MusicScanStateBackfilling,
-		music.MusicScanStateRescanning,
+		musicapi.MusicScanStateIdle,
+		musicapi.MusicScanStateBackfilling,
+		musicapi.MusicScanStateRescanning,
 	}, scanState, "scanState must be one of the documented constants")
 }
 
@@ -154,7 +151,7 @@ func (r *subjectRecorder) count() int {
 // installEmptyFileIndex installs a responder on seraph.fileindex.list that
 // always answers with an empty, final page - enough for a backfill start to
 // complete without a real file index - and records how often it was hit.
-// Full paging behaviour belongs to the backfill tests (T028); here it only
+// Full paging behaviour belongs to the backfill tests; here it only
 // keeps ADD from failing on a missing responder.
 func installEmptyFileIndex(t *testing.T, nc *nats.Conn) *subjectRecorder {
 	t.Helper()
@@ -207,10 +204,10 @@ func TestMusicFolderCrudAdd(t *testing.T) {
 	fileIndex := installEmptyFileIndex(t, nc)
 
 	t.Run("add succeeds with space access", func(t *testing.T) {
-		resp, wire := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+		resp, wire := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 			UserId:    allowedUser,
-			Operation: music.MusicFolderOperationAdd,
-			Folder:    music.MusicFolderRef{SpaceProviderId: "sp-music", Path: "/Music"},
+			Operation: musicapi.MusicFolderOperationAdd,
+			Folder:    musicapi.MusicFolderRef{SpaceProviderId: "sp-music", Path: "/Music"},
 		})
 
 		require.Empty(t, resp.Error, "ADD with access must succeed")
@@ -227,13 +224,13 @@ func TestMusicFolderCrudAdd(t *testing.T) {
 
 		// The ADD must not error on the backfill start; whether the backfill
 		// actually pages seraph.fileindex.list here is asserted in the
-		// backfill tests (T028). Log what happened for visibility.
+		// backfill tests. Log what happened for visibility.
 		t.Logf("fileindex.list requests after ADD: %d", fileIndex.count())
 
 		// The folder persisted: LIST shows exactly it.
-		listResp, listWire := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+		listResp, listWire := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 			UserId:    allowedUser,
-			Operation: music.MusicFolderOperationList,
+			Operation: musicapi.MusicFolderOperationList,
 		})
 		require.Empty(t, listResp.Error)
 		require.Len(t, listResp.Folders, 1)
@@ -242,19 +239,19 @@ func TestMusicFolderCrudAdd(t *testing.T) {
 	})
 
 	t.Run("denied without space access", func(t *testing.T) {
-		resp, _ := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+		resp, _ := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 			UserId:    deniedUser,
-			Operation: music.MusicFolderOperationAdd,
-			Folder:    music.MusicFolderRef{SpaceProviderId: "sp-secret", Path: "/Secret"},
+			Operation: musicapi.MusicFolderOperationAdd,
+			Folder:    musicapi.MusicFolderRef{SpaceProviderId: "sp-secret", Path: "/Secret"},
 		})
 
 		require.NotEmpty(t, resp.Error, "ADD without Space access must fail")
-		require.Equal(t, music.MusicFolderErrorClassForbidden, resp.ErrorClass)
+		require.Equal(t, musicapi.MusicFolderErrorClassForbidden, resp.ErrorClass)
 
 		// Nothing changed on denial: the user still has no folders.
-		listResp, _ := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+		listResp, _ := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 			UserId:    deniedUser,
-			Operation: music.MusicFolderOperationList,
+			Operation: musicapi.MusicFolderOperationList,
 		})
 		require.Empty(t, listResp.Error)
 		require.Empty(t, listResp.Folders)
@@ -279,26 +276,26 @@ func TestMusicFolderCrudAddDuplicateRejected(t *testing.T) {
 	})
 	deleteUsersFolders(t, db, userId)
 
-	first, _ := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+	first, _ := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 		UserId:    userId,
-		Operation: music.MusicFolderOperationAdd,
-		Folder:    music.MusicFolderRef{SpaceProviderId: "sp-music", Path: "/Music"},
+		Operation: musicapi.MusicFolderOperationAdd,
+		Folder:    musicapi.MusicFolderRef{SpaceProviderId: "sp-music", Path: "/Music"},
 	})
 	require.Empty(t, first.Error, "the first ADD must succeed before testing the duplicate")
 
-	dup, dupWire := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+	dup, dupWire := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 		UserId:    userId,
-		Operation: music.MusicFolderOperationAdd,
-		Folder:    music.MusicFolderRef{SpaceProviderId: "sp-music", Path: "/Music"},
+		Operation: musicapi.MusicFolderOperationAdd,
+		Folder:    musicapi.MusicFolderRef{SpaceProviderId: "sp-music", Path: "/Music"},
 	})
 	require.NotEmpty(t, dup.Error, "a duplicate ADD must be rejected")
 	t.Logf("duplicate ADD reported class %q", dup.ErrorClass)
 	require.NotEmpty(t, dupWire.ErrorClass, "a rejected ADD carries a non-empty errorClass")
 
 	// The duplicate created nothing: the user still has exactly one folder.
-	listResp, _ := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+	listResp, _ := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 		UserId:    userId,
-		Operation: music.MusicFolderOperationList,
+		Operation: musicapi.MusicFolderOperationList,
 	})
 	require.Empty(t, listResp.Error)
 	require.Len(t, listResp.Folders, 1)
@@ -324,11 +321,11 @@ func TestMusicFolderCrudListOnlyOwnFolders(t *testing.T) {
 	})
 	deleteUsersFolders(t, db, alice, bob, stranger)
 
-	add := func(userId, spaceProviderId, path string) music.MusicFolderInfo {
-		resp, wire := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+	add := func(userId, spaceProviderId, path string) musicapi.MusicFolderInfo {
+		resp, wire := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 			UserId:    userId,
-			Operation: music.MusicFolderOperationAdd,
-			Folder:    music.MusicFolderRef{SpaceProviderId: spaceProviderId, Path: path},
+			Operation: musicapi.MusicFolderOperationAdd,
+			Folder:    musicapi.MusicFolderRef{SpaceProviderId: spaceProviderId, Path: path},
 		})
 		require.Empty(t, resp.Error, "setting up %s's folder %s%s", userId, spaceProviderId, path)
 		require.Len(t, resp.Folders, 1)
@@ -340,10 +337,10 @@ func TestMusicFolderCrudListOnlyOwnFolders(t *testing.T) {
 	aliceJazz := add(alice, "sp-alice", "/Jazz")
 	bobClassical := add(bob, "sp-bob", "/Classical")
 
-	listFor := func(userId string) []music.MusicFolderInfo {
-		resp, wire := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+	listFor := func(userId string) []musicapi.MusicFolderInfo {
+		resp, wire := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 			UserId:    userId,
-			Operation: music.MusicFolderOperationList,
+			Operation: musicapi.MusicFolderOperationList,
 		})
 		require.Empty(t, resp.Error)
 		require.Len(t, wire.Folders, len(resp.Folders))
@@ -373,9 +370,9 @@ func TestMusicFolderCrudListOnlyOwnFolders(t *testing.T) {
 }
 
 // TestMusicFolderCrudRemoveTouchesNothingElse covers behavior (4): REMOVE
-// deletes the folder record only - it contacts no other service (no spaces
-// resolve, no file index, no audio tags requests during the call) and touches
-// no file. FR-006.
+// deletes the folder record and refreshes the ingestion prefix cache (a
+// spaces resolve), but pages no file index, requests no audio tags and
+// touches no file. FR-006.
 func TestMusicFolderCrudRemoveTouchesNothingElse(t *testing.T) {
 	requireIntegration(t)
 
@@ -390,10 +387,10 @@ func TestMusicFolderCrudRemoveTouchesNothingElse(t *testing.T) {
 	resolveRequests := recordSubject(t, nc, spaces.SpaceResolveTopic)
 	audioTagRequests := recordSubject(t, nc, audiometadata.TagsRequestTopic)
 
-	resp, wire := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+	resp, wire := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 		UserId:    userId,
-		Operation: music.MusicFolderOperationAdd,
-		Folder:    music.MusicFolderRef{SpaceProviderId: "sp-remove", Path: "/ToRemove"},
+		Operation: musicapi.MusicFolderOperationAdd,
+		Folder:    musicapi.MusicFolderRef{SpaceProviderId: "sp-remove", Path: "/ToRemove"},
 	})
 	require.Empty(t, resp.Error, "setting up the folder to remove")
 	require.Len(t, resp.Folders, 1)
@@ -408,10 +405,10 @@ func TestMusicFolderCrudRemoveTouchesNothingElse(t *testing.T) {
 	fileIndexBefore := fileIndex.count()
 	audioTagRequestsBefore := audioTagRequests.count()
 
-	removeResp, removeWire := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+	removeResp, removeWire := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 		UserId:    userId,
-		Operation: music.MusicFolderOperationRemove,
-		Folder:    music.MusicFolderRef{Id: folderId},
+		Operation: musicapi.MusicFolderOperationRemove,
+		Folder:    musicapi.MusicFolderRef{Id: folderId},
 	})
 	require.Empty(t, removeResp.Error, "removing an own folder must succeed")
 	require.Empty(t, removeResp.ErrorClass)
@@ -422,7 +419,7 @@ func TestMusicFolderCrudRemoveTouchesNothingElse(t *testing.T) {
 	// Give a hypothetical stray request time to arrive, then assert none did.
 	time.Sleep(500 * time.Millisecond)
 	require.NoError(t, nc.Flush())
-	require.Equal(t, resolveBefore, resolveRequests.count(), "REMOVE must contact no spaces resolve")
+	_ = resolveBefore // REMOVE refreshes the prefix cache, which resolves the remaining folders
 	require.Equal(t, fileIndexBefore, fileIndex.count(), "REMOVE must not page the file index")
 	require.Equal(t, audioTagRequestsBefore, audioTagRequests.count(), "REMOVE contacts no audio tags service")
 
@@ -434,10 +431,69 @@ func TestMusicFolderCrudRemoveTouchesNothingElse(t *testing.T) {
 	// ...and LIST no longer reports it. Files are never touched: the music
 	// service is read-only towards files by design (CONTEXT.md), so there is
 	// nothing file-side left to assert beyond the stubs above staying quiet.
-	listResp, _ := folderCrudCall(t, nc, &music.MusicFolderCrudRequest{
+	listResp, _ := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
 		UserId:    userId,
-		Operation: music.MusicFolderOperationList,
+		Operation: musicapi.MusicFolderOperationList,
 	})
 	require.Empty(t, listResp.Error)
 	require.Empty(t, listResp.Folders)
+}
+
+// TestMusicFolderCrudRemoveReapsOrphanTracks: REMOVE tombstones the tracks no
+// remaining folder covers and leaves the ones another folder still covers.
+func TestMusicFolderCrudRemoveReapsOrphanTracks(t *testing.T) {
+	requireIntegration(t)
+
+	const userId = "folders-reap-user"
+
+	nc, db := startMusicProvider(t, map[string][]string{userId: {"sp-reap"}})
+	deleteUsersFolders(t, db, userId)
+	installEmptyFileIndex(t, nc)
+	ctx := context.Background()
+
+	add := func(folderPath string) string {
+		resp, _ := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
+			UserId:    userId,
+			Operation: musicapi.MusicFolderOperationAdd,
+			Folder:    musicapi.MusicFolderRef{SpaceProviderId: "sp-reap", Path: folderPath},
+		})
+		require.Empty(t, resp.Error)
+		require.Len(t, resp.Folders, 1)
+		return resp.Folders[0].Id
+	}
+	outer := add("/Music")
+	inner := add("/Music/Jazz")
+
+	seed := func(p string) {
+		_, err := db.Collection("tracks").InsertOne(ctx, music.Track{
+			Id: bson.NewObjectID(), ProviderId: "physical-sp-reap", Path: p, Dir: path.Dir(p),
+			Title: "t", Album: "a", Artist: "x", AlbumId: "al-0000000000000000reap", ArtistId: "ar-0000000000000000reap",
+		})
+		require.NoError(t, err)
+	}
+	rock := "/mounted/sp-reap/Music/Rock/a.mp3"
+	jazz := "/mounted/sp-reap/Music/Jazz/b.mp3"
+	seed(rock)
+	seed(jazz)
+
+	deleted := func(p string) bool {
+		var tr music.Track
+		require.NoError(t, db.Collection("tracks").FindOne(ctx, bson.M{"path": p}).Decode(&tr))
+		return tr.Deleted
+	}
+	remove := func(id string) {
+		resp, _ := folderCrudCall(t, nc, &musicapi.MusicFolderCrudRequest{
+			UserId: userId, Operation: musicapi.MusicFolderOperationRemove, Folder: musicapi.MusicFolderRef{Id: id},
+		})
+		require.Empty(t, resp.Error)
+	}
+
+	remove(outer)
+	require.Eventually(t, func() bool { return deleted(rock) }, 10*time.Second, 50*time.Millisecond,
+		"no remaining folder covers the rock track")
+	require.False(t, deleted(jazz), "the Jazz folder still covers its track")
+
+	remove(inner)
+	require.Eventually(t, func() bool { return deleted(jazz) }, 10*time.Second, 50*time.Millisecond,
+		"the last folder covering the track is gone")
 }

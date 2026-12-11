@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -31,7 +31,7 @@ import (
 )
 
 // This file implements the Subsonic bookmarks and play queue handlers
-// (tasks.md T074, US2): createBookmark, getBookmarks, deleteBookmark,
+//: createBookmark, getBookmarks, deleteBookmark,
 // savePlayQueue and getPlayQueue.
 //
 // Positions are milliseconds end-to-end: the Subsonic "position" parameter,
@@ -55,23 +55,16 @@ const (
 )
 
 // Payloads the handlers return: the dispatcher marshals them straight into
-// [MusicSubsonicResponse.Body], and the api-gateway unmarshals the body into
+// [musicapi.MusicSubsonicResponse.Body], and the api-gateway unmarshals the body into
 // [spec.Response], so the json tags below are the wire contract.
-type (
-	bookmarksPayload struct {
-		Bookmarks *spec.Bookmarks `json:"bookmarks"`
-	}
-	playQueuePayload struct {
-		PlayQueue *spec.PlayQueue `json:"playQueue"`
-	}
-)
+type ()
 
 // subsonicCreateBookmark answers createBookmark by upserting the caller's
 // Bookmark on the given track: (userId, trackId) is the unique key, "position"
 // (milliseconds, default 0) and "comment" are stored, createdAt is stamped on
 // insert and changedAt on every save. A malformed, unknown or invisible id is
 // a plain error 70, exactly like the browse handlers of library.go.
-func (m *MusicProvider) subsonicCreateBookmark(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
+func (m *MusicProvider) subsonicCreateBookmark(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
 	oid, sErr := trackIDParam(p)
 	if sErr != nil {
 		return nil, sErr
@@ -102,14 +95,14 @@ func (m *MusicProvider) subsonicCreateBookmark(ctx context.Context, userId, clie
 	}
 
 	// Like ping: clients only check that the call succeeded.
-	return struct{}{}, nil
+	return &spec.Response{}, nil
 }
 
 // subsonicGetBookmarks answers getBookmarks with the caller's bookmarks in
 // creation order. Every entry carries the bookmarked track as its Entry;
 // entries whose track is a tombstone or otherwise not visible are filtered
 // from the response but kept stored (FR-016).
-func (m *MusicProvider) subsonicGetBookmarks(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
+func (m *MusicProvider) subsonicGetBookmarks(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
 	folders, filter, err := m.visibleBrowse(ctx, userId)
 	if err != nil {
 		m.log.Error("while listing bookmarks", "error", err, "userId", userId)
@@ -159,14 +152,14 @@ func (m *MusicProvider) subsonicGetBookmarks(ctx context.Context, userId, client
 		})
 	}
 
-	return &bookmarksPayload{Bookmarks: &spec.Bookmarks{List: list}}, nil
+	return &spec.Response{Bookmarks: &spec.Bookmarks{List: list}}, nil
 }
 
 // subsonicDeleteBookmark answers deleteBookmark by removing the caller's
 // Bookmark on the given track. The id passes the same visibility check as
 // createBookmark (malformed, unknown or invisible is a plain error 70);
 // deleting a valid but unbookmarked track succeeds silently.
-func (m *MusicProvider) subsonicDeleteBookmark(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
+func (m *MusicProvider) subsonicDeleteBookmark(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
 	oid, sErr := trackIDParam(p)
 	if sErr != nil {
 		return nil, sErr
@@ -184,7 +177,7 @@ func (m *MusicProvider) subsonicDeleteBookmark(ctx context.Context, userId, clie
 		return nil, subsonicInternal()
 	}
 
-	return struct{}{}, nil
+	return &spec.Response{}, nil
 }
 
 // subsonicSavePlayQueue answers savePlayQueue by overwriting the caller's
@@ -193,7 +186,7 @@ func (m *MusicProvider) subsonicDeleteBookmark(ctx context.Context, userId, clie
 // milliseconds, and ChangedBy the client name carried in the request.
 // Malformed ids are a plain error 70; visibility is NOT checked here - the
 // stored queue keeps every id and getPlayQueue filters it (FR-016).
-func (m *MusicProvider) subsonicSavePlayQueue(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
+func (m *MusicProvider) subsonicSavePlayQueue(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
 	rawIDs := p.GetOrList("id", nil)
 	trackIds := make([]string, 0, len(rawIDs))
 	for _, raw := range rawIDs {
@@ -235,7 +228,7 @@ func (m *MusicProvider) subsonicSavePlayQueue(ctx context.Context, userId, clien
 		return nil, subsonicInternal()
 	}
 
-	return struct{}{}, nil
+	return &spec.Response{}, nil
 }
 
 // subsonicGetPlayQueue answers getPlayQueue with the caller's play queue in
@@ -244,11 +237,11 @@ func (m *MusicProvider) subsonicSavePlayQueue(ctx context.Context, userId, clien
 // current attribute is omitted when the current track is not visible or the
 // queue carries none. A user without a stored queue gets an empty queue, not
 // an error.
-func (m *MusicProvider) subsonicGetPlayQueue(ctx context.Context, userId, client string, p params.Params) (any, *spec.Error) {
+func (m *MusicProvider) subsonicGetPlayQueue(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
 	var queue PlayQueue
 	err := m.db.Collection(playQueuesCollection).FindOne(ctx, bson.M{"userId": userId}).Decode(&queue)
 	if err == mongo.ErrNoDocuments {
-		return &playQueuePayload{PlayQueue: &spec.PlayQueue{Username: userId}}, nil
+		return &spec.Response{PlayQueue: &spec.PlayQueue{Username: userId}}, nil
 	}
 	if err != nil {
 		m.log.Error("while getting play queue", "error", err, "userId", userId)
@@ -289,7 +282,7 @@ func (m *MusicProvider) subsonicGetPlayQueue(ctx context.Context, userId, client
 		}
 	}
 
-	return &playQueuePayload{PlayQueue: res}, nil
+	return &spec.Response{PlayQueue: res}, nil
 }
 
 // trackIDParam parses a single "id" parameter as a track ObjectID hex, the

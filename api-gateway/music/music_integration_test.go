@@ -25,11 +25,13 @@ package music_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats-server/v2/server"
@@ -40,7 +42,6 @@ import (
 	"umbasa.net/seraph/api-gateway/auth"
 	apigatewaymusic "umbasa.net/seraph/api-gateway/music"
 	"umbasa.net/seraph/logging"
-	music "umbasa.net/seraph/music/music"
 )
 
 var (
@@ -112,13 +113,13 @@ func newMusicApp(t *testing.T, nc *nats.Conn) *gin.Engine {
 // stubMusicFolderService answers the music folder CRUD topic (the "music
 // provider"), recording the requests it received so the test can assert on
 // what the gateway sent.
-func stubMusicFolderService(t *testing.T, nc *nats.Conn, respond func(music.MusicFolderCrudRequest) music.MusicFolderCrudResponse) *[]music.MusicFolderCrudRequest {
+func stubMusicFolderService(t *testing.T, nc *nats.Conn, respond func(musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse) *[]musicapi.MusicFolderCrudRequest {
 	t.Helper()
 
-	received := make([]music.MusicFolderCrudRequest, 0)
+	received := make([]musicapi.MusicFolderCrudRequest, 0)
 
-	sub, err := nc.Subscribe(music.MusicFolderCrudTopic, func(msg *nats.Msg) {
-		req := music.MusicFolderCrudRequest{}
+	sub, err := nc.Subscribe(musicapi.MusicFolderCrudTopic, func(msg *nats.Msg) {
+		req := musicapi.MusicFolderCrudRequest{}
 		json.Unmarshal(msg.Data, &req)
 		received = append(received, req)
 
@@ -165,15 +166,15 @@ func TestListMusicFoldersUsesAuthenticatedUser(t *testing.T) {
 	srv := httptest.NewServer(app)
 	defer srv.Close()
 
-	received := stubMusicFolderService(t, nc, func(req music.MusicFolderCrudRequest) music.MusicFolderCrudResponse {
-		return music.MusicFolderCrudResponse{
-			Folders: []music.MusicFolderInfo{
+	received := stubMusicFolderService(t, nc, func(req musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse {
+		return musicapi.MusicFolderCrudResponse{
+			Folders: []musicapi.MusicFolderInfo{
 				{
 					Id:              "folder-1",
 					SpaceProviderId: "space-1",
 					Path:            "/music",
 					TrackCount:      42,
-					ScanState:       music.MusicScanStateIdle,
+					ScanState:       musicapi.MusicScanStateIdle,
 				},
 			},
 		}
@@ -189,16 +190,17 @@ func TestListMusicFoldersUsesAuthenticatedUser(t *testing.T) {
 	require.Equal(t, 1, len(*received))
 	// the user id comes from the authenticated session, never from the client
 	assert.Equal(t, "anonymous", (*received)[0].UserId)
-	assert.Equal(t, music.MusicFolderOperationList, (*received)[0].Operation)
+	assert.Equal(t, musicapi.MusicFolderOperationList, (*received)[0].Operation)
 
-	var body music.MusicFolderCrudResponse
+	// the contract: a bare array of folders
+	var body []musicapi.MusicFolderInfo
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	require.Len(t, body.Folders, 1)
-	assert.Equal(t, "folder-1", body.Folders[0].Id)
-	assert.Equal(t, "space-1", body.Folders[0].SpaceProviderId)
-	assert.Equal(t, "/music", body.Folders[0].Path)
-	assert.Equal(t, int64(42), body.Folders[0].TrackCount)
-	assert.Equal(t, music.MusicScanStateIdle, body.Folders[0].ScanState)
+	require.Len(t, body, 1)
+	assert.Equal(t, "folder-1", body[0].Id)
+	assert.Equal(t, "space-1", body[0].SpaceProviderId)
+	assert.Equal(t, "/music", body[0].Path)
+	assert.Equal(t, int64(42), body[0].TrackCount)
+	assert.Equal(t, musicapi.MusicScanStateIdle, body[0].ScanState)
 }
 
 func TestAddMusicFolder(t *testing.T) {
@@ -207,14 +209,14 @@ func TestAddMusicFolder(t *testing.T) {
 	srv := httptest.NewServer(app)
 	defer srv.Close()
 
-	received := stubMusicFolderService(t, nc, func(req music.MusicFolderCrudRequest) music.MusicFolderCrudResponse {
-		return music.MusicFolderCrudResponse{
-			Folders: []music.MusicFolderInfo{
+	received := stubMusicFolderService(t, nc, func(req musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse {
+		return musicapi.MusicFolderCrudResponse{
+			Folders: []musicapi.MusicFolderInfo{
 				{
 					Id:              "folder-1",
 					SpaceProviderId: "space-1",
 					Path:            "/music",
-					ScanState:       music.MusicScanStateBackfilling,
+					ScanState:       musicapi.MusicScanStateBackfilling,
 				},
 			},
 		}
@@ -228,16 +230,16 @@ func TestAddMusicFolder(t *testing.T) {
 
 	assert.Equal(t, http.StatusCreated, resp.StatusCode)
 	require.Equal(t, 1, len(*received))
-	assert.Equal(t, music.MusicFolderOperationAdd, (*received)[0].Operation)
+	assert.Equal(t, musicapi.MusicFolderOperationAdd, (*received)[0].Operation)
 	assert.Equal(t, "anonymous", (*received)[0].UserId)
 	assert.Equal(t, "space-1", (*received)[0].Folder.SpaceProviderId)
 	assert.Equal(t, "/music", (*received)[0].Folder.Path)
 
-	var resBody music.MusicFolderCrudResponse
+	// the contract: the created folder object itself
+	var resBody musicapi.MusicFolderInfo
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&resBody))
-	require.Len(t, resBody.Folders, 1)
-	assert.Equal(t, "folder-1", resBody.Folders[0].Id)
-	assert.Equal(t, music.MusicScanStateBackfilling, resBody.Folders[0].ScanState)
+	assert.Equal(t, "folder-1", resBody.Id)
+	assert.Equal(t, musicapi.MusicScanStateBackfilling, resBody.ScanState)
 }
 
 func TestAddMusicFolderAlreadyAdded(t *testing.T) {
@@ -246,11 +248,11 @@ func TestAddMusicFolderAlreadyAdded(t *testing.T) {
 	srv := httptest.NewServer(app)
 	defer srv.Close()
 
-	received := stubMusicFolderService(t, nc, func(req music.MusicFolderCrudRequest) music.MusicFolderCrudResponse {
+	received := stubMusicFolderService(t, nc, func(req musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse {
 		// the music provider reports a duplicate ADD as errorClass Invalid
-		return music.MusicFolderCrudResponse{
+		return musicapi.MusicFolderCrudResponse{
 			Error:      "folder already added",
-			ErrorClass: music.MusicFolderErrorClassInvalid,
+			ErrorClass: musicapi.MusicFolderErrorClassInvalid,
 		}
 	})
 
@@ -263,7 +265,7 @@ func TestAddMusicFolderAlreadyAdded(t *testing.T) {
 	// rest-api.md requires 409 for an already-added folder
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
 	require.Equal(t, 1, len(*received))
-	assert.Equal(t, music.MusicFolderOperationAdd, (*received)[0].Operation)
+	assert.Equal(t, musicapi.MusicFolderOperationAdd, (*received)[0].Operation)
 	assert.Equal(t, "anonymous", (*received)[0].UserId)
 	assert.Equal(t, "space-1", (*received)[0].Folder.SpaceProviderId)
 	assert.Equal(t, "/music", (*received)[0].Folder.Path)
@@ -275,10 +277,10 @@ func TestAddMusicFolderForbidden(t *testing.T) {
 	srv := httptest.NewServer(app)
 	defer srv.Close()
 
-	received := stubMusicFolderService(t, nc, func(req music.MusicFolderCrudRequest) music.MusicFolderCrudResponse {
-		return music.MusicFolderCrudResponse{
+	received := stubMusicFolderService(t, nc, func(req musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse {
+		return musicapi.MusicFolderCrudResponse{
 			Error:      "no access to space",
-			ErrorClass: music.MusicFolderErrorClassForbidden,
+			ErrorClass: musicapi.MusicFolderErrorClassForbidden,
 		}
 	})
 
@@ -290,7 +292,7 @@ func TestAddMusicFolderForbidden(t *testing.T) {
 
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 	require.Equal(t, 1, len(*received))
-	assert.Equal(t, music.MusicFolderOperationAdd, (*received)[0].Operation)
+	assert.Equal(t, musicapi.MusicFolderOperationAdd, (*received)[0].Operation)
 	assert.Equal(t, "anonymous", (*received)[0].UserId)
 	assert.Equal(t, "space-1", (*received)[0].Folder.SpaceProviderId)
 	assert.Equal(t, "/music", (*received)[0].Folder.Path)
@@ -314,8 +316,8 @@ func TestAddMusicFolderRejectsMalformedRequests(t *testing.T) {
 			srv := httptest.NewServer(app)
 			defer srv.Close()
 
-			received := stubMusicFolderService(t, nc, func(req music.MusicFolderCrudRequest) music.MusicFolderCrudResponse {
-				return music.MusicFolderCrudResponse{}
+			received := stubMusicFolderService(t, nc, func(req musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse {
+				return musicapi.MusicFolderCrudResponse{}
 			})
 
 			resp, err := http.Post(srv.URL+"/api/music/folders", "application/json", bytes.NewBufferString(tt.body))
@@ -338,9 +340,9 @@ func TestDeleteMusicFolder(t *testing.T) {
 	srv := httptest.NewServer(app)
 	defer srv.Close()
 
-	received := stubMusicFolderService(t, nc, func(req music.MusicFolderCrudRequest) music.MusicFolderCrudResponse {
-		return music.MusicFolderCrudResponse{
-			Folders: []music.MusicFolderInfo{{Id: "folder-1", SpaceProviderId: "space-1", Path: "/music"}},
+	received := stubMusicFolderService(t, nc, func(req musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse {
+		return musicapi.MusicFolderCrudResponse{
+			Folders: []musicapi.MusicFolderInfo{{Id: "folder-1", SpaceProviderId: "space-1", Path: "/music"}},
 		}
 	})
 
@@ -356,7 +358,7 @@ func TestDeleteMusicFolder(t *testing.T) {
 
 	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 	require.Equal(t, 1, len(*received))
-	assert.Equal(t, music.MusicFolderOperationRemove, (*received)[0].Operation)
+	assert.Equal(t, musicapi.MusicFolderOperationRemove, (*received)[0].Operation)
 	assert.Equal(t, "anonymous", (*received)[0].UserId)
 	assert.Equal(t, "folder-1", (*received)[0].Folder.Id)
 }
@@ -367,10 +369,10 @@ func TestDeleteMusicFolderNotFound(t *testing.T) {
 	srv := httptest.NewServer(app)
 	defer srv.Close()
 
-	received := stubMusicFolderService(t, nc, func(req music.MusicFolderCrudRequest) music.MusicFolderCrudResponse {
-		return music.MusicFolderCrudResponse{
+	received := stubMusicFolderService(t, nc, func(req musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse {
+		return musicapi.MusicFolderCrudResponse{
 			Error:      "folder not found",
-			ErrorClass: music.MusicFolderErrorClassNotFound,
+			ErrorClass: musicapi.MusicFolderErrorClassNotFound,
 		}
 	})
 
@@ -386,7 +388,7 @@ func TestDeleteMusicFolderNotFound(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	require.Equal(t, 1, len(*received))
-	assert.Equal(t, music.MusicFolderOperationRemove, (*received)[0].Operation)
+	assert.Equal(t, musicapi.MusicFolderOperationRemove, (*received)[0].Operation)
 	assert.Equal(t, "anonymous", (*received)[0].UserId)
 	assert.Equal(t, "missing", (*received)[0].Folder.Id)
 }
@@ -397,10 +399,10 @@ func TestRescanMusicFolder(t *testing.T) {
 	srv := httptest.NewServer(app)
 	defer srv.Close()
 
-	received := stubMusicFolderService(t, nc, func(req music.MusicFolderCrudRequest) music.MusicFolderCrudResponse {
-		return music.MusicFolderCrudResponse{
-			Folders: []music.MusicFolderInfo{
-				{Id: "folder-1", SpaceProviderId: "space-1", Path: "/music", ScanState: music.MusicScanStateRescanning},
+	received := stubMusicFolderService(t, nc, func(req musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse {
+		return musicapi.MusicFolderCrudResponse{
+			Folders: []musicapi.MusicFolderInfo{
+				{Id: "folder-1", SpaceProviderId: "space-1", Path: "/music", ScanState: musicapi.MusicScanStateRescanning},
 			},
 		}
 	})
@@ -410,14 +412,14 @@ func TestRescanMusicFolder(t *testing.T) {
 
 	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
 	require.Equal(t, 1, len(*received))
-	assert.Equal(t, music.MusicFolderOperationRescan, (*received)[0].Operation)
+	assert.Equal(t, musicapi.MusicFolderOperationRescan, (*received)[0].Operation)
 	assert.Equal(t, "anonymous", (*received)[0].UserId)
 	assert.Equal(t, "folder-1", (*received)[0].Folder.Id)
 
-	var resBody music.MusicFolderCrudResponse
+	var resBody musicapi.MusicFolderCrudResponse
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&resBody))
 	require.Len(t, resBody.Folders, 1)
-	assert.Equal(t, music.MusicScanStateRescanning, resBody.Folders[0].ScanState)
+	assert.Equal(t, musicapi.MusicScanStateRescanning, resBody.Folders[0].ScanState)
 }
 
 func TestRescanMusicFolderNotFound(t *testing.T) {
@@ -426,10 +428,10 @@ func TestRescanMusicFolderNotFound(t *testing.T) {
 	srv := httptest.NewServer(app)
 	defer srv.Close()
 
-	received := stubMusicFolderService(t, nc, func(req music.MusicFolderCrudRequest) music.MusicFolderCrudResponse {
-		return music.MusicFolderCrudResponse{
+	received := stubMusicFolderService(t, nc, func(req musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse {
+		return musicapi.MusicFolderCrudResponse{
 			Error:      "folder not found",
-			ErrorClass: music.MusicFolderErrorClassNotFound,
+			ErrorClass: musicapi.MusicFolderErrorClassNotFound,
 		}
 	})
 
@@ -438,7 +440,7 @@ func TestRescanMusicFolderNotFound(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	require.Equal(t, 1, len(*received))
-	assert.Equal(t, music.MusicFolderOperationRescan, (*received)[0].Operation)
+	assert.Equal(t, musicapi.MusicFolderOperationRescan, (*received)[0].Operation)
 	assert.Equal(t, "anonymous", (*received)[0].UserId)
 	assert.Equal(t, "missing", (*received)[0].Folder.Id)
 }
@@ -449,10 +451,10 @@ func TestRescanMusicFolderBusy(t *testing.T) {
 	srv := httptest.NewServer(app)
 	defer srv.Close()
 
-	received := stubMusicFolderService(t, nc, func(req music.MusicFolderCrudRequest) music.MusicFolderCrudResponse {
-		return music.MusicFolderCrudResponse{
+	received := stubMusicFolderService(t, nc, func(req musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse {
+		return musicapi.MusicFolderCrudResponse{
 			Error:      "rescan already running",
-			ErrorClass: music.MusicFolderErrorClassBusy,
+			ErrorClass: musicapi.MusicFolderErrorClassBusy,
 		}
 	})
 
@@ -461,7 +463,25 @@ func TestRescanMusicFolderBusy(t *testing.T) {
 
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
 	require.Equal(t, 1, len(*received))
-	assert.Equal(t, music.MusicFolderOperationRescan, (*received)[0].Operation)
+	assert.Equal(t, musicapi.MusicFolderOperationRescan, (*received)[0].Operation)
 	assert.Equal(t, "anonymous", (*received)[0].UserId)
 	assert.Equal(t, "folder-1", (*received)[0].Folder.Id)
+}
+
+func TestListMusicFoldersEmptyIsAnEmptyArray(t *testing.T) {
+	nc := connectNats(t)
+	app := newMusicApp(t, nc)
+	srv := httptest.NewServer(app)
+	defer srv.Close()
+
+	stubMusicFolderService(t, nc, func(req musicapi.MusicFolderCrudRequest) musicapi.MusicFolderCrudResponse {
+		return musicapi.MusicFolderCrudResponse{}
+	})
+
+	resp, err := http.Get(srv.URL + "/api/music/folders")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.JSONEq(t, "[]", string(raw))
 }

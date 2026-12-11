@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -20,6 +20,7 @@ package music
 
 import (
 	"testing"
+	"umbasa.net/seraph/music/musicapi"
 )
 
 // Unit tests for the scan-state derivation in folders.go: they run without
@@ -35,10 +36,10 @@ func TestMusicScanStatePrecedence(t *testing.T) {
 		rescanRunning bool
 		want          string
 	}{
-		{"fresh folder is backfilling", false, false, MusicScanStateBackfilling},
-		{"finished backfill is idle", true, false, MusicScanStateIdle},
-		{"running rescan wins over unfinished backfill", false, true, MusicScanStateRescanning},
-		{"running rescan wins over finished backfill", true, true, MusicScanStateRescanning},
+		{"fresh folder is backfilling", false, false, musicapi.MusicScanStateBackfilling},
+		{"finished backfill is idle", true, false, musicapi.MusicScanStateIdle},
+		{"running rescan wins over unfinished backfill", false, true, musicapi.MusicScanStateRescanning},
+		{"running rescan wins over finished backfill", true, true, musicapi.MusicScanStateRescanning},
 	}
 
 	for _, tt := range tests {

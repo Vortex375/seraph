@@ -31,9 +31,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"reflect"
 	"strconv"
 	"strings"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats.go"
@@ -42,7 +42,6 @@ import (
 	gateway "umbasa.net/seraph/api-gateway/gateway-handler"
 	"umbasa.net/seraph/logging"
 	"umbasa.net/seraph/messaging"
-	"umbasa.net/seraph/music/music"
 	"umbasa.net/seraph/subsonic/spec"
 )
 
@@ -60,10 +59,9 @@ type Params struct {
 	Nc   *nats.Conn
 	Auth auth.Auth
 
-	// ApiKeys resolves the client-supplied Subsonic API key (R7 step 1,
-	// contracts/subsonic-api.md). It is optional: a nil store resolves no
-	// key and every apiKey lookup behaves as a miss (error 44).
-	ApiKeys auth.ApiKeyStore `optional:"true"`
+	// ApiKeys resolves the client-supplied Subsonic API key
+	// (contracts/subsonic-api.md, "Authentication").
+	ApiKeys auth.ApiKeyStore
 }
 
 type Result struct {
@@ -77,8 +75,7 @@ type subsonicHandler struct {
 	log    *slog.Logger
 	nc     *nats.Conn
 	auth   auth.Auth
-	// apiKeys resolves Subsonic API keys for R7 step 1; nil means every
-	// lookup misses.
+	// apiKeys resolves Subsonic API keys; required.
 	apiKeys auth.ApiKeyStore
 }
 
@@ -133,7 +130,7 @@ func (h *subsonicHandler) handle(ctx *gin.Context) {
 	}
 	client := params.Get("c")
 	if client == "" {
-		// Seraph's own clients may omit c.
+		// Seraph's own clients may omit c (API key callers may not, below).
 		client = "seraph"
 	}
 
@@ -158,6 +155,13 @@ func (h *subsonicHandler) handle(ctx *gin.Context) {
 	userId, viaApiKey, authErr := h.classifyAuth(ctx, params)
 	if authErr != nil {
 		h.writeResponse(ctx, params, authErr)
+		return
+	}
+
+	// OpenSubsonic requires the client name from API key callers; Seraph's
+	// own clients (signed-in sessions) may omit it.
+	if viaApiKey && params.Get("c") == "" {
+		h.writeResponse(ctx, params, spec.NewError(10, "required parameter missing: %s", "c"))
 		return
 	}
 
@@ -209,14 +213,14 @@ func (h *subsonicHandler) handle(ctx *gin.Context) {
 		return
 	}
 
-	req := music.MusicSubsonicRequest{
+	req := musicapi.MusicSubsonicRequest{
 		UserId: userId,
 		Client: client,
 		Method: method,
 		Params: params,
 	}
-	res := music.MusicSubsonicResponse{}
-	if err := messaging.Request(ctx.Request.Context(), h.nc, music.MusicSubsonicTopic, messaging.Json(&req), messaging.Json(&res)); err != nil {
+	res := musicapi.MusicSubsonicResponse{}
+	if err := messaging.Request(ctx.Request.Context(), h.nc, musicapi.MusicSubsonicTopic, messaging.Json(&req), messaging.Json(&res)); err != nil {
 		h.log.Error("subsonic request failed", "method", method, "error", err)
 		h.writeResponse(ctx, params, spec.NewError(0, "internal error"))
 		return
@@ -230,17 +234,17 @@ func (h *subsonicHandler) handle(ctx *gin.Context) {
 		return
 	}
 
-	// Wrap the music service's payload in a fresh envelope.
-	resp := spec.NewResponse()
+	// The music service answers with the payload fields of a spec.Response;
+	// the envelope is the gateway's.
+	resp := &spec.Response{}
 	if len(res.Body) > 0 && !bytes.Equal(res.Body, []byte("null")) {
-		payload := &spec.Response{}
-		if err := json.Unmarshal(res.Body, payload); err != nil {
+		if err := json.Unmarshal(res.Body, resp); err != nil {
 			h.log.Error("malformed subsonic payload", "method", method, "error", err)
 			h.writeResponse(ctx, params, spec.NewError(0, "internal error"))
 			return
 		}
-		copyPayload(resp, payload)
 	}
+	resp.Stamp()
 	h.writeResponse(ctx, params, resp)
 }
 
@@ -253,8 +257,8 @@ const anonymousUser = "anonymous"
 // contracts/subsonic-api.md "Authentication (R7)", in this order:
 //
 //   - apiKey with any of u/p/t/s -> 43 (illegal combination);
-//   - apiKey alone -> the key store's Lookup; a miss (or no store wired
-//     yet) -> 44, a hit runs the request as the key's owner;
+//   - apiKey alone -> the key store's Lookup; a miss
+//     -> 44, a hit runs the request as the key's owner;
 //   - u+p or u+t+s, no apiKey -> 42 (password/token auth not supported);
 //   - an Authorization header or a session cookie -> Seraph's existing
 //     auth; any failure -> 40;
@@ -268,10 +272,6 @@ func (h *subsonicHandler) classifyAuth(ctx *gin.Context, params url.Values) (use
 	if apiKey := params.Get("apiKey"); apiKey != "" {
 		if params.Get("u") != "" || params.Get("p") != "" || params.Get("t") != "" || params.Get("s") != "" {
 			return "", false, spec.NewError(43, "u, p, t and s must not be combined with apiKey")
-		}
-		if h.apiKeys == nil {
-			// No key store wired: behaves as a lookup miss, never panics.
-			return "", false, spec.NewError(44, "the provided API key is invalid or has been revoked")
 		}
 		owner, ok, err := h.apiKeys.Lookup(ctx.Request.Context(), apiKey)
 		if err != nil {
@@ -384,34 +384,6 @@ func parseVersion(v string) (major, minor, revision int, ok bool) {
 		nums[i] = n
 	}
 	return nums[0], nums[1], nums[2], true
-}
-
-// envelopeFields are the fields of spec.Response owned by the envelope;
-// everything else is copied from the music service's payload. The identity
-// attributes (type, serverVersion, openSubsonic) and error belong to the
-// envelope too: a forwarded payload decodes into a zero-value spec.Response
-// whose empty fields must never clobber what spec.NewResponse stamped (the
-// live-stack ping once came back type:"" openSubsonic:false because of it).
-var envelopeFields = map[string]bool{
-	"XMLName":       true,
-	"Status":        true,
-	"Version":       true,
-	"XMLNS":         true,
-	"Type":          true,
-	"ServerVersion": true,
-	"OpenSubsonic":  true,
-	"Error":         true,
-}
-
-func copyPayload(dst, src *spec.Response) {
-	srcValue := reflect.ValueOf(src).Elem()
-	dstValue := reflect.ValueOf(dst).Elem()
-	for i := 0; i < srcValue.NumField(); i++ {
-		if envelopeFields[srcValue.Type().Field(i).Name] {
-			continue
-		}
-		dstValue.Field(i).Set(srcValue.Field(i))
-	}
 }
 
 // suppressedResponseWriter discards everything written to it, so the auth

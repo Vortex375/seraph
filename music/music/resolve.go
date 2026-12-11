@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -23,6 +23,7 @@ import (
 	"errors"
 	"path"
 	"strings"
+	"umbasa.net/seraph/music/musicapi"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -31,7 +32,7 @@ import (
 	"umbasa.net/seraph/subsonic/specid"
 )
 
-// This file implements the seraph.music.resolve resolver (T048, contract in
+// This file implements the seraph.music.resolve resolver (contract in
 // specs/001-subsonic-music-library/contracts/music-nats.md): purpose
 // "audio" resolves a visible track (24-hex song id = Track._id) to its
 // physical file; purpose "cover" resolves a song, album ("al-...") or artist
@@ -61,21 +62,21 @@ const (
 // resolveNotFound builds the response for any miss: Subsonic error 70 with
 // no file reported. Probing resistance lives in the code (70, never 50) and
 // in foreign and missing ids being indistinguishable, not in the message.
-func resolveNotFound(reason string) *MusicResolveResponse {
-	return &MusicResolveResponse{
+func resolveNotFound(reason string) *musicapi.MusicResolveResponse {
+	return &musicapi.MusicResolveResponse{
 		Error: &spec.Error{
 			Code:    70,
 			Message: reason,
 		},
-		Kind: MusicResolveKindNone,
+		Kind: musicapi.MusicResolveKindNone,
 	}
 }
 
 // resolveMusic executes one seraph.music.resolve request: parse the
 // purpose and id, build the caller's visibility filter fresh, then resolve
 // per purpose. Any miss is a plain error 70 (see resolveNotFound).
-func (m *MusicProvider) resolveMusic(ctx context.Context, req *MusicResolveRequest) *MusicResolveResponse {
-	if req.Purpose != MusicResolvePurposeAudio && req.Purpose != MusicResolvePurposeCover {
+func (m *MusicProvider) resolveMusic(ctx context.Context, req *musicapi.MusicResolveRequest) *musicapi.MusicResolveResponse {
+	if req.Purpose != musicapi.MusicResolvePurposeAudio && req.Purpose != musicapi.MusicResolvePurposeCover {
 		return resolveNotFound("unsupported resolve purpose: " + req.Purpose)
 	}
 
@@ -94,7 +95,7 @@ func (m *MusicProvider) resolveMusic(ctx context.Context, req *MusicResolveReque
 		return resolveNotFound("not found")
 	}
 
-	if req.Purpose == MusicResolvePurposeAudio {
+	if req.Purpose == musicapi.MusicResolvePurposeAudio {
 		return m.resolveAudio(ctx, visible, id)
 	}
 	return m.resolveCover(ctx, visible, id)
@@ -103,7 +104,7 @@ func (m *MusicProvider) resolveMusic(ctx context.Context, req *MusicResolveReque
 // resolveAudio resolves purpose "audio": only a song id (24-hex ObjectID)
 // names an audio file; an album, artist or directory id is a plain 70, as
 // is a song that does not exist or is not visible to the caller.
-func (m *MusicProvider) resolveAudio(ctx context.Context, visible bson.M, id specid.ID) *MusicResolveResponse {
+func (m *MusicProvider) resolveAudio(ctx context.Context, visible bson.M, id specid.ID) *musicapi.MusicResolveResponse {
 	if id.Type != specid.ObjectID {
 		return resolveNotFound("not a song id")
 	}
@@ -118,10 +119,10 @@ func (m *MusicProvider) resolveAudio(ctx context.Context, visible bson.M, id spe
 		return resolveNotFound("not found")
 	}
 
-	return &MusicResolveResponse{
+	return &musicapi.MusicResolveResponse{
 		ProviderId: track.ProviderId,
 		Path:       track.Path,
-		Kind:       MusicResolveKindFile,
+		Kind:       musicapi.MusicResolveKindFile,
 		Mime:       track.Mime,
 		Size:       track.Size,
 		ModTime:    track.ModTime,
@@ -135,7 +136,7 @@ func (m *MusicProvider) resolveAudio(ctx context.Context, visible bson.M, id spe
 // song is its own single-track scope, an album is its visible tracks, and
 // an artist is the tracks of its first album (lowest year, ties broken by
 // albumId - the "first album's cover" of the Derived views).
-func (m *MusicProvider) resolveCover(ctx context.Context, visible bson.M, id specid.ID) *MusicResolveResponse {
+func (m *MusicProvider) resolveCover(ctx context.Context, visible bson.M, id specid.ID) *musicapi.MusicResolveResponse {
 	var tracks []Track
 	var found bool
 
@@ -270,13 +271,13 @@ func firstAlbumIdByYear(rows []artistAlbumRow) (string, bool) {
 // (CoverImage stores no size or modTime, so those report 0 and the mime is
 // inferred from the image file's extension - the gateway only needs the
 // path to fetch the file); else kind "none".
-func (m *MusicProvider) coverFileForTracks(ctx context.Context, tracks []Track) *MusicResolveResponse {
+func (m *MusicProvider) coverFileForTracks(ctx context.Context, tracks []Track) *musicapi.MusicResolveResponse {
 	for _, track := range tracks {
 		if track.HasPicture {
-			return &MusicResolveResponse{
+			return &musicapi.MusicResolveResponse{
 				ProviderId: track.ProviderId,
 				Path:       track.Path,
-				Kind:       MusicResolveKindFile,
+				Kind:       musicapi.MusicResolveKindFile,
 				Mime:       track.Mime,
 				Size:       track.Size,
 				ModTime:    track.ModTime,
@@ -291,10 +292,10 @@ func (m *MusicProvider) coverFileForTracks(ctx context.Context, tracks []Track) 
 		"dir":        first.Dir,
 	}).Decode(&cover)
 	if err == nil {
-		return &MusicResolveResponse{
+		return &musicapi.MusicResolveResponse{
 			ProviderId: cover.ProviderId,
 			Path:       cover.Path,
-			Kind:       MusicResolveKindFile,
+			Kind:       musicapi.MusicResolveKindFile,
 			Mime:       mimeForImage(cover.Path),
 		}
 	}
@@ -302,8 +303,8 @@ func (m *MusicProvider) coverFileForTracks(ctx context.Context, tracks []Track) 
 		m.log.Warn("resolve: cover image lookup failed; reporting no cover", "error", err)
 	}
 
-	return &MusicResolveResponse{
-		Kind: MusicResolveKindNone,
+	return &musicapi.MusicResolveResponse{
+		Kind: musicapi.MusicResolveKindNone,
 	}
 }
 

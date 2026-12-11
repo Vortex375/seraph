@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -16,10 +16,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with Seraph.  If not, see <http://www.gnu.org/licenses/>.
 
-// Integration tests for the RESCAN operation (WP-036 / T036), covering the
-// parts of rescan.go that the T028 rescan test (backfill_integration_test.go)
-// does not pin down:
-//
 //   - a RESCAN while a rescan of the same folder is already running refuses
 //     with errorClass Busy and starts no second walk (the music contract,
 //     unlike gallery's piggyback-on-the-running-walk behaviour);
@@ -46,6 +42,7 @@ import (
 	"fmt"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
@@ -53,7 +50,6 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"umbasa.net/seraph/audio-metadata/audiometadata"
-	"umbasa.net/seraph/music/music"
 )
 
 // seedMusicFolderRunning flips rescanRunning on a musicFolders document
@@ -68,20 +64,15 @@ func seedMusicFolderRunning(t *testing.T, db *mongo.Database, folderId any) {
 }
 
 // rescanMusicFolder sends one RESCAN op and returns the response.
-func rescanMusicFolder(t *testing.T, nc *nats.Conn, folderId string) *music.MusicFolderCrudResponse {
+func rescanMusicFolder(t *testing.T, nc *nats.Conn, folderId string) *musicapi.MusicFolderCrudResponse {
 	t.Helper()
-	return musicFolderCrud(t, nc, &music.MusicFolderCrudRequest{
-		Operation: music.MusicFolderOperationRescan,
+	return musicFolderCrud(t, nc, &musicapi.MusicFolderCrudRequest{
+		Operation: musicapi.MusicFolderOperationRescan,
 		UserId:    backfillUserId,
-		Folder:    music.MusicFolderRef{Id: folderId},
+		Folder:    musicapi.MusicFolderRef{Id: folderId},
 	})
 }
 
-// rescanBusyRaceSubdirs is how many subdirectories the quick-succession test
-// puts under the folder root: each subdirectory costs the walk an OpenFile +
-// Readdir round trip through the File Provider, so a couple hundred of them
-// run long enough that the second RESCAN provably lands while the first walk
-// is still in flight (the same sizing gallery's race test uses).
 const rescanBusyRaceSubdirs = 200
 
 // TestRescanRefusesBusyWhileRescanRunning covers the contract's core guard
@@ -124,7 +115,7 @@ func TestRescanRefusesBusyWhileRescanRunning(t *testing.T) {
 
 	res := rescanMusicFolder(t, nc, folderId)
 	require.NotEqual(t, "", res.Error)
-	assert.Equal(t, music.MusicFolderErrorClassBusy, res.ErrorClass)
+	assert.Equal(t, musicapi.MusicFolderErrorClassBusy, res.ErrorClass)
 
 	// the refusal must not have started a walk: no file was ever opened or
 	// listed through the File Provider
@@ -137,15 +128,6 @@ func TestRescanRefusesBusyWhileRescanRunning(t *testing.T) {
 	assert.True(t, running)
 }
 
-// TestRescanTwiceInQuickSuccessionRefusesBusy covers the real race: firing
-// RESCAN twice back to back for the same folder. The first call starts the
-// walk and reports scanState "rescanning"; the second lands while that walk
-// is still in flight and refuses with Busy. The stub file indexer's event
-// count is the observable that COUNTS walks: a walk of the wide, shallow
-// tree lists the root once (one event per subdirectory) and every
-// subdirectory once (one event per file), so exactly
-// 2*rescanBusyRaceSubdirs FileInfoEvents means one walk - without the
-// markRescanRunning guard a second walk would double that.
 func TestRescanTwiceInQuickSuccessionRefusesBusy(t *testing.T) {
 	requireIntegration(t)
 
@@ -172,7 +154,7 @@ func TestRescanTwiceInQuickSuccessionRefusesBusy(t *testing.T) {
 	first := rescanMusicFolder(t, nc, folderId)
 	require.Equal(t, "", first.Error)
 	require.Len(t, first.Folders, 1)
-	assert.Equal(t, music.MusicScanStateRescanning, first.Folders[0].ScanState,
+	assert.Equal(t, musicapi.MusicScanStateRescanning, first.Folders[0].ScanState,
 		"the accepted RESCAN must report the folder as rescanning")
 
 	// the first walk has listed the root and is now descending into the
@@ -183,7 +165,7 @@ func TestRescanTwiceInQuickSuccessionRefusesBusy(t *testing.T) {
 
 	second := rescanMusicFolder(t, nc, folderId)
 	require.NotEqual(t, "", second.Error)
-	assert.Equal(t, music.MusicFolderErrorClassBusy, second.ErrorClass,
+	assert.Equal(t, musicapi.MusicFolderErrorClassBusy, second.ErrorClass,
 		"a RESCAN while one runs must refuse with Busy, not piggyback")
 
 	// let the first walk finish, then settle so a wrongly-started second

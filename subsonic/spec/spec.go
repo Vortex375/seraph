@@ -41,8 +41,8 @@ const (
 )
 
 // ServerVersion is advertised in the envelope's serverVersion attribute.
-// Callers set it at startup to the running Seraph version.
-var ServerVersion = "0.1.0"
+// Release builds set it with -ldflags "-X umbasa.net/seraph/subsonic/spec.ServerVersion=...".
+var ServerVersion = "0.0.0-dev"
 
 const (
 	MediaTypeSong  = "song"
@@ -158,14 +158,22 @@ type Response struct {
 }
 
 func NewResponse() *Response {
-	return &Response{
-		Status:        "ok",
-		XMLNS:         xmlns,
-		Version:       apiVersion,
-		Type:          serverType,
-		ServerVersion: ServerVersion,
-		OpenSubsonic:  true,
-	}
+	r := &Response{}
+	r.Stamp()
+	return r
+}
+
+// Stamp sets the envelope fields of a successful response and leaves the
+// payload alone. The gateway stamps what the music service returned, whose
+// own envelope fields are empty.
+func (r *Response) Stamp() {
+	r.Status = "ok"
+	r.XMLNS = xmlns
+	r.Version = apiVersion
+	r.Type = serverType
+	r.ServerVersion = ServerVersion
+	r.OpenSubsonic = true
+	r.Error = nil
 }
 
 // Error represents a typed error
@@ -247,7 +255,7 @@ type Album struct {
 	TrackCount int           `xml:"songCount,attr"         json:"songCount"`
 	Duration   int           `xml:"duration,attr"          json:"duration"`
 	PlayCount  int           `xml:"playCount,attr"         json:"playCount"`
-	Played     Time          `xml:"played,attr"            json:"played"`
+	Played     *Time         `xml:"played,attr,omitempty" json:"played,omitempty"`
 	Genre      string        `xml:"genre,attr,omitempty"   json:"genre,omitempty"`
 	Genres     []*GenreRef   `xml:"genres"                 json:"genres"`
 	Year       int           `xml:"year,attr,omitempty"    json:"year,omitempty"`
@@ -335,8 +343,8 @@ type TrackChild struct {
 
 	ReplayGain *ReplayGain `xml:"replayGain" json:"replayGain"`
 
-	PlayCount int  `xml:"playCount,attr,omitempty" json:"playCount,omitempty"`
-	Played    Time `xml:"played,attr"              json:"played"`
+	PlayCount int   `xml:"playCount,attr,omitempty" json:"playCount,omitempty"`
+	Played    *Time `xml:"played,attr,omitempty" json:"played,omitempty"`
 
 	TranscodeMeta
 }
@@ -362,7 +370,7 @@ type Artist struct {
 }
 
 type Indexes struct {
-	LastModified    int      `xml:"lastModified,attr,omitempty" json:"lastModified"`
+	LastModified    int64    `xml:"lastModified,attr"           json:"lastModified"`
 	IgnoredArticles string   `xml:"ignoredArticles,attr"        json:"ignoredArticles"`
 	Index           []*Index `xml:"index"                       json:"index"`
 }
@@ -466,7 +474,7 @@ type Playlist struct {
 	Created   time.Time     `xml:"created,attr"    json:"created"`
 	Changed   time.Time     `xml:"changed,attr"    json:"changed"`
 	Duration  int           `xml:"duration,attr"   json:"duration"`
-	Public    bool          `xml:"public,attr"     json:"public,omitempty"`
+	Public    bool          `xml:"public,attr"     json:"public"`
 	List      []*TrackChild `xml:"entry,omitempty" json:"entry,omitempty"`
 }
 
@@ -561,7 +569,7 @@ type PodcastEpisode struct {
 }
 
 type Bookmarks struct {
-	List []*Bookmark `xml:"bookmark" json:"bookmark"`
+	List []*Bookmark `xml:"bookmark" json:"bookmark,omitempty"`
 }
 
 type Bookmark struct {
@@ -574,8 +582,8 @@ type Bookmark struct {
 }
 
 type Starred struct {
-	Artists []*Directory  `xml:"artist,omitempty" json:"artist,omitempty"`
-	Albums  []*TrackChild `xml:"album,omitempty"  json:"album,omitempty"`
+	Artists []*Artist     `xml:"artist,omitempty" json:"artist,omitempty"`
+	Albums  []*Album      `xml:"album,omitempty"  json:"album,omitempty"`
 	Tracks  []*TrackChild `xml:"song,omitempty"   json:"song,omitempty"`
 }
 

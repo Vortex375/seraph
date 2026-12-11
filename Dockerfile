@@ -4,11 +4,13 @@ WORKDIR /src
 COPY . .
 
 ARG TARGETOS TARGETARCH
+# Reported as serverVersion in every Subsonic response; pass --build-arg SERAPH_VERSION=<release>.
+ARG SERAPH_VERSION=0.0.0-dev
 
 # One go invocation builds every service in parallel; the go-build cache mount
 # (shared with audio-metadata-build) keeps unchanged packages compiled.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /out/ \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags "-X umbasa.net/seraph/subsonic/spec.ServerVersion=${SERAPH_VERSION}" -o /out/ \
     ./api-gateway ./file-indexer ./thumbnailer ./shares ./spaces ./gallery ./gallery-ai ./music ./jobs \
     ./file-provider-dir ./file-provider-smb ./log-viewer
 

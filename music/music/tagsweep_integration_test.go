@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -103,26 +103,27 @@ func insertStaleTrack(t *testing.T, db *mongo.Database, providerId, filePath str
 	t.Helper()
 
 	doc := bson.M{
-		"providerId":  providerId,
-		"path":        filePath,
-		"dir":         path.Dir(filePath),
-		"size":        int64(1234),
-		"modTime":     int64(1600000000),
-		"mime":        "audio/mpeg",
-		"suffix":      "mp3",
-		"title":       "Stale Title",
-		"artist":      "Stale Artist",
-		"album":       "Stale Album",
-		"albumArtist": "Stale Artist",
-		"year":        1999,
-		"track":       1,
-		"disc":        1,
-		"durationMs":  int64(100000),
-		"albumId":     "al-stale",
-		"artistId":    "ar-stale",
-		"fingerprint": "stale-fingerprint",
-		"search":      "stale search",
-		"createdAt":   int64(1600000000),
+		"providerId":   providerId,
+		"path":         filePath,
+		"dir":          path.Dir(filePath),
+		"size":         int64(1234),
+		"modTime":      int64(1600000000),
+		"mime":         "audio/mpeg",
+		"suffix":       "mp3",
+		"title":        "Stale Title",
+		"artist":       "Stale Artist",
+		"album":        "Stale Album",
+		"albumArtist":  "Stale Artist",
+		"year":         1999,
+		"track":        1,
+		"disc":         1,
+		"durationMs":   int64(100000),
+		"albumId":      "al-stale",
+		"artistId":     "ar-stale",
+		"fingerprint":  "stale-fingerprint",
+		"searchTokens": bson.A{"stale"},
+		"createdAt":    int64(1600000000),
+		"deleted":      false,
 	}
 	if tagVersion != nil {
 		doc["tagVersion"] = *tagVersion
@@ -139,7 +140,7 @@ func insertStaleTrack(t *testing.T, db *mongo.Database, providerId, filePath str
 func tagVersionAt(v int) *int { return &v }
 
 // tagSweepTags is the tag response the fake responder answers with: full
-// T011/T012 coverage, so a swept track must end up carrying every one of
+// the newer audio-metadata fields coverage, so a swept track must end up carrying every one of
 // those fields.
 func tagSweepTags(title string) audiometadata.TagsResponse {
 	return audiometadata.TagsResponse{
@@ -185,7 +186,7 @@ func waitForTagVersion(t *testing.T, db *mongo.Database, providerId, filePath st
 
 // TestTagSweepRetagsStaleTracks covers the sweep's reason to exist: tracks
 // seeded at tagVersion 0, 1 or with no tagVersion at all - as they looked
-// before the T011/T012 audio-metadata fields existed - are re-tagged at
+// before the newer audio-metadata fields existed - are re-tagged at
 // boot: the new fields come from the current extraction, the derived ids
 // are recomputed (verified against what live ingestion derives for the same
 // tags), and the track ends at the current version.
@@ -214,7 +215,7 @@ func TestTagSweepRetagsStaleTracks(t *testing.T) {
 		})
 
 	for _, s := range stalePaths {
-		track := waitForTagVersion(t, db, physicalProviderId, s.filePath, 2)
+		track := waitForTagVersion(t, db, physicalProviderId, s.filePath, music.CurrentTagVersion)
 
 		// The stale raw fields are replaced by the responder's tags...
 		assert.Equal(t, "Reborn", track.Title, s.filePath)
@@ -228,7 +229,7 @@ func TestTagSweepRetagsStaleTracks(t *testing.T) {
 		assert.Equal(t, int64(187000), track.DurationMs, s.filePath)
 		assert.True(t, track.HasPicture, s.filePath)
 
-		// ...and the T011/T012 fields that version 2 exists for are filled.
+		// ...and the fields tag version 2 exists for are filled.
 		assert.Equal(t, 320, track.BitRateKbps, s.filePath)
 		assert.Equal(t, 48000, track.SampleRateHz, s.filePath)
 		assert.Equal(t, 2, track.Channels, s.filePath)
@@ -241,14 +242,10 @@ func TestTagSweepRetagsStaleTracks(t *testing.T) {
 		assert.NotEqual(t, "al-stale", track.AlbumId, s.filePath)
 		assert.NotEqual(t, "ar-stale", track.ArtistId, s.filePath)
 		assert.NotEqual(t, "stale-fingerprint", track.Fingerprint, s.filePath)
-		assert.NotEqual(t, "stale search", track.Search, s.filePath)
+		assert.NotEqual(t, []string{"stale"}, track.SearchTokens, s.filePath)
 		assert.True(t, len(track.Fingerprint) > 0, s.filePath)
 	}
 
-	// The sweep must reuse applyTags, never re-derive: a live event for the
-	// SAME tags and size must land on exactly the same derived ids and
-	// fingerprint the sweep computed. The path sits under the folder's
-	// physical mount root - ingest only accepts events inside a folder.
 	livePath := "/mounted/" + spaceProviderId + "/music/live.mp3"
 	tagMap[tagsKey(physicalProviderId, livePath)] = tags
 	publishFileChanged(t, nc, physicalProviderId, livePath,
@@ -259,7 +256,7 @@ func TestTagSweepRetagsStaleTracks(t *testing.T) {
 	assert.Equal(t, live.AlbumId, swept.AlbumId)
 	assert.Equal(t, live.ArtistId, swept.ArtistId)
 	assert.Equal(t, live.Fingerprint, swept.Fingerprint)
-	assert.Equal(t, live.Search, swept.Search)
+	assert.Equal(t, live.SearchTokens, swept.SearchTokens)
 }
 
 // TestTagSweepDoesNotTouchTombstones covers: deleted tracks are not swept -
@@ -287,7 +284,7 @@ func TestTagSweepDoesNotTouchTombstones(t *testing.T) {
 	// The sibling gives the sweep a completion signal: once it converged,
 	// the sweep has visited the tombstone's page (same page, or the cursor
 	// has moved beyond it), so any wrongful write would already be visible.
-	waitForTagVersion(t, db, physicalProviderId, siblingPath, 2)
+	waitForTagVersion(t, db, physicalProviderId, siblingPath, music.CurrentTagVersion)
 	time.Sleep(500 * time.Millisecond)
 
 	tomb := findTrack(t, db, physicalProviderId, tombstonePath)
@@ -330,7 +327,7 @@ func TestTagSweepSkipsFetchFailuresWithoutStalling(t *testing.T) {
 
 	// The readable track behind a full page of unfetchable ones still got
 	// swept: the cursor advances past failures instead of re-fetching them.
-	readable := waitForTagVersion(t, db, physicalProviderId, readablePath, 2)
+	readable := waitForTagVersion(t, db, physicalProviderId, readablePath, music.CurrentTagVersion)
 	assert.Equal(t, "Readable", readable.Title)
 
 	// The unfetchable ones keep their old version - retried on the next
@@ -353,7 +350,7 @@ func TestTagSweepSkipsFetchFailuresWithoutStalling(t *testing.T) {
 	}
 	_, _, _, _ = startTagSweepProvider(t, spaceProviderId, tagMap, nil)
 
-	recovered := waitForTagVersion(t, db, physicalProviderId, unreadablePaths[0], 2)
+	recovered := waitForTagVersion(t, db, physicalProviderId, unreadablePaths[0], music.CurrentTagVersion)
 	assert.Equal(t, "Recovered", recovered.Title)
 }
 
@@ -394,18 +391,14 @@ func TestTagSweepConvergesWithLiveEvent(t *testing.T) {
 	var track *music.Track
 	for time.Now().Before(deadline) {
 		track = findTrack(t, db, physicalProviderId, racedPath)
-		if track != nil && track.TagVersion == 2 && track.Size == racedSize {
+		if track != nil && track.TagVersion == music.CurrentTagVersion && track.Size == racedSize {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	// Whatever order the two writers committed in, the end state is the
-	// live event's data: its size survived (the sweep never writes size,
-	// and a stale sweep write could not land once the live event had set
-	// the current version), and there is exactly one document.
 	require.NotNil(t, track, "the raced track never converged")
-	assert.Equal(t, 2, track.TagVersion)
+	assert.Equal(t, music.CurrentTagVersion, track.TagVersion)
 	assert.Equal(t, racedSize, track.Size)
 	assert.Equal(t, "Raced", track.Title)
 	count := countTracks(t, db, physicalProviderId)
@@ -430,19 +423,19 @@ func TestTagSweepLeavesCurrentTracksAlone(t *testing.T) {
 			tagsKey(physicalProviderId, siblingPath): tagSweepTags("Swept Sibling"),
 		},
 		func(db *mongo.Database) {
-			insertStaleTrack(t, db, physicalProviderId, currentPath, tagVersionAt(2), nil)
+			insertStaleTrack(t, db, physicalProviderId, currentPath, tagVersionAt(music.CurrentTagVersion), nil)
 			insertStaleTrack(t, db, physicalProviderId, siblingPath, tagVersionAt(1), nil)
 		})
 
 	// The sibling's convergence proves the sweep ran over both positions
 	// of its page; give it a moment more, then the current track must be
 	// exactly as it was seeded.
-	waitForTagVersion(t, db, physicalProviderId, siblingPath, 2)
+	waitForTagVersion(t, db, physicalProviderId, siblingPath, music.CurrentTagVersion)
 	time.Sleep(500 * time.Millisecond)
 
 	track := findTrack(t, db, physicalProviderId, currentPath)
 	require.NotNil(t, track)
-	assert.Equal(t, 2, track.TagVersion)
+	assert.Equal(t, music.CurrentTagVersion, track.TagVersion)
 	assert.Equal(t, "Stale Title", track.Title, "a current track must not be re-tagged")
 	assert.Equal(t, "stale-fingerprint", track.Fingerprint)
 	assert.Equal(t, "al-stale", track.AlbumId)
@@ -471,7 +464,7 @@ func TestTagSweepResumesFromDocumentState(t *testing.T) {
 
 	before := make([]*music.Track, len(filePaths))
 	for i, filePath := range filePaths {
-		before[i] = waitForTagVersion(t, db, physicalProviderId, filePath, 2)
+		before[i] = waitForTagVersion(t, db, physicalProviderId, filePath, music.CurrentTagVersion)
 	}
 
 	// Second boot with everything already current: no external progress
@@ -485,9 +478,9 @@ func TestTagSweepResumesFromDocumentState(t *testing.T) {
 		after := findTrack(t, db, physicalProviderId, filePath)
 		require.NotNil(t, after)
 		assert.Equal(t, before[i].Id, after.Id, filePath)
-		assert.Equal(t, 2, after.TagVersion, filePath)
+		assert.Equal(t, music.CurrentTagVersion, after.TagVersion, filePath)
 		assert.Equal(t, before[i].Title, after.Title, filePath)
 		assert.Equal(t, before[i].Fingerprint, after.Fingerprint, filePath)
-		assert.Equal(t, before[i].Search, after.Search, filePath)
+		assert.Equal(t, before[i].SearchTokens, after.SearchTokens, filePath)
 	}
 }

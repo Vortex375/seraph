@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -26,6 +26,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"unicode"
 
 	uninorm "golang.org/x/text/unicode/norm"
 	"umbasa.net/seraph/audio-metadata/audiometadata"
@@ -42,11 +43,15 @@ import (
 //
 //	1 - the initial extraction: seraph.audio.tags (TagLib) fields plus the
 //	    derived ids, fingerprint and search string of data-model.md.
-//	2 - the T011/T012 audio-metadata fields: BitRateKbps, SampleRateHz,
-//	    Channels, Compilation and the MusicBrainz track/album/artist ids.
-//	    Tracks indexed before those fields existed carry version 1 (or no
-//	    version at all) and are re-tagged by the sweep (tagsweep.go).
-const currentTagVersion = 2
+//	2 - the audio-metadata fields BitRateKbps, SampleRateHz, Channels,
+//	    Compilation and the MusicBrainz track/album/artist ids.
+//	3 - album and artist ids fall back from album artist to artist instead
+//	    of concatenating them, compilations hash as "Various Artists" in
+//	    both ids, and tracks carry the prefix-search tokens. The sweep
+//	    (tagsweep.go) re-derives every stored id and token and fills the
+//	    album and artist views (views.go); annotations keyed by the old
+//	    album and artist ids are orphaned by this change.
+const currentTagVersion = 3
 
 // fetchTags requests the audio tags of the file at (providerId, filePath)
 // from the audio-metadata service over seraph.audio.tags, exactly as the
@@ -120,11 +125,11 @@ func applyTags(track *Track, resp *audiometadata.TagsResponse) error {
 	track.HasPicture = resp.HasPicture
 
 	// Derived identity fields.
-	track.AlbumId = albumIdFor(track.AlbumArtist, track.Artist, track.Album)
+	track.AlbumId = albumIdFor(track.AlbumArtist, track.Artist, track.Album, track.Compilation)
 	track.ArtistId = artistIdFor(track.AlbumArtist, track.Artist, track.Compilation)
 	track.Fingerprint = fingerprintFor(track.Size, track.Title, track.Artist, track.Album,
 		track.Disc, track.Track, track.DurationMs)
-	track.Search = searchFor(track.Title, track.Artist, track.Album, track.AlbumArtist)
+	track.SearchTokens = searchTokensFor(track.Title, track.Artist, track.Album, track.AlbumArtist)
 
 	track.TagVersion = currentTagVersion
 
@@ -134,37 +139,57 @@ func applyTags(track *Track, resp *audiometadata.TagsResponse) error {
 // norm is the normalization the ids, fingerprint and search string are
 // built from (data-model.md): Unicode NFKC, lower-case, trimmed, inner
 // whitespace collapsed to single spaces. It is pure and deterministic -
-// ingest (WP-033) and identity (WP-034) must reuse it, never re-implement
+// ingest and identity must reuse it, never re-implement
 // it, so ids stay stable across re-indexing.
 func norm(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(uninorm.NFKC.String(s))), " ")
 }
 
+// variousArtists is the artist every compilation groups under.
+const variousArtists = "Various Artists"
+
 // artistKey is the normalized artist identity an album or artist groups
-// under: albumArtist‖artist, except that compilations use "Various Artists"
-// in place of the per-track artist (data-model.md artistId). Note that
-// albumId does not apply the compilation substitution: a compilation album
-// keeps the album identity of its albumArtist‖artist tags.
+// under: the album artist, falling back to the track artist when there is
+// none; compilations group under "Various Artists" whatever their tags say.
+// Album and artist ids both derive from it, so they never disagree about
+// which artist an album belongs to. (data-model.md writes this fallback as
+// "albumArtist‖artist": "or", not concatenation.)
 func artistKey(albumArtist, artist string, compilation bool) string {
 	if compilation {
-		return norm("Various Artists")
+		return norm(variousArtists)
 	}
-	return norm(albumArtist + artist)
+	if key := norm(albumArtist); key != "" {
+		return key
+	}
+	return norm(artist)
 }
 
 // albumIdFor computes the album id: "al-" +
-// hex(sha1(norm(albumArtist‖artist) + "\x00" + norm(album)))[:20].
-func albumIdFor(albumArtist, artist, album string) string {
-	sum := sha1.Sum([]byte(artistKey(albumArtist, artist, false) + "\x00" + norm(album)))
+// hex(sha1(artistKey + "\x00" + norm(album)))[:20].
+func albumIdFor(albumArtist, artist, album string, compilation bool) string {
+	sum := sha1.Sum([]byte(artistKey(albumArtist, artist, compilation) + "\x00" + norm(album)))
 	return "al-" + hex.EncodeToString(sum[:])[:20]
 }
 
-// artistIdFor computes the artist id: "ar-" +
-// hex(sha1(norm(albumArtist‖artist)))[:20], with "Various Artists" hashed
-// in place of albumArtist‖artist on compilations.
+// artistIdFor computes the artist id: "ar-" + hex(sha1(artistKey))[:20].
 func artistIdFor(albumArtist, artist string, compilation bool) string {
 	sum := sha1.Sum([]byte(artistKey(albumArtist, artist, compilation)))
 	return "ar-" + hex.EncodeToString(sum[:])[:20]
+}
+
+// artistDisplayName is the name shown for the artist group a track belongs
+// to; it follows artistKey, so the displayed name always matches the id.
+func artistDisplayName(albumArtist, artist string, compilation bool) string {
+	switch {
+	case compilation:
+		return variousArtists
+	case albumArtist != "":
+		return albumArtist
+	case artist != "":
+		return artist
+	default:
+		return "Unknown Artist"
+	}
 }
 
 // fingerprintFor computes the move-stable fingerprint:
@@ -185,10 +210,29 @@ func fingerprintFor(size int64, title, artist, album string, disc, track int, du
 	return hex.EncodeToString(sum[:])
 }
 
-// searchFor builds the search string for search3: the normalized
-// "title artist album albumArtist" - fields joined with spaces and
-// normalized as a whole, so empty fields collapse away without leaving
-// double or trailing spaces.
-func searchFor(title, artist, album, albumArtist string) string {
-	return norm(strings.Join([]string{title, artist, album, albumArtist}, " "))
+// searchTokens splits text into the normalized words search matches on:
+// runs of letters and digits, normalized like every other identity string.
+// Query and stored tokens go through this one function, so a query word is
+// always comparable with a stored one.
+func searchTokens(text string) []string {
+	words := strings.FieldsFunc(norm(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	seen := make(map[string]struct{}, len(words))
+	tokens := make([]string, 0, len(words))
+	for _, w := range words {
+		if _, dup := seen[w]; dup {
+			continue
+		}
+		seen[w] = struct{}{}
+		tokens = append(tokens, w)
+	}
+	return tokens
+}
+
+// searchTokensFor builds the stored search tokens of a track: the words of
+// its title, artist, album and album artist. A query matches when every one
+// of its words is a prefix of some token (library.go).
+func searchTokensFor(title, artist, album, albumArtist string) []string {
+	return searchTokens(strings.Join([]string{title, artist, album, albumArtist}, " "))
 }

@@ -46,7 +46,7 @@ import (
 // response and nowhere else (FR-013a); it is never logged.
 
 // maxApiKeyKeyNameChars is the upper bound of SubsonicApiKey.name
-// (data-model.md: user label, 1-100 chars). The store (T070) validates the
+// (data-model.md: user label, 1-100 chars). The store validates the
 // same rule, but the route rejects invalid names before touching the store.
 const maxApiKeyKeyNameChars = 100
 

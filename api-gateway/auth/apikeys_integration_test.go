@@ -40,12 +40,6 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// Integration tests for the Subsonic API key store (T065). They were written
-// before the store itself (T070): against the compile-only stubs in apikeys.go
-// they fail for the behavioural reasons asserted here, and turn green once
-// T070 implements the store. Keys are never logged, including on failure:
-// assertions never receive raw keys or hashes as arguments.
-
 const subsonicApiKeyCollection = "subsonicApiKeys"
 
 var (
@@ -148,12 +142,10 @@ func newApiKeyStore(t *testing.T) ApiKeyStore {
 	return NewApiKeyStore(apiKeyDb)
 }
 
-// createApiKeyFor creates a key and requires the basics of a working Create;
-// every test builds on it, so an unimplemented store fails them all red.
 func createApiKeyFor(t *testing.T, store ApiKeyStore, userId string, name string) ApiKey {
 	t.Helper()
 	key, err := store.Create(t.Context(), userId, name)
-	require.NoErrorf(t, err, "Create must succeed (unimplemented until T070?)")
+	require.NoErrorf(t, err, "Create must succeed")
 	assert.NotEqual(t, bson.ObjectID{}, key.Id, "Create must assign an id")
 	assert.Truef(t, key.Key != "", "Create must return the raw key exactly once")
 	assert.Equal(t, userId, key.UserId)
@@ -165,7 +157,7 @@ func createApiKeyFor(t *testing.T, store ApiKeyStore, userId string, name string
 func storedApiKeyDoc(t *testing.T, id bson.ObjectID) bson.M {
 	t.Helper()
 	res := apiKeyDb.Collection(subsonicApiKeyCollection).FindOne(t.Context(), bson.M{"_id": id})
-	require.NoErrorf(t, res.Err(), "the key must have a stored document (unimplemented until T070?)")
+	require.NoErrorf(t, res.Err(), "the key must have a stored document")
 	doc := bson.M{}
 	require.NoError(t, res.Decode(&doc))
 	return doc
@@ -215,7 +207,7 @@ func hexSha256(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// TestApiKeyCreateFormat covers T065 "create returns seraph_ + base64url(32 bytes)":
+// TestApiKeyCreateFormat covers "create returns seraph_ + base64url(32 bytes)":
 // two keys of the same user differ and each body decodes to exactly 32 random bytes.
 func TestApiKeyCreateFormat(t *testing.T) {
 	store := newApiKeyStore(t)
@@ -235,7 +227,7 @@ func TestApiKeyCreateFormat(t *testing.T) {
 	assert.Len(t, first.Prefix, 8)
 }
 
-// TestApiKeyStoresHashNotRawKey covers T065 "only data-model.md SubsonicApiKey.hash
+// TestApiKeyStoresHashNotRawKey covers "only data-model.md SubsonicApiKey.hash
 // is stored, never the key": the stored document holds hash + prefix (+ identity
 // fields) and nothing else, and no string inside it is the raw key.
 func TestApiKeyStoresHashNotRawKey(t *testing.T) {
@@ -264,7 +256,7 @@ func TestApiKeyStoresHashNotRawKey(t *testing.T) {
 		"the stored document must never contain the raw API key (R7)")
 }
 
-// TestApiKeyListNeverContainsKey covers T065 "the list never contains the key":
+// TestApiKeyListNeverContainsKey covers "the list never contains the key":
 // List returns the user's keys with their visible metadata but neither the raw
 // key nor its hash, and never another user's keys.
 func TestApiKeyListNeverContainsKey(t *testing.T) {
@@ -302,7 +294,7 @@ func TestApiKeyListNeverContainsKey(t *testing.T) {
 	assert.Falsef(t, strings.Contains(text, foreign.Key), "another user's key must not appear")
 }
 
-// TestApiKeyCreateNameValidation covers T065 "an empty name or one of 101
+// TestApiKeyCreateNameValidation covers "an empty name or one of 101
 // characters is rejected per SubsonicApiKey.name (1-100 chars)".
 func TestApiKeyCreateNameValidation(t *testing.T) {
 	store := newApiKeyStore(t)
@@ -332,7 +324,7 @@ func TestApiKeyCreateNameValidation(t *testing.T) {
 	})
 }
 
-// TestApiKeyDeleteOtherUsersKeyReportsNotFound covers T065 "deleting another
+// TestApiKeyDeleteOtherUsersKeyReportsNotFound covers "deleting another
 // user's key gives 404": at store level Delete reports not found (false) for
 // someone else's key and for unknown ids; the route layer maps that to 404
 // (contracts/rest-api.md). The owner keeps working afterwards.
@@ -372,7 +364,7 @@ func TestApiKeyDeleteOtherUsersKeyReportsNotFound(t *testing.T) {
 	assert.Zero(t, count, "revoking must delete the document (FR-013a)")
 }
 
-// TestApiKeyLookupMissesAfterRevoke covers T065 "lookup after revoke misses"
+// TestApiKeyLookupMissesAfterRevoke covers "lookup after revoke misses"
 // (FR-013a: a revoked key stops working on its next use).
 func TestApiKeyLookupMissesAfterRevoke(t *testing.T) {
 	store := newApiKeyStore(t)
@@ -400,7 +392,7 @@ func TestApiKeyLookupMissesAfterRevoke(t *testing.T) {
 	assert.Equal(t, "", unknown, "an unknown key must not resolve an owner")
 }
 
-// TestApiKeyLastUsedAtUpdatesAtMostOncePerMinute covers T065
+// TestApiKeyLastUsedAtUpdatesAtMostOncePerMinute covers
 // "SubsonicApiKey.lastUsedAt updates at most once a minute": a lookup stamps
 // lastUsedAt, an immediate second lookup does not re-stamp it, and once the
 // stored stamp is older than a minute the next lookup updates it again.

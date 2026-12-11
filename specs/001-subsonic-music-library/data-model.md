@@ -44,10 +44,10 @@ One audio file, stored once per physical file whatever the number of users (R5).
 | `compilation` | bool | R9 |
 | `mbTrackId`, `mbAlbumId`, `mbArtistId` | string | R9, optional |
 | `hasPicture` | bool | embedded cover art |
-| `albumId` | string | `al-` + hex(sha1(norm(albumArtist‖artist) + "\x00" + norm(album)))[:20] (R5) |
-| `artistId` | string | `ar-` + hex(sha1(norm(albumArtist‖artist)))[:20]; compilations use "Various Artists" |
+| `albumId` | string | `al-` + hex(sha1(artistKey + "\x00" + norm(album)))[:20] (R5) |
+| `artistId` | string | `ar-` + hex(sha1(artistKey))[:20] |
 | `fingerprint` | string | hex(sha1(size, norm(title), norm(artist), norm(album), disc, track, durationMs/1000)); matches moves (R4) |
-| `search` | string | normalized "title artist album albumArtist" for search3 |
+| `searchTokens` | []string | the distinct normalized words of title, artist, album and albumArtist; multikey-indexed, search matches each query word as a prefix of a token |
 | `createdAt` | int64 (ms) | first indexed (`getAlbumList?type=newest`) |
 | `tagVersion` | int | extraction version; a sweep re-tags below the current one (gallery's metadata sweep) |
 | `tagError` | string | set when audio-metadata could not read the file; such tracks are hidden |
@@ -55,6 +55,13 @@ One audio file, stored once per physical file whatever the number of users (R5).
 | `deletedAt` | int64 (ms) | tombstone age; purged after 7 days |
 
 `norm()` = Unicode NFKC, lower-case, trimmed, inner whitespace collapsed.
+
+`artistKey` = `norm("Various Artists")` for a compilation; otherwise `norm(albumArtist)` when that is not
+empty; otherwise `norm(artist)`. The `‖` in older drafts of this document always meant "or" (the
+fallback), never concatenation. The displayed artist name follows the same rule, so an album and its
+artist can never disagree about who they belong to. Ids changed with tag version 3; stars on album and
+artist ids created under the old formula are orphaned by the upgrade (song ids and their annotations are
+unaffected).
 
 **State transitions**:
 
@@ -111,8 +118,10 @@ do.
 | `createdAt`, `changedAt` | int64 (ms) | |
 
 Entries whose track is a tombstone, purged, or not visible to the user are left out of responses but kept
-in `trackIds`. They come back if the track is revived or access returns. `updatePlaylist` indexes refer to
-the stored list.
+in `trackIds`. They come back if the track is revived or access returns. `updatePlaylist`
+`songIndexToRemove` refers to the list the client saw, that is the visible entries; the service maps it to
+stored positions, so hidden entries never shift it. `songIdOffset` is a position in the stored list.
+`createPlaylist` with a `playlistId` replaces that playlist's songs.
 
 **Index**: `{userId: 1, changedAt: -1}`.
 
@@ -148,14 +157,40 @@ server does.
 **Indexes**: unique `{hash: 1}`; `{userId: 1}`. Revoking deletes the document, and the next lookup misses
 (FR-013a).
 
-## Derived views (not stored)
+## Derived views
 
-- **Album**: group of a user's visible live tracks by `albumId`: name, artist, artistId, year (min),
-  genre (most frequent), songCount, duration, created (min `createdAt`), coverArt id = albumId.
-- **Artist**: group by `artistId`: name, albumCount, coverArt = artistId (first album's cover).
-- **Genre**: group by `genre`: songCount, albumCount.
-- **Directory**: `(musicFolderId, relPath)`; children are sub-directories derived from `dir` values below
-  it, plus tracks with `dir` = that path (R6).
+`albums` and `artists` are derived, rebuildable collections maintained on ingest, delete and tag sweep
+(`music.RebuildViews` rebuilds them from the tracks, and the service does so on start when `albums` is
+empty). They hold what is needed to filter, sort and page without touching tracks.
+
+| Field | albums | artists |
+|---|---|---|
+| `_id` | albumId | artistId |
+| `name`, `sortName` | album name | artist name |
+| `artistId`, `sortArtist` | yes | |
+| `year`, `createdAt`, `genres` | min real year, min track `createdAt`, distinct genres | |
+| `mbArtistId` | | optional |
+| `locations` | `[{providerId, dir}]` of its live tracks | same |
+| `searchTokens` | tokens of album and artist name | tokens of the name |
+
+A list request selects and pages ids from the view under the caller's folder filter (`locations` matched
+by `providerId` plus a `dir` equal to or below a folder prefix, so the range is indexed), then aggregates
+songCount, duration and genre from the tracks of just that page's ids with the visibility rule below. An
+album without any visible track is dropped, so a view that lags a write never shows a ghost. The views
+are eventually consistent: a crash between a track write and its view update is repaired by the next
+event on that album or artist, a rebuild, or the rebuild at start.
+
+- **Album**: name, artist, artistId, year (min), genre (most frequent), songCount, duration, created
+  (min `createdAt`), coverArt id = albumId.
+- **Artist**: name, albumCount, coverArt = artistId (first album's cover).
+- **Genre**: group by `genre`: songCount, albumCount (aggregated per request).
+- **Directory**: `(musicFolderId, relPath)`; children are the distinct sub-directories below it (a
+  `distinct` over the `dir` prefix range, never the tracks) plus the tracks with `dir` = that path (R6).
+- **Starred/highest** lists come from the caller's album annotations; **frequent/recent** from the play
+  counts and last-played times of song annotations, played songs only, rolled up to their album.
+
+List endpoints page with `offset` and `size`/`count` (album lists default 10, search 20 per group,
+`getSongsByGenre` and `getRandomSongs` 10), capped at 500. `getArtists` has no default size.
 
 **Visibility rule (FR-002, FR-003)**: a track is visible to a user if and only if it isn't deleted, has
 no `tagError`, and its `(providerId, path)` lies under one of the user's Music Folders, as freshly

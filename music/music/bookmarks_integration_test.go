@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -18,7 +18,7 @@
 
 package music_test
 
-// Bookmark and play queue integration tests (tasks.md T068, US2). They drive
+// Bookmark and play queue integration tests. They drive
 // the music provider exclusively through the NATS-level Subsonic path
 // (subsonicCall), covering:
 //
@@ -38,19 +38,13 @@ package music_test
 //     "Bookmark"/"PlayQueue", following the polling pattern of
 //     TestPlaylistTombstonedEntryHidden).
 //
-// These tests are the test-first deliverable of T068 (test-first rule of the
-// spec): the production handlers (music/music/bookmarks.go, task T074) do not
-// exist yet, so against the current code the dispatcher reports every method
-// below as unsupported (error 0, "<method> is not supported by Seraph") and
-// the tests fail red. They are written to pass unchanged once T074 lands.
-//
 // Track and folder seeding goes straight into Mongo, the assumption of the
-// sibling T029 access tests: the bookmark/play-queue tests exercise the
+// sibling access tests: the bookmark/play-queue tests exercise the
 // per-user listening state, not ingestion, so a deterministic seeded Track
 // document isolates them. The FR-016 tombstone state is likewise set
 // directly on the Track document (setTrackTombstone from the annotations
 // tests), since tombstoning itself is the move identity implementation
-// (T034), not the behaviour under test here. The bookmarks and playQueues
+//, not the behaviour under test here. The bookmarks and playQueues
 // collections are wiped in the scenario setup so the tests stay isolated on
 // the shared music_test database.
 
@@ -60,6 +54,7 @@ import (
 	"fmt"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/require"
@@ -100,7 +95,7 @@ func (s *bookmarkScenario) song(i int) string {
 
 // call runs one Subsonic method for the given user through the NATS-level
 // path (subsonicCall).
-func (s *bookmarkScenario) call(t *testing.T, userId, method string, params map[string][]string) *music.MusicSubsonicResponse {
+func (s *bookmarkScenario) call(t *testing.T, userId, method string, params map[string][]string) *musicapi.MusicSubsonicResponse {
 	t.Helper()
 	return subsonicCall(t, s.nc, userId, method, params)
 }
@@ -142,23 +137,18 @@ func startBookmarkScenario(t *testing.T, spaceProviderId string, titles ...strin
 	return &bookmarkScenario{nc: nc, db: db, providerId: providerId, songs: songIds}
 }
 
-// requireBookmarkOK asserts a Subsonic call succeeded and reports the error -
-// notably the dispatcher's error 0 "<method> is not supported by Seraph",
-// the red state while T074 is missing - when it did not. The nil pointer is
-// formatted as a whole (%+v renders <nil>), never dereferenced, per the
-// pattern in access_integration_test.go.
-func requireBookmarkOK(t *testing.T, method string, res *music.MusicSubsonicResponse) {
+func requireBookmarkOK(t *testing.T, method string, res *musicapi.MusicSubsonicResponse) {
 	t.Helper()
 
 	require.NotNil(t, res, "%s returned no response", method)
 	require.Nil(t, res.Error,
-		"%s must succeed (bookmark/play-queue handlers are task T074; "+
+		"%s must succeed (bookmark/play-queue handlers are not wired; "+
 			"an error 0 here means the handler is not implemented yet), got %+v", method, res.Error)
 }
 
 // decodeBookmarkBody decodes a successful response body into the Subsonic
 // response shape.
-func decodeBookmarkBody(t *testing.T, method string, res *music.MusicSubsonicResponse) spec.Response {
+func decodeBookmarkBody(t *testing.T, method string, res *musicapi.MusicSubsonicResponse) spec.Response {
 	t.Helper()
 
 	body := spec.Response{}
@@ -410,7 +400,7 @@ func TestPlayQueueTombstonedEntryHidden(t *testing.T) {
 	require.Equal(t, []string{live, doomed, bystander}, playQueueEntryIds(t, s, bmTestUser))
 
 	// Tombstone the middle track directly on the Track document (the
-	// move-identity implementation, T034, is not what this test is about).
+	// move-identity implementation is not what this test is about).
 	setTrackTombstone(t, s.db, s.songs[1], true)
 
 	// The response hides the tombstoned entry...

@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -20,10 +20,12 @@ package music
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
@@ -60,7 +62,7 @@ func (m *MusicProvider) startTagSweep(ctx context.Context) {
 // as live ingestion does and run through applyTags (tags.go), the single
 // tag-derivation point - the sweep never re-derives ids, fingerprint,
 // search or tag fields on its own. This is how extraction improvements
-// (e.g. the T011/T012 fields of tag version 2) reach tracks already in
+// (e.g. the fields added by a tag version bump) reach tracks already in
 // the read model without any user action.
 //
 // Concurrency is 1 (the sweep is one goroutine) and a pause separates
@@ -150,14 +152,6 @@ func (m *MusicProvider) nextTagSweepBatch(ctx context.Context, filter bson.M, af
 	return tracks, nil
 }
 
-// sweepRetag re-tags ONE track and writes the result, guarded so a live
-// event racing the sweep for the same path always wins (the write only
-// lands while the document is still below the current version and still
-// not deleted - a live event writes the current version, so whichever
-// order they commit in, the document ends at the current version with
-// the live event's data, or the sweep's data if the live event never
-// landed; a tombstone is never resurrected).
-//
 // A track whose tags cannot be fetched (the file is gone, its provider
 // or the audio-metadata service unreachable, an error class applyTags
 // reports as fatal like NotFound) keeps its old version: it is logged
@@ -223,12 +217,27 @@ func (m *MusicProvider) sweepRetag(ctx context.Context, track Track) error {
 		"albumId":      retagged.AlbumId,
 		"artistId":     retagged.ArtistId,
 		"fingerprint":  retagged.Fingerprint,
-		"search":       retagged.Search,
+		"searchTokens": retagged.SearchTokens,
 		"tagError":     retagged.TagError,
 		"tagVersion":   currentTagVersion,
 	}}
 
-	if _, err := m.db.Collection(tracksCollection).UpdateOne(ctx, filter, update); err != nil {
+	var before Track
+	err = m.db.Collection(tracksCollection).FindOneAndUpdate(ctx, filter, update,
+		options.FindOneAndUpdate().SetReturnDocument(options.Before)).Decode(&before)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		// a live event got there first and maintained the views itself
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("sweep re-tag %s/%s: %w", track.ProviderId, track.Path, err)
+	}
+
+	// The ids may have changed: the old album and artist lose the track and
+	// the new ones gain it.
+	retagged.Id = before.Id
+	retagged.Dir = before.Dir
+	if err := m.refreshViews(ctx, &before, &retagged); err != nil {
 		return fmt.Errorf("sweep re-tag %s/%s: %w", track.ProviderId, track.Path, err)
 	}
 	return nil

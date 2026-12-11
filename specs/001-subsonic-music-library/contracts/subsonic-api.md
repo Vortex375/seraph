@@ -33,7 +33,7 @@ envelope with HTTP 200 when they fail before any bytes are sent.
 
 | Request carries | Result |
 |-----------------|--------|
-| `apiKey` only | key valid → request runs as the key's user; unknown or revoked → **44** |
+| `apiKey` only | key valid → request runs as the key's user; unknown or revoked → **44**; no `c` (client name) → **10** (Seraph-auth callers may omit `c`) |
 | `apiKey` + any of `u`,`p`,`t`,`s` | **43** |
 | `u`+`p` or `u`+`t`+`s`, no `apiKey` | **42** (password/token auth not supported) |
 | none of the above, with `Authorization: Bearer`, `Authorization: Basic` (app password) or session cookie | Seraph's existing auth; failure → **40** |
@@ -51,8 +51,8 @@ envelope with HTTP 200 when they fail before any bytes are sent.
 |-------|---------|-------|
 | System | `ping`, `getLicense` (always valid), `getOpenSubsonicExtensions`, `tokenInfo` (apiKey only), `getUser` (caller only: stream, download, playlist, coverArt roles true; admin, settings, upload, podcast, share, jukebox false) | R11 |
 | Browsing | `getMusicFolders`, `getIndexes`, `getMusicDirectory`, `getGenres`, `getArtists`, `getArtist`, `getAlbum`, `getSong`, `getArtistInfo`, `getArtistInfo2`, `getAlbumInfo`, `getAlbumInfo2` | info calls return only data Seraph has (MusicBrainz ids, cover URLs); no external lookups |
-| Lists | `getAlbumList`, `getAlbumList2` (types: random, newest, highest, frequent, recent, alphabeticalByName, alphabeticalByArtist, starred, byYear, byGenre), `getRandomSongs`, `getSongsByGenre`, `getNowPlaying`, `getStarred`, `getStarred2` | `musicFolderId` filter supported |
-| Search | `search2`, `search3` | `query=""` lists everything (paged), as clients doing a full sync expect |
+| Lists | `getAlbumList`, `getAlbumList2` (types: random, newest, highest, frequent, recent, alphabeticalByName, alphabeticalByArtist, starred, byYear, byGenre), `getRandomSongs`, `getSongsByGenre`, `getNowPlaying`, `getStarred`, `getStarred2` | `musicFolderId` filter supported. Paging: `size`/`count` default 10 (album lists, `getRandomSongs`, `getSongsByGenre`) and are capped at 500; a page past the end is empty. `frequent`/`recent` rank by the caller's song play counts and last-played times (played songs only). `getStarred*` filter by visibility, then page |
+| Search | `search2`, `search3` | `query=""` (or two quote characters) lists everything (paged), as clients doing a full sync expect. Words match as prefixes of the normalized words of title, artist, album and album artist. `songCount`/`artistCount`/`albumCount` default 20, cap 500 |
 | Playlists | `getPlaylists`, `getPlaylist`, `createPlaylist`, `updatePlaylist`, `deletePlaylist` | own playlists only; `username` param other than self → 50 |
 | Media retrieval | `stream`, `download`, `getCoverArt` | original bytes, HTTP Range (R8); `maxBitRate`, `format`, `timeOffset` ignored; `getCoverArt` via the thumbnailer, `size` honoured |
 | Annotation | `star`, `unstar`, `setRating`, `scrobble` | `scrobble` with `submission=false` → now playing; `true` → play count + last played |

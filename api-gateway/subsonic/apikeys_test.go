@@ -44,7 +44,7 @@ import (
 //
 // plus the route-layer name validation (1-100 chars, rune-wise) and the
 // requirement that the routes live on the authenticated apiGroup only. The
-// real store (T070) is not exercised here; a fake stands in. Key material is
+// real store is not exercised here; a fake stands in. Key material is
 // never logged, and no test requires such logging.
 
 // apiKeysFakeStore is an in-memory double for auth.ApiKeyStore. Create issues

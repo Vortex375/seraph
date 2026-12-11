@@ -3,6 +3,8 @@ package spec_test
 import (
 	"encoding/json"
 	"encoding/xml"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -204,5 +206,52 @@ func TestErrorEnvelopeZeroCode(t *testing.T) {
 		!strings.Contains(xmlDoc, `<error code="0"`) ||
 		!strings.Contains(xmlDoc, `getPodcasts is not supported by Seraph`) {
 		t.Errorf("XML error envelope unexpected, got: %s", xmlDoc)
+	}
+}
+
+// TestServerVersionDefault: a build without ldflags advertises the dev
+// default, not a version it does not have.
+func TestServerVersionDefault(t *testing.T) {
+	if os.Getenv("SPEC_LDFLAGS_PROBE") != "" {
+		t.Skip("run by TestServerVersionFromLdflags")
+	}
+	if spec.ServerVersion != "0.0.0-dev" {
+		t.Errorf("ServerVersion = %q, want the dev default", spec.ServerVersion)
+	}
+}
+
+// TestServerVersionFromLdflags: the release build injects the version with
+// -ldflags -X; the variable must be settable that way.
+func TestServerVersionFromLdflags(t *testing.T) {
+	if os.Getenv("SPEC_LDFLAGS_PROBE") != "" {
+		if spec.ServerVersion != "9.9.9-probe" {
+			t.Fatalf("ServerVersion = %q, want the injected value", spec.ServerVersion)
+		}
+		return
+	}
+	cmd := exec.Command("go", "test", "-count=1", "-run", "^TestServerVersionFromLdflags$",
+		"-ldflags", "-X umbasa.net/seraph/subsonic/spec.ServerVersion=9.9.9-probe", ".")
+	cmd.Env = append(os.Environ(), "SPEC_LDFLAGS_PROBE=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("probe failed: %v\n%s", err, out)
+	}
+}
+
+func TestUnsetPlayedIsOmitted(t *testing.T) {
+	for _, v := range []any{&spec.TrackChild{}, &spec.Album{}} {
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "played") {
+			t.Errorf("JSON has played: %s", data)
+		}
+		data, err = xml.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "played") {
+			t.Errorf("XML has played: %s", data)
+		}
 	}
 }

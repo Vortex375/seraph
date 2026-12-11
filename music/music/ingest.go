@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -89,19 +89,12 @@ var prefixCacheSelfHealInterval = 500 * time.Millisecond
 // extension, case-insensitive on the basename.
 var coverImageNamePattern = regexp.MustCompile(`(?i)^(cover|folder|front)\.(jpg|jpeg|png|webp)$`)
 
-// audioExtensions are the file name suffixes treated as audio when the
-// event's MIME type is missing or generic (research.md): the MIME audio/*
-// check comes first, this is only the fallback for events that carry no
-// usable MIME.
 var audioExtensions = map[string]bool{
 	"mp3": true, "flac": true, "ogg": true, "oga": true, "opus": true,
 	"m4a": true, "aac": true, "wav": true, "wma": true, "m4b": true,
 	"aiff": true, "aif": true, "alac": true, "ape": true,
 }
 
-// isAudioFile reports whether the event describes an audio file: the MIME
-// type starts with "audio/", or - when the MIME is missing or not
-// authoritative - the file name suffix is a known audio extension.
 func isAudioFile(ev *events.FileChangedEvent) bool {
 	if strings.HasPrefix(ev.Mime, "audio/") {
 		return true
@@ -147,7 +140,7 @@ func (p prefix) contains(providerId string, candidatePath string) bool {
 // point of caching it.
 //
 // The cache is rebuilt on startup and on folder ADD (see folders.go); the
-// spaces.changed consumer (T037) will keep it current when a Space's
+// spaces.changed consumer will keep it current when a Space's
 // resolution changes underneath a folder. refreshPrefixCache below is the
 // seam every one of those call sites shares.
 type prefixCache struct {
@@ -588,17 +581,49 @@ func (ic *ingestConsumer) handleWork(ctx context.Context, ev *events.FileChanged
 	msg.Ack()
 }
 
-// markDeleted tombstones a Track in response to a "deleted" file-change
-// event: the document is flagged (deleted, deletedAt) rather than physically
-// removed, so a later re-creation at the same path is an ordinary upsert and
-// the move-identity logic (T034) can still match it by fingerprint. A path
-// with no Track document (e.g. a deleted non-audio file) matches nothing,
-// which is not an error.
+// markDeleted tombstones the live Track at (providerId, filePath) in response
+// to a "deleted" file-change event: the document is flagged (deleted,
+// deletedAt) rather than physically removed, so a later re-creation can still
+// be matched by fingerprint (identity.go). A path with no live Track (e.g. a
+// deleted non-audio file, or a path that only holds a tombstone) matches
+// nothing, which is not an error.
+//
+// A move arrives as a delete and a create that the parallel workers may
+// handle in either order. When the create came first, the file already lives
+// on as a new Track; carryIdentity hands the old Track's stars and playlist
+// entries to it before the old one is tombstoned (and again after, for a
+// create racing this very call).
 func (m *MusicProvider) markDeleted(ctx context.Context, providerId string, filePath string) error {
-	_, err := m.db.Collection(tracksCollection).UpdateOne(ctx,
-		bson.M{"providerId": providerId, "path": filePath},
-		bson.M{"$set": bson.M{"deleted": true, "deletedAt": time.Now().UnixMilli()}})
-	return err
+	coll := m.db.Collection(tracksCollection)
+	live := bson.M{"providerId": providerId, "path": filePath, "deleted": false}
+
+	var existing Track
+	err := coll.FindOne(ctx, live).Decode(&existing)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := m.carryIdentity(ctx, &existing); err != nil {
+		return err
+	}
+
+	var before Track
+	err = coll.FindOneAndUpdate(ctx, bson.M{"_id": existing.Id, "deleted": false},
+		bson.M{"$set": bson.M{"deleted": true, "deletedAt": time.Now().UnixMilli()}},
+		options.FindOneAndUpdate().SetReturnDocument(options.Before)).Decode(&before)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	if err := m.carryIdentity(ctx, &before); err != nil {
+		return err
+	}
+	return m.refreshViews(ctx, &before, nil)
 }
 
 // upsertTrack ingests a created/changed audio file: it fetches the tags
@@ -668,7 +693,7 @@ func (m *MusicProvider) upsertTrack(ctx context.Context, ev *events.FileChangedE
 		return err
 	}
 	if revived {
-		return nil
+		return m.refreshViews(ctx, nil, &track)
 	}
 
 	update := bson.M{
@@ -676,10 +701,31 @@ func (m *MusicProvider) upsertTrack(ctx context.Context, ev *events.FileChangedE
 		"$setOnInsert": bson.M{"createdAt": time.Now().UnixMilli()},
 	}
 
-	_, err = m.db.Collection(tracksCollection).UpdateOne(ctx,
-		bson.M{"providerId": ev.ProviderID, "path": ev.Path},
-		update, options.UpdateOne().SetUpsert(true))
-	return err
+	// Only a live document at this path is updated: a tombstone left at the
+	// same path belongs to the identity window (identity.go) and must stay
+	// as it is. Without a live one, the upsert inserts a fresh track.
+	var before Track
+	err = m.db.Collection(tracksCollection).FindOneAndUpdate(ctx,
+		bson.M{"providerId": ev.ProviderID, "path": ev.Path, "deleted": false},
+		update, options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.Before)).Decode(&before)
+	switch {
+	case errors.Is(err, mongo.ErrNoDocuments):
+		// Inserted. The file may be the other half of a move whose delete
+		// was handled first and found nothing to follow yet.
+		err = m.db.Collection(tracksCollection).FindOne(ctx,
+			bson.M{"providerId": ev.ProviderID, "path": ev.Path, "deleted": false}).Decode(&track)
+		if err != nil {
+			return err
+		}
+		if err := m.adoptIdentity(ctx, &track); err != nil {
+			return err
+		}
+		return m.refreshViews(ctx, nil, &track)
+	case err != nil:
+		return err
+	}
+	track.Id = before.Id
+	return m.refreshViews(ctx, &before, &track)
 }
 
 // upsertCoverImage records a folder-image candidate (cover|folder|front
@@ -737,7 +783,7 @@ var errDuplicateCoverRace = errors.New("cover image directory kept racing anothe
 
 // reportIngestJob reports the ingest queue's backlog as the Queue Job
 // music.ingest, polling the consumer every 10 s until ctx is cancelled
-// (parity with gallery's reportIngestJob; T060 wires the job contracts).
+// (parity with gallery's reportIngestJob).
 func (m *MusicProvider) reportIngestJob(ctx context.Context, cons jetstream.Consumer) {
 	job := messaging.NewJob(m.nc, "music.ingest", "Music ingest")
 	defer job.Close()

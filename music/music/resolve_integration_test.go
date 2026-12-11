@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with Seraph.  If not, see <http://www.gnu.org/licenses/>.
 
-// Cover-art resolve integration tests (tasks.md T043): seraph.music.resolve
+// Cover-art resolve integration tests: seraph.music.resolve
 // with purpose "cover" resolves a song, album or artist id to one file per
 // the CoverImage rule in specs/001-subsonic-music-library/data-model.md -
 // the first track with Track.hasPicture, else the CoverImage of the
@@ -24,14 +24,6 @@
 // (not visible to the calling user per the data-model.md visibility rule)
 // returns Subsonic error 70 (not found), never 50, so foreign ids can't be
 // probed.
-//
-// These tests are written first (test-first, like T026/T029): against the
-// current placeholder handleResolve - which always reports kind "none" -
-// they fail red, and must pass unchanged once T048 (music/music/resolve.go)
-// lands. The seeded documents go straight into Mongo (Track/CoverImage/
-// MusicFolder), following access_integration_test.go's pattern, because the
-// resolve tests exercise the resolve contract directly rather than the
-// ingest pipeline.
 package music_test
 
 import (
@@ -39,6 +31,7 @@ import (
 	"path"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/require"
@@ -51,12 +44,12 @@ import (
 // resolveCall sends one seraph.music.resolve request through
 // MusicResolveTopic, the way api-gateway does (stream, download,
 // getCoverArt), and returns the response.
-func resolveCall(t *testing.T, nc *nats.Conn, userId, id, purpose string) *music.MusicResolveResponse {
+func resolveCall(t *testing.T, nc *nats.Conn, userId, id, purpose string) *musicapi.MusicResolveResponse {
 	t.Helper()
 
-	res := music.MusicResolveResponse{}
-	err := messaging.Request(context.Background(), nc, music.MusicResolveTopic,
-		messaging.Json(&music.MusicResolveRequest{
+	res := musicapi.MusicResolveResponse{}
+	err := messaging.Request(context.Background(), nc, musicapi.MusicResolveTopic,
+		messaging.Json(&musicapi.MusicResolveRequest{
 			UserId:  userId,
 			Id:      id,
 			Purpose: purpose,
@@ -123,27 +116,28 @@ func seedResolveTrack(t *testing.T, db *mongo.Database, id bson.ObjectID, provid
 	t.Helper()
 
 	track := music.Track{
-		Id:          id,
-		ProviderId:  providerId,
-		Path:        filePath,
-		Dir:         path.Dir(filePath),
-		Size:        1234,
-		ModTime:     time.Now().UnixMilli(),
-		Mime:        "audio/mpeg",
-		Suffix:      "mp3",
-		Title:       title,
-		Artist:      "Resolve Artist",
-		Album:       album,
-		AlbumArtist: "Resolve Artist",
-		AlbumId:     albumId,
-		ArtistId:    "ar-0000000000000000000a",
-		HasPicture:  hasPicture,
-		Track:       trackNumber,
-		Search:      title + " resolve artist " + album + " resolve artist",
-		CreatedAt:   time.Now().UnixMilli(),
+		Id:           id,
+		ProviderId:   providerId,
+		Path:         filePath,
+		Dir:          path.Dir(filePath),
+		Size:         1234,
+		ModTime:      time.Now().UnixMilli(),
+		Mime:         "audio/mpeg",
+		Suffix:       "mp3",
+		Title:        title,
+		Artist:       "Resolve Artist",
+		Album:        album,
+		AlbumArtist:  "Resolve Artist",
+		AlbumId:      albumId,
+		ArtistId:     "ar-0000000000000000000a",
+		HasPicture:   hasPicture,
+		Track:        trackNumber,
+		SearchTokens: music.SearchTokensFor(title, "Resolve Artist", album, "Resolve Artist"),
+		CreatedAt:    time.Now().UnixMilli(),
 	}
 	_, err := db.Collection("tracks").InsertOne(context.Background(), track)
 	require.NoError(t, err)
+	require.NoError(t, music.RebuildViews(context.Background(), db))
 }
 
 // seedResolveCoverImage inserts a CoverImage document for the physical
@@ -181,10 +175,10 @@ func TestResolveCoverTrackWithEmbeddedPicture(t *testing.T) {
 	var track music.Track
 	require.NoError(t, db.Collection("tracks").FindOne(context.Background(), bson.M{}).Decode(&track))
 
-	res := resolveCall(t, nc, "pino", track.Id.Hex(), music.MusicResolvePurposeCover)
+	res := resolveCall(t, nc, "pino", track.Id.Hex(), musicapi.MusicResolvePurposeCover)
 
 	require.Nil(t, res.Error)
-	require.Equal(t, music.MusicResolveKindFile, res.Kind)
+	require.Equal(t, musicapi.MusicResolveKindFile, res.Kind)
 	require.Equal(t, "physical-music", res.ProviderId)
 	require.Equal(t, physicalPath, res.Path)
 }
@@ -217,10 +211,10 @@ func TestResolveCoverAlbumUsesFolderImageWhenNoEmbeddedArt(t *testing.T) {
 		seedResolveCoverImage(t, db, "physical-music", secondDir, secondDir+"/cover.jpg")
 	})
 
-	res := resolveCall(t, nc, "pino", albumId, music.MusicResolvePurposeCover)
+	res := resolveCall(t, nc, "pino", albumId, musicapi.MusicResolvePurposeCover)
 
 	require.Nil(t, res.Error)
-	require.Equal(t, music.MusicResolveKindFile, res.Kind)
+	require.Equal(t, musicapi.MusicResolveKindFile, res.Kind)
 	require.Equal(t, "physical-music", res.ProviderId)
 	require.Equal(t, imagePath, res.Path)
 }
@@ -243,10 +237,10 @@ func TestResolveCoverNoneWhenNoArtOfAnyKind(t *testing.T) {
 	require.NoError(t, db.Collection("tracks").FindOne(context.Background(), bson.M{}).Decode(&track))
 
 	for _, id := range []string{track.Id.Hex(), albumId} {
-		res := resolveCall(t, nc, "pino", id, music.MusicResolvePurposeCover)
+		res := resolveCall(t, nc, "pino", id, musicapi.MusicResolvePurposeCover)
 
 		require.Nil(t, res.Error)
-		require.Equal(t, music.MusicResolveKindNone, res.Kind)
+		require.Equal(t, musicapi.MusicResolveKindNone, res.Kind)
 		require.Empty(t, res.ProviderId)
 		require.Empty(t, res.Path)
 	}
@@ -274,27 +268,21 @@ func TestResolveCoverForeignIdIsNotFound(t *testing.T) {
 	})
 
 	// The other user's song id, resolved by pino: error 70, never 50.
-	res := resolveCall(t, nc, "pino", foreignId.Hex(), music.MusicResolvePurposeCover)
+	res := resolveCall(t, nc, "pino", foreignId.Hex(), musicapi.MusicResolvePurposeCover)
 	require.NotNil(t, res.Error)
 	require.Equal(t, 70, res.Error.Code)
 
 	// An id that never existed: the same error 70, so the two are
 	// indistinguishable.
-	res = resolveCall(t, nc, "pino", "ffffffffffffffffffffffff", music.MusicResolvePurposeCover)
+	res = resolveCall(t, nc, "pino", "ffffffffffffffffffffffff", musicapi.MusicResolvePurposeCover)
 	require.NotNil(t, res.Error)
 	require.Equal(t, 70, res.Error.Code)
 }
 
-// The tests below extend T043 with the cases the cover-art tests do not
-// cover (added by the T048 implementor, written red-first against the
-// placeholder like the rest of this file): purpose "audio" on a visible
-// track, cover resolution of an "ar-" artist id via its first album, and
-// the malformed-id / unknown-purpose error surface.
-
 // requireResolveNotFound asserts the response is the plain "not found or
 // not visible" error of the resolve contract: Subsonic error 70 - never 50,
 // which would confirm the id exists - with no file reported.
-func requireResolveNotFound(t *testing.T, res *music.MusicResolveResponse) {
+func requireResolveNotFound(t *testing.T, res *musicapi.MusicResolveResponse) {
 	t.Helper()
 
 	require.NotNil(t, res.Error, "expected a resolve error, got kind %q", res.Kind)
@@ -302,7 +290,7 @@ func requireResolveNotFound(t *testing.T, res *music.MusicResolveResponse) {
 		"expected error 70 (not found / not visible, never 50), got code %d", res.Error.Code)
 	require.Empty(t, res.ProviderId, "an error response must carry no providerId")
 	require.Empty(t, res.Path, "an error response must carry no path")
-	require.Equal(t, music.MusicResolveKindNone, res.Kind,
+	require.Equal(t, musicapi.MusicResolveKindNone, res.Kind,
 		"an error response must carry no file")
 }
 
@@ -378,10 +366,10 @@ func TestResolveAudioReturnsVisibleTrackFile(t *testing.T) {
 		})
 	})
 
-	res := resolveCall(t, nc, "pino", songId.Hex(), music.MusicResolvePurposeAudio)
+	res := resolveCall(t, nc, "pino", songId.Hex(), musicapi.MusicResolvePurposeAudio)
 
 	require.Nil(t, res.Error, "audio resolve must succeed, got %+v", res.Error)
-	require.Equal(t, music.MusicResolveKindFile, res.Kind)
+	require.Equal(t, musicapi.MusicResolveKindFile, res.Kind)
 	require.Equal(t, "physical-music", res.ProviderId)
 	require.Equal(t, physicalPath, res.Path)
 	require.Equal(t, "audio/flac", res.Mime)
@@ -432,17 +420,17 @@ func TestResolveAudioForeignOrUnknownIdIsNotFound(t *testing.T) {
 	})
 
 	// The album id of pino's world is not a song: audio resolves songs only.
-	requireResolveNotFound(t, resolveCall(t, nc, "pino", "al-000000000000000000e5", music.MusicResolvePurposeAudio))
+	requireResolveNotFound(t, resolveCall(t, nc, "pino", "al-000000000000000000e5", musicapi.MusicResolvePurposeAudio))
 
 	// A tombstoned track under the caller's own folder: plain 70.
-	requireResolveNotFound(t, resolveCall(t, nc, "pino", deadId.Hex(), music.MusicResolvePurposeAudio))
+	requireResolveNotFound(t, resolveCall(t, nc, "pino", deadId.Hex(), musicapi.MusicResolvePurposeAudio))
 
 	// A foreign song id: plain 70 ...
-	foreign := resolveCall(t, nc, "pino", foreignId.Hex(), music.MusicResolvePurposeAudio)
+	foreign := resolveCall(t, nc, "pino", foreignId.Hex(), musicapi.MusicResolvePurposeAudio)
 	requireResolveNotFound(t, foreign)
 
 	// ... indistinguishable from a song id that never existed.
-	missing := resolveCall(t, nc, "pino", "ffffffffffffffffffffffff", music.MusicResolvePurposeAudio)
+	missing := resolveCall(t, nc, "pino", "ffffffffffffffffffffffff", musicapi.MusicResolvePurposeAudio)
 	requireResolveNotFound(t, missing)
 	require.Equal(t, foreign.Error.Code, missing.Error.Code,
 		"a foreign id and a missing id must not be distinguishable")
@@ -491,10 +479,10 @@ func TestResolveCoverArtistUsesFirstAlbumCover(t *testing.T) {
 		})
 	})
 
-	res := resolveCall(t, nc, "pino", "ar-000000000000000000d7", music.MusicResolvePurposeCover)
+	res := resolveCall(t, nc, "pino", "ar-000000000000000000d7", musicapi.MusicResolvePurposeCover)
 
 	require.Nil(t, res.Error, "artist cover resolve must succeed, got %+v", res.Error)
-	require.Equal(t, music.MusicResolveKindNone, res.Kind,
+	require.Equal(t, musicapi.MusicResolveKindNone, res.Kind,
 		"the artist cover follows the first album (lowest year), which has no art")
 	require.Empty(t, res.ProviderId)
 	require.Empty(t, res.Path)
@@ -528,10 +516,10 @@ func TestResolveCoverArtistFirstAlbumFolderImage(t *testing.T) {
 		seedResolveCoverImage(t, db, "physical-music", artistDir, imagePath)
 	})
 
-	res := resolveCall(t, nc, "pino", "ar-000000000000000000a8", music.MusicResolvePurposeCover)
+	res := resolveCall(t, nc, "pino", "ar-000000000000000000a8", musicapi.MusicResolvePurposeCover)
 
 	require.Nil(t, res.Error, "artist cover resolve must succeed, got %+v", res.Error)
-	require.Equal(t, music.MusicResolveKindFile, res.Kind)
+	require.Equal(t, musicapi.MusicResolveKindFile, res.Kind)
 	require.Equal(t, "physical-music", res.ProviderId)
 	require.Equal(t, imagePath, res.Path)
 	require.Equal(t, "image/webp", res.Mime)
@@ -556,7 +544,7 @@ func TestResolveMalformedIdsAndUnknownPurposeAreNotFound(t *testing.T) {
 		bson.NewObjectID().Hex()[:23], // 23 hex, a song id needs 24
 		"d:whatever",                  // directory ids are not resolvable
 	} {
-		for _, purpose := range []string{music.MusicResolvePurposeAudio, music.MusicResolvePurposeCover} {
+		for _, purpose := range []string{musicapi.MusicResolvePurposeAudio, musicapi.MusicResolvePurposeCover} {
 			requireResolveNotFound(t, resolveCall(t, nc, "pino", id, purpose))
 		}
 	}

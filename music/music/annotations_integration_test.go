@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -18,7 +18,7 @@
 
 package music_test
 
-// Annotation and playlist integration tests (tasks.md T042, US3). They drive
+// Annotation and playlist integration tests. They drive
 // the music provider exclusively through the NATS-level Subsonic path
 // (subsonicCall), covering:
 //
@@ -27,7 +27,7 @@ package music_test
 //   - setRating with values 0-5 persisting to Annotation.rating, and values
 //     outside 0-5 rejected with Subsonic error 10;
 //   - scrobble with submission=true incrementing Annotation.playCount and
-//     setting Annotation.lastPlayedAt (submission=false / NowPlaying is T046
+//     setting Annotation.lastPlayedAt (submission=false / NowPlaying
 //     scope and not covered here);
 //   - getStarred2 listing the caller's starred tracks in the Subsonic
 //     response shape;
@@ -42,19 +42,12 @@ package music_test
 //     used");
 //   - cross-user isolation: annotations and playlists are keyed per user.
 //
-// These tests are the test-first deliverable of T042 (test-first rule of the
-// spec): the production handlers (music/music/annotations.go,
-// music/music/playlists.go, tasks T046/T047) do not exist yet, so against the
-// current code the dispatcher reports every method below as unsupported
-// (error 0, "<method> is not supported by Seraph") and the tests fail red.
-// They are written to pass unchanged once T046/T047 land.
-//
 // Track and folder seeding goes straight into Mongo, the assumption of the
-// sibling T029 access tests: the annotation/playlist tests exercise the
+// sibling access tests: the annotation/playlist tests exercise the
 // per-user listening state, not ingestion, so a deterministic seeded Track
 // document isolates them. The FR-016 tombstone state is likewise set
 // directly on the Track document, since tombstoning itself is the move
-// identity implementation (T034), not the behaviour under test here.
+// identity implementation, not the behaviour under test here.
 
 import (
 	"context"
@@ -64,6 +57,7 @@ import (
 	"strconv"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/require"
@@ -94,6 +88,7 @@ type annotationScenario struct {
 	nc         *nats.Conn
 	db         *mongo.Database
 	providerId string
+	stub       *accessResolveStub
 	// songs holds the song ids of the seeded tracks, in seed order.
 	songs []bson.ObjectID
 }
@@ -105,7 +100,7 @@ func (s *annotationScenario) song(i int) string {
 
 // call runs one Subsonic method for the given user through the NATS-level
 // path (subsonicCall).
-func (s *annotationScenario) call(t *testing.T, userId, method string, params map[string][]string) *music.MusicSubsonicResponse {
+func (s *annotationScenario) call(t *testing.T, userId, method string, params map[string][]string) *musicapi.MusicSubsonicResponse {
 	t.Helper()
 	return subsonicCall(t, s.nc, userId, method, params)
 }
@@ -144,26 +139,21 @@ func startAnnotationScenario(t *testing.T, spaceProviderId string, titles ...str
 
 	stub.addSpace(annotTestUser, spaceProviderId, providerId, mountPath)
 
-	return &annotationScenario{nc: nc, db: db, providerId: providerId, songs: songIds}
+	return &annotationScenario{nc: nc, db: db, providerId: providerId, stub: stub, songs: songIds}
 }
 
-// requireAnnotOK asserts a Subsonic call succeeded and reports the error -
-// notably the dispatcher's error 0 "<method> is not supported by Seraph",
-// the red state while T046/T047 are missing - when it did not. The nil
-// pointer is formatted as a whole (%+v renders <nil>), never dereferenced,
-// per the pattern in access_integration_test.go.
-func requireAnnotOK(t *testing.T, method string, res *music.MusicSubsonicResponse) {
+func requireAnnotOK(t *testing.T, method string, res *musicapi.MusicSubsonicResponse) {
 	t.Helper()
 
 	require.NotNil(t, res, "%s returned no response", method)
 	require.Nil(t, res.Error,
-		"%s must succeed (annotation/playlist handlers are tasks T046/T047; "+
+		"%s must succeed (annotation/playlist handlers are not wired; "+
 			"an error 0 here means the handler is not implemented yet), got %+v", method, res.Error)
 }
 
 // requireAnnotErrorCode asserts a Subsonic call failed with exactly the
 // given error code from the contracts/subsonic-api.md error table.
-func requireAnnotErrorCode(t *testing.T, method string, res *music.MusicSubsonicResponse, code int) {
+func requireAnnotErrorCode(t *testing.T, method string, res *musicapi.MusicSubsonicResponse, code int) {
 	t.Helper()
 
 	require.NotNil(t, res, "%s returned no response", method)
@@ -175,7 +165,7 @@ func requireAnnotErrorCode(t *testing.T, method string, res *music.MusicSubsonic
 
 // decodeAnnotBody decodes a successful response body into the Subsonic
 // response shape.
-func decodeAnnotBody(t *testing.T, method string, res *music.MusicSubsonicResponse) spec.Response {
+func decodeAnnotBody(t *testing.T, method string, res *musicapi.MusicSubsonicResponse) spec.Response {
 	t.Helper()
 
 	body := spec.Response{}
@@ -219,7 +209,7 @@ func findPlaylistByName(t *testing.T, db *mongo.Database, userId, name string) *
 
 // setTrackTombstone flips the deleted flag on a track document directly in
 // Mongo - test setup for FR-016, standing in for a file delete that the
-// move identity implementation (T034) would perform.
+// move identity implementation would perform.
 func setTrackTombstone(t *testing.T, db *mongo.Database, songId bson.ObjectID, deleted bool) {
 	t.Helper()
 
@@ -274,9 +264,6 @@ func playlistEntryIds(t *testing.T, s *annotationScenario, userId, playlistId st
 	return ids
 }
 
-// createTestPlaylist creates a playlist for the scenario user through the
-// API and returns its Subsonic id (the Playlist _id in hex form), asserting
-// on success - the red state while T047 is missing.
 func createTestPlaylist(t *testing.T, s *annotationScenario, userId, name string) string {
 	t.Helper()
 
@@ -587,7 +574,7 @@ func TestPlaylistTombstonedEntryHidden(t *testing.T) {
 		playlistEntryIds(t, s, annotTestUser, playlistId))
 
 	// Tombstone the middle track directly on the Track document (the
-	// move-identity implementation, T034, is not what this test is about).
+	// move-identity implementation is not what this test is about).
 	setTrackTombstone(t, s.db, s.songs[1], true)
 
 	// The response hides the tombstoned entry...
@@ -662,16 +649,6 @@ func TestAnnotationUsernameOtherUserError50(t *testing.T) {
 		"a rejected annotation call must not create the caller's Annotation")
 }
 
-// ---------------------------------------------------------------------------
-// T046 additions: the coverage the T042 file explicitly deferred to the
-// annotation implementation - getNowPlaying (submission=false scrobble and
-// the duration+1min expiry, against the injectable NowPlaying clock), the
-// legacy getStarred payload, starring derived al-/ar- ids, and the
-// annotation rows of the username -> error 50 rule (the shared
-// TestAnnotationUsernameOtherUserError50 above stays red until WP-047 wires
-// the playlist methods it also exercises).
-// ---------------------------------------------------------------------------
-
 // seedNowPlayingTrack seeds a visible live Track with an explicit duration -
 // the duration drives the NowPlaying expiry, which the seeded tracks of
 // startAnnotationScenario (duration 0) cannot express.
@@ -680,26 +657,27 @@ func seedNowPlayingTrack(t *testing.T, db *mongo.Database, id bson.ObjectID, pro
 
 	now := time.Now().UnixMilli()
 	track := music.Track{
-		Id:          id,
-		ProviderId:  providerId,
-		Path:        filePath,
-		Dir:         path.Dir(filePath),
-		Size:        1234,
-		ModTime:     now,
-		Mime:        "audio/mpeg",
-		Suffix:      "mp3",
-		Title:       "Now Track",
-		Artist:      "Now Artist",
-		Album:       "Now Album",
-		AlbumArtist: "Now Artist",
-		AlbumId:     "al-000000000000000000a1",
-		ArtistId:    "ar-000000000000000000b1",
-		DurationMs:  durationMs,
-		Search:      "now track now artist now album",
-		CreatedAt:   now,
+		Id:           id,
+		ProviderId:   providerId,
+		Path:         filePath,
+		Dir:          path.Dir(filePath),
+		Size:         1234,
+		ModTime:      now,
+		Mime:         "audio/mpeg",
+		Suffix:       "mp3",
+		Title:        "Now Track",
+		Artist:       "Now Artist",
+		Album:        "Now Album",
+		AlbumArtist:  "Now Artist",
+		AlbumId:      "al-000000000000000000a1",
+		ArtistId:     "ar-000000000000000000b1",
+		DurationMs:   durationMs,
+		SearchTokens: music.SearchTokensFor("Now Track", "Now Artist", "Now Album", "Now Artist"),
+		CreatedAt:    now,
 	}
 	_, err := db.Collection("tracks").InsertOne(context.Background(), track)
 	require.NoError(t, err)
+	require.NoError(t, music.RebuildViews(context.Background(), db))
 }
 
 // TestAnnotationNowPlaying covers scrobble submission=false: the track
@@ -739,7 +717,7 @@ func TestAnnotationNowPlaying(t *testing.T) {
 	})
 	subscribeSpaceResolve(t, nc, map[string][]string{annotTestUser: {spaceProviderId}})
 
-	call := func(userId, method string, params map[string][]string) *music.MusicSubsonicResponse {
+	call := func(userId, method string, params map[string][]string) *musicapi.MusicSubsonicResponse {
 		t.Helper()
 		return subsonicCall(t, nc, userId, method, params)
 	}
@@ -925,12 +903,6 @@ func TestAnnotationStarredMusicFolderIdScope(t *testing.T) {
 	requireAnnotErrorCode(t, "getStarred2", res, 70)
 }
 
-// TestAnnotationUsernameOtherUser50Cases covers the annotation rows of the
-// username -> error 50 rule: a username parameter naming another user is
-// rejected before any read or write, and creates no Annotation for the
-// caller. (The shared TestAnnotationUsernameOtherUserError50 above covers
-// the same rule across annotation AND playlist methods; it stays red until
-// WP-047 wires the playlist methods it also exercises.)
 func TestAnnotationUsernameOtherUser50Cases(t *testing.T) {
 	s := startAnnotationScenario(t, "annot-username50", "Protected Song")
 	songId := s.song(0)

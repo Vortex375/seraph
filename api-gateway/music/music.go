@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats.go"
@@ -31,7 +32,6 @@ import (
 	"umbasa.net/seraph/api-gateway/gateway-handler"
 	"umbasa.net/seraph/logging"
 	"umbasa.net/seraph/messaging"
-	music "umbasa.net/seraph/music/music"
 )
 
 var Module = fx.Module("music",
@@ -81,8 +81,8 @@ func New(p Params) Result {
 
 func (h *musicHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicApiGroup *gin.RouterGroup) {
 	apiGroup.GET("music/folders", func(ctx *gin.Context) {
-		req := music.MusicFolderCrudRequest{
-			Operation: music.MusicFolderOperationList,
+		req := musicapi.MusicFolderCrudRequest{
+			Operation: musicapi.MusicFolderOperationList,
 			UserId:    h.auth.GetUserId(ctx.Request.Context()),
 		}
 
@@ -97,7 +97,12 @@ func (h *musicHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicA
 			return
 		}
 
-		ctx.JSON(http.StatusOK, res)
+		// The contract's shape: a bare array, [] when there are no folders.
+		folders := res.Folders
+		if folders == nil {
+			folders = []musicapi.MusicFolderInfo{}
+		}
+		ctx.JSON(http.StatusOK, folders)
 	})
 
 	apiGroup.POST("music/folders", func(ctx *gin.Context) {
@@ -117,10 +122,10 @@ func (h *musicHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicA
 			return
 		}
 
-		req := music.MusicFolderCrudRequest{
-			Operation: music.MusicFolderOperationAdd,
+		req := musicapi.MusicFolderCrudRequest{
+			Operation: musicapi.MusicFolderOperationAdd,
 			UserId:    h.auth.GetUserId(ctx.Request.Context()),
-			Folder: music.MusicFolderRef{
+			Folder: musicapi.MusicFolderRef{
 				SpaceProviderId: body.SpaceProviderId,
 				Path:            body.Path,
 			},
@@ -137,14 +142,18 @@ func (h *musicHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicA
 			return
 		}
 
-		ctx.JSON(http.StatusCreated, res)
+		if len(res.Folders) == 0 {
+			ctx.AbortWithError(http.StatusInternalServerError, errors.New("music service returned no folder"))
+			return
+		}
+		ctx.JSON(http.StatusCreated, res.Folders[0])
 	})
 
 	apiGroup.DELETE("music/folders/:id", func(ctx *gin.Context) {
-		req := music.MusicFolderCrudRequest{
-			Operation: music.MusicFolderOperationRemove,
+		req := musicapi.MusicFolderCrudRequest{
+			Operation: musicapi.MusicFolderOperationRemove,
 			UserId:    h.auth.GetUserId(ctx.Request.Context()),
-			Folder: music.MusicFolderRef{
+			Folder: musicapi.MusicFolderRef{
 				Id: ctx.Param("id"),
 			},
 		}
@@ -164,10 +173,10 @@ func (h *musicHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicA
 	})
 
 	apiGroup.POST("music/folders/:id/rescan", func(ctx *gin.Context) {
-		req := music.MusicFolderCrudRequest{
-			Operation: music.MusicFolderOperationRescan,
+		req := musicapi.MusicFolderCrudRequest{
+			Operation: musicapi.MusicFolderOperationRescan,
 			UserId:    h.auth.GetUserId(ctx.Request.Context()),
-			Folder: music.MusicFolderRef{
+			Folder: musicapi.MusicFolderRef{
 				Id: ctx.Param("id"),
 			},
 		}
@@ -187,41 +196,41 @@ func (h *musicHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicA
 	})
 }
 
-// errorStatus maps a [music.MusicFolderCrudResponse] to its HTTP status code,
+// errorStatus maps a [musicapi.MusicFolderCrudResponse] to its HTTP status code,
 // per the Music Folders table in specs/001-subsonic-music-library/contracts/
 // rest-api.md. It returns the success status of the operation when the
 // response carries no error. Anything unmapped falls back to 500.
-func errorStatus(operation string, res *music.MusicFolderCrudResponse) int {
+func errorStatus(operation string, res *musicapi.MusicFolderCrudResponse) int {
 	switch operation {
-	case music.MusicFolderOperationList:
+	case musicapi.MusicFolderOperationList:
 		if res.ErrorClass != "" {
 			return http.StatusInternalServerError
 		}
 		return http.StatusOK
-	case music.MusicFolderOperationAdd:
+	case musicapi.MusicFolderOperationAdd:
 		switch res.ErrorClass {
 		case "":
 			return http.StatusCreated
-		case music.MusicFolderErrorClassForbidden:
+		case musicapi.MusicFolderErrorClassForbidden:
 			return http.StatusForbidden
-		case music.MusicFolderErrorClassInvalid:
+		case musicapi.MusicFolderErrorClassInvalid:
 			// the folder is already added
 			return http.StatusConflict
 		}
-	case music.MusicFolderOperationRemove:
+	case musicapi.MusicFolderOperationRemove:
 		switch res.ErrorClass {
 		case "":
 			return http.StatusNoContent
-		case music.MusicFolderErrorClassNotFound:
+		case musicapi.MusicFolderErrorClassNotFound:
 			return http.StatusNotFound
 		}
-	case music.MusicFolderOperationRescan:
+	case musicapi.MusicFolderOperationRescan:
 		switch res.ErrorClass {
 		case "":
 			return http.StatusAccepted
-		case music.MusicFolderErrorClassNotFound:
+		case musicapi.MusicFolderErrorClassNotFound:
 			return http.StatusNotFound
-		case music.MusicFolderErrorClassBusy:
+		case musicapi.MusicFolderErrorClassBusy:
 			// a rescan of that folder is already running
 			return http.StatusConflict
 		}
@@ -231,13 +240,13 @@ func errorStatus(operation string, res *music.MusicFolderCrudResponse) int {
 
 // abortServiceError reports a service errorClass as JSON, mirroring the
 // gateway's AbortWithStatusJSON convention.
-func abortServiceError(ctx *gin.Context, status int, res *music.MusicFolderCrudResponse) {
+func abortServiceError(ctx *gin.Context, status int, res *musicapi.MusicFolderCrudResponse) {
 	ctx.AbortWithStatusJSON(status, gin.H{"error": res.Error, "errorClass": res.ErrorClass})
 }
 
-func (h *musicHandler) request(ctx *gin.Context, req *music.MusicFolderCrudRequest) (*music.MusicFolderCrudResponse, error) {
-	res := music.MusicFolderCrudResponse{}
-	err := messaging.Request(ctx.Request.Context(), h.nc, music.MusicFolderCrudTopic, messaging.Json(req), messaging.Json(&res))
+func (h *musicHandler) request(ctx *gin.Context, req *musicapi.MusicFolderCrudRequest) (*musicapi.MusicFolderCrudResponse, error) {
+	res := musicapi.MusicFolderCrudResponse{}
+	err := messaging.Request(ctx.Request.Context(), h.nc, musicapi.MusicFolderCrudTopic, messaging.Json(req), messaging.Json(&res))
 	if err != nil {
 		return nil, err
 	}

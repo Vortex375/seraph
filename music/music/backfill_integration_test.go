@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with Seraph.  If not, see <http://www.gnu.org/licenses/>.
 
-// Integration tests for US1's backfill and rescan (tasks.md T028), modelled
+// Integration tests for US1's backfill and rescan, modelled
 // closely on gallery's backfill_integration_test.go and
 // rescan_integration_test.go:
 //
@@ -28,13 +28,8 @@
 //   - a RESCAN op finds an audio file the (stubbed) file index does not list,
 //     by walking the real File Provider tree.
 //
-// Per the spec's Tests-for-US1 note these tests are written BEFORE the
-// implementation (T031 folder CRUD, T035 backfill, T036 rescan) and are
-// expected to fail (red) until those land; the same tests must pass unchanged
-// afterwards.
-//
 // All stub helpers are defined inside this file with file-specific names so
-// parallel US1 test WPs (T025-T030) cannot collide on shared identifiers.
+// parallel US1 test WPs cannot collide on shared identifiers.
 
 package music_test
 
@@ -49,6 +44,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
@@ -248,11 +244,11 @@ const (
 
 // musicFolderCrud sends one seraph.music.folder.crud request, the way the
 // api-gateway does, and returns the response.
-func musicFolderCrud(t *testing.T, nc *nats.Conn, req *music.MusicFolderCrudRequest) *music.MusicFolderCrudResponse {
+func musicFolderCrud(t *testing.T, nc *nats.Conn, req *musicapi.MusicFolderCrudRequest) *musicapi.MusicFolderCrudResponse {
 	t.Helper()
 
-	res := music.MusicFolderCrudResponse{}
-	err := messaging.Request(context.Background(), nc, music.MusicFolderCrudTopic,
+	res := musicapi.MusicFolderCrudResponse{}
+	err := messaging.Request(context.Background(), nc, musicapi.MusicFolderCrudTopic,
 		messaging.Json(req), messaging.Json(&res))
 	if err != nil {
 		t.Fatal(err)
@@ -265,10 +261,10 @@ func musicFolderCrud(t *testing.T, nc *nats.Conn, req *music.MusicFolderCrudRequ
 func musicAddFolder(t *testing.T, nc *nats.Conn, userId, spaceProviderId, folderPath string) string {
 	t.Helper()
 
-	res := musicFolderCrud(t, nc, &music.MusicFolderCrudRequest{
-		Operation: music.MusicFolderOperationAdd,
+	res := musicFolderCrud(t, nc, &musicapi.MusicFolderCrudRequest{
+		Operation: musicapi.MusicFolderOperationAdd,
 		UserId:    userId,
-		Folder: music.MusicFolderRef{
+		Folder: musicapi.MusicFolderRef{
 			SpaceProviderId: spaceProviderId,
 			Path:            folderPath,
 		},
@@ -312,10 +308,6 @@ func countMusicTracks(t *testing.T, db *mongo.Database, providerId string) int64
 	return count
 }
 
-// waitForMusicTrackCount polls until exactly n Track documents exist for
-// providerId, or fails the test - backfill runs on a background goroutine, so
-// tests need to wait for it to land rather than asserting immediately after
-// ADD.
 func waitForMusicTrackCount(t *testing.T, db *mongo.Database, providerId string, n int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -463,8 +455,6 @@ func TestInterruptedBackfillResumesWithoutDuplicateTracks(t *testing.T) {
 	})
 	clearMusicState(t, db)
 
-	// pageSize 1 over three entries: every entry costs its own page round
-	// trip, so the walk is genuinely mid-flight when the interruption lands
 	stub := newMusicStubFileIndex(t, nc, 1)
 	paths := []string{
 		backfillPhysicalRoot + "/resume/a.mp3",
@@ -506,7 +496,6 @@ func TestInterruptedBackfillResumesWithoutDuplicateTracks(t *testing.T) {
 		return countMusicTracks(t, db, backfillPhysicalPid) >= 1
 	}, "expected at least the first page of backfill to have landed before the interruption")
 
-	// Let the interrupted walk wind down; whatever survived lands.
 	time.Sleep(300 * time.Millisecond)
 
 	// Simulate the worst case for duplication: the process died before the
@@ -740,10 +729,10 @@ func TestRescanFindsTrackMissingFromFileIndex(t *testing.T) {
 	// Nothing is visible yet: the walk has not happened.
 	assert.Nil(t, findMusicTrack(t, db, backfillPhysicalPid, missedPath))
 
-	res := musicFolderCrud(t, nc, &music.MusicFolderCrudRequest{
-		Operation: music.MusicFolderOperationRescan,
+	res := musicFolderCrud(t, nc, &musicapi.MusicFolderCrudRequest{
+		Operation: musicapi.MusicFolderOperationRescan,
 		UserId:    backfillUserId,
-		Folder:    music.MusicFolderRef{Id: folderId},
+		Folder:    musicapi.MusicFolderRef{Id: folderId},
 	})
 	require.Equal(t, "", res.Error)
 

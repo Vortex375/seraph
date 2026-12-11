@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -73,53 +73,56 @@ func sha1Hex(parts ...string) string {
 }
 
 // TestAlbumId checks the albumId formula from data-model.md:
-// "al-" + hex(sha1(norm(albumArtist‖artist) + "\x00" + norm(album)))[:20].
+// "al-" + hex(sha1(artistKey + "\x00" + norm(album)))[:20], where artistKey
+// is the album artist, falling back to the track artist, and "various
+// artists" for compilations.
 func TestAlbumId(t *testing.T) {
 	want := "al-" + sha1Hex(norm("Daft Punk"), norm("Discovery"))[:20]
-	assert.Equal(t, want, albumIdFor("Daft Punk", "", "Discovery"))
+	assert.Equal(t, want, albumIdFor("Daft Punk", "", "Discovery", false))
+	assert.Equal(t, want, albumIdFor(" daft  punk ", "Someone", "  discovery  ", false),
+		"the album artist wins over the track artist")
 
-	// albumArtist‖artist concatenates without a separator, then normalizes.
-	assert.Equal(t, want, albumIdFor("Daft", " Punk", "  discovery  "))
+	// The track artist stands in when there is no album artist; the two
+	// tags are never concatenated.
+	assert.Equal(t, want, albumIdFor("", "Daft Punk", "Discovery", false))
+	assert.NotEqual(t, want, albumIdFor("Daft", " Punk", "Discovery", false))
 
-	// albumArtist alone when the track artist is empty.
-	assert.Equal(t, "al-"+sha1Hex(norm("Sonic Youth"), norm("Daydream Nation"))[:20],
-		albumIdFor("Sonic Youth", "", "Daydream Nation"))
+	// A compilation groups under "Various Artists" whatever its tags say.
+	comp := "al-" + sha1Hex(norm("Various Artists"), norm("Now 80"))[:20]
+	assert.Equal(t, comp, albumIdFor("Various Artists", "", "Now 80", true))
+	assert.Equal(t, comp, albumIdFor("", "Some Band", "Now 80", true))
 
-	// A compilation album keeps its real albumArtist‖artist identity: the
-	// "Various Artists" substitution applies to artistId only.
-	assert.Equal(t, "al-"+sha1Hex(norm("Various Artists"), norm("Now 80"))[:20],
-		albumIdFor("Various Artists", "", "Now 80"))
-
-	// Different album, different id.
-	assert.NotEqual(t, albumIdFor("A", "", "X"), albumIdFor("A", "", "Y"))
-	// Deterministic across calls.
-	assert.Equal(t, albumIdFor("A", "B", "C"), albumIdFor("A", "B", "C"))
+	assert.NotEqual(t, albumIdFor("A", "", "X", false), albumIdFor("A", "", "Y", false))
+	assert.Equal(t, albumIdFor("A", "B", "C", false), albumIdFor("A", "B", "C", false))
 }
 
 // TestArtistId checks the artistId formula from data-model.md:
-// "ar-" + hex(sha1(norm(albumArtist‖artist)))[:20], with compilations
-// hashed under "Various Artists".
+// "ar-" + hex(sha1(artistKey))[:20].
 func TestArtistId(t *testing.T) {
 	want := "ar-" + sha1Hex(norm("Daft Punk"))[:20]
 	assert.Equal(t, want, artistIdFor("Daft Punk", "", false))
+	assert.Equal(t, want, artistIdFor("Daft Punk", "Thomas Bangalter", false))
+	assert.Equal(t, "ar-"+sha1Hex(norm("Aphex Twin"))[:20], artistIdFor("", "Aphex Twin", false))
 
-	// albumArtist‖artist concatenates without a separator - "Daft"+"Punk"
-	// is "daftpunk", not "daft punk" - and is normalized as a whole.
-	assert.Equal(t, "ar-"+sha1Hex(norm("DaftPunk"))[:20], artistIdFor("Daft", "Punk", false))
+	// Never a concatenation of the two tags.
+	assert.NotEqual(t, "ar-"+sha1Hex(norm("DaftPunk"))[:20], artistIdFor("Daft", "Punk", false))
 
-	// Track artist alone when there is no album artist.
-	assert.Equal(t, "ar-"+sha1Hex(norm("Aphex Twin"))[:20],
-		artistIdFor("", "Aphex Twin", false))
-
-	// A compilation groups under "Various Artists" regardless of tags -
-	// but the Track.Artist field itself keeps the tag value.
+	// A compilation groups under "Various Artists" regardless of tags.
 	comp := "ar-" + sha1Hex(norm("Various Artists"))[:20]
 	assert.Equal(t, comp, artistIdFor("", "Some Band", true))
 	assert.Equal(t, comp, artistIdFor("Some Album Artist", "Some Band", true))
 	assert.NotEqual(t, comp, artistIdFor("", "Some Band", false))
 
-	// Deterministic across calls.
 	assert.Equal(t, artistIdFor("A", "B", false), artistIdFor("A", "B", false))
+}
+
+// TestAlbumAndArtistAgree: an album and its artist always derive from the
+// same key, and the displayed name follows it.
+func TestAlbumAndArtistAgree(t *testing.T) {
+	assert.Equal(t, "Daft Punk", artistDisplayName("Daft Punk", "Thomas", false))
+	assert.Equal(t, "Thomas", artistDisplayName("", "Thomas", false))
+	assert.Equal(t, "Various Artists", artistDisplayName("X", "Y", true))
+	assert.Equal(t, "Unknown Artist", artistDisplayName("", "", false))
 }
 
 // TestFingerprint checks the fingerprint formula
@@ -150,16 +153,14 @@ func TestFingerprint(t *testing.T) {
 	assert.Equal(t, fp1, fingerprintFor(1234, "Track One", "Artist", "Album", 1, 3, 215400))
 }
 
-// TestSearch checks that search is the normalized
-// "title artist album albumArtist" string.
-func TestSearch(t *testing.T) {
-	got := searchFor("Track  One", "  Artist ", "Album", "Album   Artist")
-	assert.Equal(t, "track one artist album album artist", got)
-
-	// Empty fields collapse to single separating spaces, never drop out of
-	// order.
-	assert.Equal(t, "title album", searchFor("title", "", "album", ""))
-	assert.Equal(t, "", searchFor("", "", "", ""))
+// TestSearchTokens checks that search tokens are the normalized words of
+// title, artist, album and album artist, without duplicates.
+func TestSearchTokens(t *testing.T) {
+	assert.Equal(t, []string{"track", "one", "artist", "album"},
+		searchTokensFor("Track  One", "  Artist ", "Album", "Album"))
+	assert.Equal(t, []string{"title", "album"}, searchTokensFor("title", "", "album", ""))
+	assert.Empty(t, searchTokensFor("", "", "", ""))
+	assert.Equal(t, []string{"ac", "dc", "back", "in", "black"}, searchTokens("AC/DC - Back in Black"))
 }
 
 // applyTagsTestTrack builds a track carrying only the file facts
@@ -218,11 +219,11 @@ func TestApplyTagsFields(t *testing.T) {
 	assert.Equal(t, "mb-artist-1", track.MbArtistId)
 
 	// Derived fields match the pure helpers.
-	assert.Equal(t, albumIdFor("Daft Punk", "Daft Punk", "Discovery"), track.AlbumId)
-	assert.Equal(t, "al-"+sha1Hex(norm("Daft PunkDaft Punk"), norm("Discovery"))[:20], track.AlbumId)
+	assert.Equal(t, albumIdFor("Daft Punk", "Daft Punk", "Discovery", false), track.AlbumId)
+	assert.Equal(t, "al-"+sha1Hex(norm("Daft Punk"), norm("Discovery"))[:20], track.AlbumId)
 	assert.Equal(t, artistIdFor("Daft Punk", "Daft Punk", false), track.ArtistId)
 	assert.Equal(t, fingerprintFor(987654, "One More Time", "Daft Punk", "Discovery", 1, 1, 320000), track.Fingerprint)
-	assert.Equal(t, "one more time daft punk discovery daft punk", track.Search)
+	assert.Equal(t, []string{"one", "more", "time", "daft", "punk", "discovery"}, track.SearchTokens)
 
 	// Tag state.
 	assert.Equal(t, "", track.TagError)
@@ -244,7 +245,7 @@ func TestApplyTagsCompilation(t *testing.T) {
 
 	assert.Equal(t, "Some Band", track.Artist, "the track artist keeps the tag value")
 	assert.Equal(t, "ar-"+sha1Hex(norm("Various Artists"))[:20], track.ArtistId)
-	assert.Equal(t, "al-"+sha1Hex(norm("Some Band"), norm("Now 80"))[:20], track.AlbumId)
+	assert.Equal(t, "al-"+sha1Hex(norm("Various Artists"), norm("Now 80"))[:20], track.AlbumId)
 	assert.True(t, track.Compilation)
 	assert.Equal(t, "", track.TagError)
 }

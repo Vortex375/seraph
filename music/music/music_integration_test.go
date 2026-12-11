@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -27,6 +27,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"umbasa.net/seraph/music/musicapi"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
@@ -300,12 +301,12 @@ func fakeAudioTags(t *testing.T, nc *nats.Conn, tags map[string]audiometadata.Ta
 
 // subsonicCall sends one Subsonic API call through MusicSubsonicTopic, the
 // way the api-gateway does, and returns the response.
-func subsonicCall(t *testing.T, nc *nats.Conn, userId, method string, params map[string][]string) *music.MusicSubsonicResponse {
+func subsonicCall(t *testing.T, nc *nats.Conn, userId, method string, params map[string][]string) *musicapi.MusicSubsonicResponse {
 	t.Helper()
 
-	res := music.MusicSubsonicResponse{}
-	err := messaging.Request(context.Background(), nc, music.MusicSubsonicTopic,
-		messaging.Json(&music.MusicSubsonicRequest{
+	res := musicapi.MusicSubsonicResponse{}
+	err := messaging.Request(context.Background(), nc, musicapi.MusicSubsonicTopic,
+		messaging.Json(&musicapi.MusicSubsonicRequest{
 			UserId: userId,
 			Client: "seraph-test",
 			Method: method,

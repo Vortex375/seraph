@@ -1,4 +1,4 @@
-// Copyright © 2024 Benjamin Schmitz
+// Copyright © 2026 Benjamin Schmitz
 
 // This file is part of Seraph <https://github.com/Vortex375/seraph>.
 
@@ -16,11 +16,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with Seraph.  If not, see <http://www.gnu.org/licenses/>.
 
-// Ingest integration tests (T026): FileChanged events inside a Music Folder
-// become Tracks carrying the tags the fake audio-metadata responder returns.
-// These tests are written first and must fail until the ingest consumer
-// (T033) exists; the Music Folders they need are seeded directly into Mongo
-// because folder CRUD (T031) is not implemented yet either.
 package music_test
 
 import (
@@ -138,7 +133,7 @@ func findCoverImage(t *testing.T, db *mongo.Database, providerId, dir string) *m
 
 func clearMusicData(t *testing.T, db *mongo.Database) {
 	t.Helper()
-	for _, name := range []string{"musicFolders", "tracks", "coverImages"} {
+	for _, name := range []string{"musicFolders", "tracks", "coverImages", "albums", "artists"} {
 		_, err := db.Collection(name).DeleteMany(context.Background(), bson.M{})
 		require.NoError(t, err)
 	}
@@ -150,12 +145,6 @@ type musicFolderSeed struct {
 	path            string
 }
 
-// startIngestProvider brings up the music provider for an ingest test: it
-// clears the read model, seeds the given Music Folders directly into Mongo
-// (folder CRUD is not implemented yet), installs the stub Space resolver and
-// only then starts the provider, so the startup prefix-cache refresh resolves
-// the seeded folders. The physical prefix follows the stub resolver's
-// convention: "physical-"+spaceProviderId at "/mounted/"+spaceProviderId.
 func startIngestProvider(t *testing.T, accessible map[string][]string, folders ...musicFolderSeed) (*nats.Conn, *mongo.Database) {
 	t.Helper()
 
@@ -245,7 +234,6 @@ func TestIngestCreatedAudioEventBecomesTrack(t *testing.T) {
 	assert.Equal(t, "audio/mpeg", track.Mime)
 	assert.Equal(t, "mp3", track.Suffix)
 
-	// the tags from the fake responder land on the track verbatim
 	assert.Equal(t, "Track One", track.Title)
 	assert.Equal(t, "Some Artist", track.Artist)
 	assert.Equal(t, "Some Album", track.Album)
@@ -267,7 +255,7 @@ func TestIngestCreatedAudioEventBecomesTrack(t *testing.T) {
 	assert.NotEqual(t, "", track.AlbumId)
 	assert.NotEqual(t, "", track.ArtistId)
 	assert.NotEqual(t, "", track.Fingerprint)
-	assert.NotEqual(t, "", track.Search)
+	assert.NotEmpty(t, track.SearchTokens)
 	assert.Greater(t, track.CreatedAt, int64(0))
 	assert.Equal(t, "", track.TagError)
 	assert.False(t, track.Deleted)
@@ -293,8 +281,6 @@ func TestIngestEventOutsideEveryFolderIsIgnored(t *testing.T) {
 	publishFileChanged(t, nc, "physical-music", siblingPath, events.FileChangedEventCreated, data, time.Now().Unix(), "audio/mpeg")
 	publishFileChanged(t, nc, "physical-other", otherProviderPath, events.FileChangedEventCreated, data, time.Now().Unix(), "audio/mpeg")
 
-	// an in-folder file published last: once it lands, the prior events have
-	// already been processed (or correctly ignored) by the consumer
 	publishFileChanged(t, nc, "physical-music", insidePath, events.FileChangedEventCreated, data, time.Now().Unix(), "audio/mpeg")
 
 	waitForTrack(t, db, "physical-music", insidePath)
@@ -326,8 +312,6 @@ func TestIngestDotfileAndDirectoryEventsAreIgnored(t *testing.T) {
 	publishFileChanged(t, nc, "physical-music", dotfileDeleted, events.FileChangedEventDeleted, 0, 0, "")
 	publishFileChangedFull(t, nc, "physical-music", dirPath, events.FileChangedEventCreated, 0, time.Now().Unix(), "", true)
 
-	// a real in-folder file published last, so once it lands we know the
-	// ignored events above have already been processed (or correctly ignored)
 	publishFileChanged(t, nc, "physical-music", insidePath, events.FileChangedEventCreated, data, time.Now().Unix(), "audio/mpeg")
 
 	waitForTrack(t, db, "physical-music", insidePath)
@@ -514,8 +498,6 @@ func TestIngestNonAudioIgnoredExceptCoverImage(t *testing.T) {
 	publishFileChanged(t, nc, "physical-music", frontPath, events.FileChangedEventCreated, data, time.Now().Unix(), "image/png")
 	publishFileChanged(t, nc, "physical-music", upperCoverPath, events.FileChangedEventCreated, data, time.Now().Unix(), "image/jpeg")
 
-	// wait for the case-insensitive cover to land, so all events published
-	// above have been processed by now
 	waitForCondition(t, func() bool {
 		return findCoverImage(t, db, "physical-music", coversDir) != nil
 	}, "FRONT.JPG never became a CoverImage")
