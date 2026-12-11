@@ -488,10 +488,18 @@ func confQuery(params map[string]string, format string) string {
 	return values.Encode()
 }
 
+// confGet issues one conformance GET carrying a bearer Authorization
+// header: the R7 classification (contracts/subsonic-api.md
+// "Authentication") rejects credential-less requests with error 10 before
+// dispatch, so every conformance case runs as an authenticated caller -
+// exactly like a real client. fakeAuth ignores the header's content; it
+// only routes the request past the credential-less classification.
 func confGet(t *testing.T, env *confEnv, target string) *httptest.ResponseRecorder {
 	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.Header.Set("Authorization", "Bearer test-token")
 	rec := httptest.NewRecorder()
-	env.engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	env.engine.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -499,6 +507,7 @@ func confPostForm(t *testing.T, env *confEnv, method string, form url.Values) *h
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/subsonic/rest/"+method, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Authorization", "Bearer test-token")
 	rec := httptest.NewRecorder()
 	env.engine.ServeHTTP(rec, req)
 	return rec
@@ -1470,8 +1479,8 @@ func TestSubsonicConformanceGetCoverArtForeignIdEnvelope(t *testing.T) {
 
 // TestSubsonicConformanceGetOpenSubsonicExtensionsUnauthenticated checks
 // the extension advertisement of contracts/subsonic-api.md: the method
-// needs no authentication, advertises formPost v1 and (until T072) not
-// apiKeyAuthentication. This case needs no Docker (the plain in-process rig
+// needs no authentication and advertises formPost v1 plus the
+// apiKeyAuthentication v1 that arrived with T072. This case needs no Docker (the plain in-process rig
 // of subsonic_test.go suffices), so it runs even without the integration
 // environment.
 func TestSubsonicConformanceGetOpenSubsonicExtensionsUnauthenticated(t *testing.T) {
@@ -1507,8 +1516,13 @@ func TestSubsonicConformanceGetOpenSubsonicExtensionsUnauthenticated(t *testing.
 	require.True(t, ok, rec.Body.String())
 	require.Len(t, versions, 1)
 	assert.InDelta(t, float64(1), versions[0], 0.0001)
-	// apiKeyAuthentication arrives with T072.
-	assert.NotContains(t, byName, "apiKeyAuthentication")
+	// T072 landed: the extension list advertises apiKeyAuthentication v1.
+	ext, ok := byName["apiKeyAuthentication"]
+	require.True(t, ok, "apiKeyAuthentication must be advertised since T072")
+	keyVersions, ok := ext["versions"].([]any)
+	require.True(t, ok, rec.Body.String())
+	require.Len(t, keyVersions, 1)
+	assert.InDelta(t, float64(1), keyVersions[0], 0.0001)
 }
 
 // TestSubsonicConformanceXSDValidator is the validator's own test: a valid
