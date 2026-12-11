@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response, Value;
 import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/gallery/folder_picker_dialog.dart';
+import 'package:seraph_app/src/jobs/jobs_view.dart';
 import 'package:seraph_app/src/music/music_folders_view.dart';
 import 'package:seraph_app/src/music/music_service.dart';
 import 'package:webdav_client/webdav_client.dart' show File;
@@ -235,6 +236,34 @@ void main() {
     });
   });
 
+  group('jobs link', () {
+    testWidgets('AppBar action navigates to the jobs view route',
+        (tester) async {
+      setUpService();
+      final observer = _RouteObserver();
+      await tester.pumpWidget(MaterialApp(
+        home: const MusicFoldersView(),
+        navigatorObservers: [observer],
+        // The jobs screen itself is out of scope here; a stub stands in for
+        // whatever the real '/jobs' route resolves to, and the assertion is
+        // on the route name the screen pushed.
+        onGenerateRoute: (settings) => MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => const Scaffold(body: Text('Jobs stub')),
+        ),
+      ));
+      await pumpBriefly(tester);
+
+      await tester.tap(find.byTooltip('Jobs'));
+      await tester.pumpAndSettle();
+
+      expect(observer.pushedNames,
+          contains(JobsView.routeName),
+          reason: 'the AppBar action must push JobsView.routeName');
+      expect(find.text('Jobs stub'), findsOneWidget);
+    });
+  });
+
   group('rescan', () {
     testWidgets('POSTs the folder\'s rescan endpoint', (tester) async {
       setUpService();
@@ -265,6 +294,17 @@ void main() {
 }
 
 // --- fakes ------------------------------------------------------------------
+
+/// Records the names of the routes pushed on the navigator, so a test can
+/// assert which route the screen navigated to.
+class _RouteObserver extends NavigatorObserver {
+  final List<String?> pushedNames = [];
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    pushedNames.add(route.settings.name);
+  }
+}
 
 /// A [FileService] that serves a two-level tree to the picker
 /// (`/space-a/Music`) and nothing else - enough for the picker to open; the

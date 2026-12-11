@@ -3,16 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/gallery/folder_picker_dialog.dart';
+import 'package:seraph_app/src/jobs/jobs_view.dart';
 import 'package:seraph_app/src/music/music_service.dart';
 
 /// The Music Folders management screen (US4): lists the user's Music Folders
 /// with each folder's track count and scan state, and offers the three
 /// management actions - add (via the gallery's [FolderPickerDialog]), remove
 /// (behind a confirmation that states no files are deleted, FR-006) and
-/// rescan.
-///
-/// Route registration and the link from the Music page belong to T063; this
-/// screen is standalone here.
+/// rescan. An AppBar action links to the [JobsView], where indexing progress
+/// is watched (FR-009).
 class MusicFoldersView extends StatefulWidget {
   const MusicFoldersView({super.key});
 
@@ -168,6 +167,12 @@ class _MusicFoldersViewState extends State<MusicFoldersView> {
       appBar: AppBar(
         title: const Text('Music folders'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.reorder),
+            tooltip: 'Jobs',
+            onPressed: () =>
+                Navigator.of(context).pushNamed(JobsView.routeName),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh',
