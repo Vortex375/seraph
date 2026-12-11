@@ -22,6 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/music/music_models.dart';
+import 'package:seraph_app/src/music/music_playlists_view.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 
 /// Starts playback of [tracks] as a whole queue ("play all").
@@ -104,9 +105,7 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
   List<TrackChild> get _allSongs {
     final artist = _artist;
     if (artist == null) return const [];
-    return [
-      for (final album in artist.albums) ...album.songs,
-    ];
+    return [for (final album in artist.albums) ...album.songs];
   }
 
   @override
@@ -281,8 +280,8 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
       setState(() => _starBusy = false);
       messenger.showSnackBar(
         SnackBar(
-            content:
-                Text('Could not update star: ${describeSubsonicError(e)}')),
+          content: Text('Could not update star: ${describeSubsonicError(e)}'),
+        ),
       );
     }
   }
@@ -292,8 +291,9 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
     final album = _album;
     return Scaffold(
       appBar: AppBar(
-        title:
-            Text(album != null && album.name.isNotEmpty ? album.name : 'Album'),
+        title: Text(
+          album != null && album.name.isNotEmpty ? album.name : 'Album',
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.play_arrow),
@@ -302,6 +302,17 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
                 widget.onPlayAll == null || album == null || album.songs.isEmpty
                     ? null
                     : () => widget.onPlayAll!(album.songs),
+          ),
+          IconButton(
+            icon: const Icon(Icons.playlist_add),
+            tooltip: 'Add to playlist',
+            onPressed: album?.id == null
+                ? null
+                : () => showAddToPlaylistSheet(
+                      context,
+                      client: _client,
+                      albumId: album!.id,
+                    ),
           ),
           IconButton(
             icon: Icon(_starred ? Icons.star : Icons.star_border),
@@ -371,10 +382,26 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
       ),
       title: Text(track.title.isEmpty ? '(untitled track)' : track.title),
       subtitle: details.isEmpty ? null : Text(details),
-      trailing: IconButton(
-        icon: const Icon(Icons.queue_music),
-        tooltip: 'Play next',
-        onPressed: onPlayNext == null ? null : () => onPlayNext(track),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            icon: const Icon(Icons.playlist_add),
+            tooltip: 'Add to playlist',
+            onPressed: track.id == null
+                ? null
+                : () => showAddToPlaylistSheet(
+                      context,
+                      client: _client,
+                      songId: track.id,
+                    ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.queue_music),
+            tooltip: 'Play next',
+            onPressed: onPlayNext == null ? null : () => onPlayNext(track),
+          ),
+        ],
       ),
       onTap: onPlay == null ? null : () => onPlay(tracks, index),
     );
@@ -482,9 +509,9 @@ class _FolderDetailViewState extends State<FolderDetailView> {
                 onPressed: _popLevel,
               )
             : null,
-        title: Text(current != null && current.name.isNotEmpty
-            ? current.name
-            : 'Folder'),
+        title: Text(
+          current != null && current.name.isNotEmpty ? current.name : 'Folder',
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.play_arrow),
@@ -548,10 +575,26 @@ class _FolderDetailViewState extends State<FolderDetailView> {
       leading: const Icon(Icons.music_note),
       title: Text(track.title.isEmpty ? '(untitled track)' : track.title),
       subtitle: details.isEmpty ? null : Text(details),
-      trailing: IconButton(
-        icon: const Icon(Icons.queue_music),
-        tooltip: 'Play next',
-        onPressed: onPlayNext == null ? null : () => onPlayNext(track),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            icon: const Icon(Icons.playlist_add),
+            tooltip: 'Add to playlist',
+            onPressed: track.id == null
+                ? null
+                : () => showAddToPlaylistSheet(
+                      context,
+                      client: _client,
+                      songId: track.id,
+                    ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.queue_music),
+            tooltip: 'Play next',
+            onPressed: onPlayNext == null ? null : () => onPlayNext(track),
+          ),
+        ],
       ),
       onTap: onPlay == null ? null : () => onPlay(_audioTracks, audioIndex),
     );
@@ -665,8 +708,11 @@ class _SubsonicCoverArtState extends State<SubsonicCoverArt> {
 /// the server's message plus a retry button. Keeps a failed load from
 /// crashing or blanking the page.
 class SubsonicErrorBody extends StatelessWidget {
-  const SubsonicErrorBody(
-      {super.key, required this.message, required this.onRetry});
+  const SubsonicErrorBody({
+    super.key,
+    required this.message,
+    required this.onRetry,
+  });
 
   /// The message shown to the user (the Subsonic error's `message`).
   final String message;

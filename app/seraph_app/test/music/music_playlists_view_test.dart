@@ -1,0 +1,426 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:oidc/oidc.dart';
+import 'package:seraph_app/src/login/login_controller.dart';
+import 'package:seraph_app/src/music/music_playlists_view.dart';
+import 'package:seraph_app/src/music/subsonic_client.dart';
+import 'package:seraph_app/src/settings/settings_controller.dart';
+
+/// Wraps [payload] into the envelope contents `SubsonicClient.call` returns.
+Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
+      'status': 'ok',
+      ...payload,
+    };
+
+/// A playlist JSON object for the fixtures.
+Map<String, dynamic> _playlistJson({
+  required String id,
+  required String name,
+  int songCount = 0,
+  int duration = 0,
+}) =>
+    {'id': id, 'name': name, 'songCount': songCount, 'duration': duration};
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('MusicPlaylistsView', () {
+    testWidgets('renders the playlists of the getPlaylists response', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient((method, params) {
+        expect(method, 'getPlaylists');
+        return _ok({
+          'playlists': {
+            'playlist': [
+              _playlistJson(id: 'pl-1', name: 'Road Trip', songCount: 3),
+              _playlistJson(id: 'pl-2', name: 'Chill', songCount: 1),
+            ],
+          },
+        });
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: MusicPlaylistsView(client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Road Trip'), findsOneWidget);
+      expect(find.text('Chill'), findsOneWidget);
+      expect(find.text('3 songs'), findsOneWidget);
+    });
+
+    testWidgets('shows an empty state when there are no playlists', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient((method, params) => _ok({}));
+
+      await tester.pumpWidget(
+        MaterialApp(home: MusicPlaylistsView(client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('No playlists'), findsOneWidget);
+    });
+
+    testWidgets(
+        'creating through the dialog calls createPlaylist and '
+        'refreshes the list', (tester) async {
+      var listings = 0;
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getPlaylists':
+            listings++;
+            return _ok({
+              'playlists': {
+                'playlist': listings == 1
+                    ? <Map<String, dynamic>>[]
+                    : [
+                        _playlistJson(
+                          id: 'pl-new',
+                          name: 'Road Trip',
+                          songCount: 0,
+                        ),
+                      ],
+              },
+            });
+          case 'createPlaylist':
+            expect(params, {'name': 'Road Trip'});
+            return _ok({
+              'playlist': _playlistJson(id: 'pl-new', name: 'Road Trip'),
+            });
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: MusicPlaylistsView(client: client)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('No playlists'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('New playlist'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Road Trip');
+      await tester.tap(find.text('Create'));
+      await tester.pumpAndSettle();
+
+      expect(client.calls, ['getPlaylists', 'createPlaylist', 'getPlaylists']);
+      expect(find.text('Road Trip'), findsOneWidget);
+    });
+
+    testWidgets('deleting only happens after confirmation', (tester) async {
+      var listings = 0;
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getPlaylists':
+            listings++;
+            return _ok({
+              'playlists': {
+                'playlist': listings == 1
+                    ? [_playlistJson(id: 'pl-1', name: 'Road Trip')]
+                    : <Map<String, dynamic>>[],
+              },
+            });
+          case 'deletePlaylist':
+            expect(params, {'id': 'pl-1'});
+            return _ok({});
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: MusicPlaylistsView(client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      // Cancel: nothing is deleted.
+      await tester.tap(find.byTooltip('Delete playlist'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete "Road Trip"?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(client.callsOf('deletePlaylist'), isEmpty);
+
+      // Confirm: the playlist is deleted and the list refreshes.
+      await tester.tap(find.byTooltip('Delete playlist'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      expect(client.callsOf('deletePlaylist'), ['pl-1']);
+      expect(find.text('No playlists'), findsOneWidget);
+    });
+  });
+
+  group('MusicPlaylistDetailView', () {
+    testWidgets('renders the entries of the getPlaylist response', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient((method, params) {
+        expect(method, 'getPlaylist');
+        expect(params, {'id': 'pl-1'});
+        return _ok({
+          'playlist': {
+            ..._playlistJson(id: 'pl-1', name: 'Road Trip', songCount: 2),
+            'entry': [
+              {'id': 't1', 'title': 'First', 'artist': 'Ada', 'duration': 100},
+              {'id': 't2', 'title': 'Second', 'duration': 200},
+            ],
+          },
+        });
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MusicPlaylistDetailView(playlistId: 'pl-1', client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Road Trip'), findsOneWidget);
+      expect(find.text('First'), findsOneWidget);
+      expect(find.text('Second'), findsOneWidget);
+      expect(find.textContaining('1:40'), findsOneWidget);
+    });
+
+    testWidgets(
+        'removing a track confirms and calls updatePlaylist with '
+        'songIdToRemove', (tester) async {
+      var loads = 0;
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getPlaylist':
+            loads++;
+            return _ok({
+              'playlist': {
+                ..._playlistJson(id: 'pl-1', name: 'Road Trip'),
+                'entry': [
+                  {'id': 't1', 'title': 'First'},
+                  if (loads == 1) {'id': 't2', 'title': 'Second'},
+                ],
+              },
+            });
+          case 'updatePlaylist':
+            expect(params, {'id': 'pl-1', 'songIdToRemove': 't2'});
+            return _ok({});
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MusicPlaylistDetailView(playlistId: 'pl-1', client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The second entry's remove button ('Second').
+      final removeSecond = find.byTooltip('Remove from playlist').at(1);
+
+      // Cancel: nothing is removed.
+      await tester.tap(removeSecond);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Remove "Second"'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(client.callsOf('updatePlaylist'), isEmpty);
+
+      // Confirm: the entry is removed and the playlist reloads.
+      await tester.tap(removeSecond);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+
+      expect(client.callsOf('updatePlaylist'), ['pl-1']);
+      final updateParams = [
+        for (var i = 0; i < client.calls.length; i++)
+          if (client.calls[i] == 'updatePlaylist') client.callParams[i],
+      ];
+      expect(updateParams, [
+        {'id': 'pl-1', 'songIdToRemove': 't2'},
+      ]);
+      expect(find.text('Second'), findsNothing);
+    });
+
+    testWidgets(
+        'deleting the playlist only happens after confirmation and '
+        'pops back', (tester) async {
+      var listings = 0;
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getPlaylists':
+            return _ok({
+              'playlists': {
+                'playlist': listings++ == 0
+                    ? [_playlistJson(id: 'pl-1', name: 'Road Trip')]
+                    : <Map<String, dynamic>>[],
+              },
+            });
+          case 'getPlaylist':
+            return _ok({
+              'playlist': _playlistJson(
+                id: 'pl-1',
+                name: 'Road Trip',
+                songCount: 0,
+              ),
+            });
+          case 'deletePlaylist':
+            expect(params, {'id': 'pl-1'});
+            return _ok({});
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: MusicPlaylistsView(client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Road Trip'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Delete playlist'), findsOneWidget);
+
+      // Cancel keeps the playlist.
+      await tester.tap(find.byTooltip('Delete playlist'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(client.callsOf('deletePlaylist'), isEmpty);
+
+      // Confirm deletes and returns to the (reloaded) list.
+      await tester.tap(find.byTooltip('Delete playlist'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      expect(client.callsOf('deletePlaylist'), ['pl-1']);
+      expect(find.text('No playlists'), findsOneWidget);
+    });
+
+    testWidgets('a SubsonicException renders an error state, not a crash', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient((method, params) {
+        throw const SubsonicException(70, "Couldn't find playlist");
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MusicPlaylistDetailView(playlistId: 'missing', client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text("Couldn't find playlist"), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+  });
+}
+
+// --- fakes ------------------------------------------------------------------
+
+/// A [SubsonicClient] whose `call` is answered by [responder] and recorded;
+/// the typed playlist methods run for real on top of the override.
+class _FakeSubsonicClient extends SubsonicClient {
+  _FakeSubsonicClient(this._responder)
+      : super(
+          _FakeSettingsController('http://server.example.com'),
+          _FakeLoginController(),
+          dio: Dio(),
+        );
+
+  final Map<String, dynamic> Function(
+    String method,
+    Map<String, dynamic>? params,
+  ) _responder;
+
+  /// Every `call` method name, in order.
+  final List<String> calls = [];
+
+  /// The params of every `call`, in order.
+  final List<Map<String, dynamic>?> callParams = [];
+
+  /// The ids (or whatever param) seen for one method, in order.
+  List<Object?> callsOf(String method) => [
+        for (var i = 0; i < calls.length; i++)
+          if (calls[i] == method) callParams[i]?['id'],
+      ];
+
+  @override
+  Future<Map<String, dynamic>> call(
+    String method, [
+    Map<String, dynamic>? params,
+  ]) async {
+    calls.add(method);
+    callParams.add(params);
+    return _responder(method, params);
+  }
+}
+
+class _FakeSettingsController implements SettingsController {
+  _FakeSettingsController(String url) : _url = Rx<String>(url);
+
+  @override
+  Rx<String> get serverUrl => _url;
+  final Rx<String> _url;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Fakes just enough of [LoginController] for the `AuthHeaders` extension to
+/// hand out a Bearer header, mirroring `test/music/music_detail_views_test.dart`.
+class _FakeLoginController extends GetxController implements LoginController {
+  _FakeLoginController() : _currentUser = Rx<OidcUser?>(_FakeUser('token-abc'));
+
+  final Rx<OidcUser?> _currentUser;
+  final Rx<bool> _isInitialized = true.obs;
+
+  @override
+  Rx<bool> get isInitialized => _isInitialized;
+
+  @override
+  Rx<OidcUser?> get currentUser => _currentUser;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeUser implements OidcUser {
+  _FakeUser(String accessToken) : token = _FakeToken(accessToken);
+
+  @override
+  final OidcToken token;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeToken implements OidcToken {
+  _FakeToken(this.accessToken);
+
+  @override
+  final String accessToken;
+
+  @override
+  Duration? get expiresIn => const Duration(minutes: 5);
+
+  @override
+  bool isAccessTokenAboutToExpire({
+    DateTime? now,
+    DateTime? overrideCreationTime,
+    Duration tolerance = const Duration(minutes: 1),
+  }) =>
+      false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
