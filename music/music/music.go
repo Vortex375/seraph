@@ -70,6 +70,10 @@ type MusicProvider struct {
 	js     jetstream.JetStream
 	db     *mongo.Database
 
+	// logging is the *logging.Logger the File Provider client is built with
+	// (rescan.go's walkRescan); log is this module's own slog logger.
+	logging *logging.Logger
+
 	crudSub    *nats.Subscription
 	subsub     *nats.Subscription
 	resolveSub *nats.Subscription
@@ -119,6 +123,17 @@ type MusicProvider struct {
 	backfillLimiter util.Limiter
 	backfillCtx     context.Context
 	backfillCancel  context.CancelFunc
+
+	// rescanLimiter/rescanCtx bound and cancel the folder rescans
+	// (rescan.go), mirroring backfillLimiter/backfillCtx: rescanLimiter caps
+	// how many Music Folders are rescanned concurrently (rescanParallel) so
+	// a burst of RESCANs cannot fan out unbounded walks against the same
+	// NATS connection and File Provider servers live ingestion and query
+	// serving use. rescanCtx is cancelled on Stop so an in-flight walk
+	// unblocks promptly instead of leaking past shutdown.
+	rescanLimiter util.Limiter
+	rescanCtx     context.Context
+	rescanCancel  context.CancelFunc
 }
 
 // New constructs the music provider.
@@ -131,6 +146,8 @@ func New(p Params) (Result, error) {
 		db:              p.Db,
 		prefixCache:     newPrefixCache(),
 		backfillLimiter: util.NewLimiter(backfillParallel),
+		logging:         p.Logger,
+		rescanLimiter:   util.NewLimiter(rescanParallel),
 	}
 	provider.subsonicHandlers = buildSubsonicHandlers(provider)
 
@@ -232,6 +249,22 @@ func (m *MusicProvider) Start() error {
 	m.backfillCtx = backfillCtx
 	m.backfillCancel = backfillCancel
 
+	// same for the rescans: a rescan left running when the service last
+	// stopped is resumed below on this context (rescan.go's
+	// resumeIncompleteRescans)
+	rescanCtx, rescanCancel := context.WithCancel(context.Background())
+	m.rescanCtx = rescanCtx
+	m.rescanCancel = rescanCancel
+
+	// resume any Music Folder rescan that was still running when the service
+	// last stopped (FR-005): the walk is re-run from scratch - a walk causes
+	// no duplicates (see rescan.go's package docs) - and the flag clears
+	// when it finishes. A failed resume is logged rather than fatal: the
+	// service is otherwise up, and the user can trigger RESCAN again.
+	if err := m.resumeIncompleteRescans(rescanCtx); err != nil {
+		m.log.Error("failed to resume incomplete music folder rescans", "error", err)
+	}
+
 	// resume/restart any Music Folder backfill that had not finished when
 	// the service last stopped. Runs in the background like every other
 	// backfill (see startBackfill/runBackfill) so Start returns promptly
@@ -299,6 +332,10 @@ func (m *MusicProvider) Stop() error {
 	if m.backfillCancel != nil {
 		m.backfillCancel()
 		m.backfillCancel = nil
+	}
+	if m.rescanCancel != nil {
+		m.rescanCancel()
+		m.rescanCancel = nil
 	}
 	m.wg.Wait()
 	return firstErr
