@@ -51,6 +51,9 @@ import (
 var Module = fx.Module("auth",
 	fx.Provide(
 		New,
+		// The Subsonic API key store (contracts/rest-api.md) over the gateway
+		// auth database; *mongo.Database comes from mongodb.Module.
+		NewApiKeyStore,
 	),
 )
 
