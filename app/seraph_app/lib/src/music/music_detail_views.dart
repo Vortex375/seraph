@@ -100,11 +100,29 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
     }
   }
 
-  /// All songs of all albums, in album order; empty while loading.
-  List<TrackChild> get _allSongs {
-    final artist = _artist;
-    if (artist == null) return const [];
-    return [for (final album in artist.albums) ...album.songs];
+  /// [album]'s songs. `getArtist` lists albums without their songs, so they
+  /// come from `getAlbum`.
+  Future<List<TrackChild>> _songsOf(Album album) async {
+    if (album.songs.isNotEmpty || album.id == null) return album.songs;
+    final result = await _client.call('getAlbum', {'id': album.id});
+    return SubsonicEnvelope.fromJson(result).album?.songs ?? const [];
+  }
+
+  /// Runs [action] with the songs of [albums] in album order; a failed
+  /// lookup is reported instead of playing a partial queue.
+  Future<void> _withSongs(
+    List<Album> albums,
+    void Function(List<TrackChild> songs) action,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final songs = [for (final album in albums) ...await _songsOf(album)];
+      if (mounted && songs.isNotEmpty) action(songs);
+    } on Exception catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not play: ${describeSubsonicError(e)}')),
+      );
+    }
   }
 
   @override
@@ -120,9 +138,11 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
           IconButton(
             icon: const Icon(Icons.play_arrow),
             tooltip: 'Play all',
-            onPressed: widget.onPlayAll == null || _allSongs.isEmpty
+            onPressed: widget.onPlayAll == null ||
+                    artist == null ||
+                    artist.albums.isEmpty
                 ? null
-                : () => widget.onPlayAll!(_allSongs),
+                : () => _withSongs(artist.albums, widget.onPlayAll!),
           ),
         ],
       ),
@@ -148,8 +168,7 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
   }
 
   Widget _albumTile(BuildContext context, Album album) {
-    final songs = album.songs;
-    final canPlay = songs.isNotEmpty;
+    final canPlay = album.id != null || album.songs.isNotEmpty;
     final details = <String>[
       if (album.year != null) '${album.year}',
       if (album.songCount > 0) '${album.songCount} songs',
@@ -170,17 +189,34 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
             tooltip: 'Play album',
             onPressed: !canPlay || widget.onPlay == null
                 ? null
-                : () => widget.onPlay!(songs, 0),
+                : () =>
+                    _withSongs([album], (songs) => widget.onPlay!(songs, 0)),
           ),
           IconButton(
             icon: const Icon(Icons.queue),
             tooltip: 'Play next',
             onPressed: !canPlay || widget.onPlayNext == null
                 ? null
-                : () => widget.onPlayNext!(songs.first),
+                : () => _withSongs(
+                      [album],
+                      (songs) => widget.onPlayNext!(songs.first),
+                    ),
           ),
         ],
       ),
+      onTap: album.id == null
+          ? null
+          : () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => AlbumDetailView(
+                    albumId: album.id!,
+                    client: _client,
+                    onPlayAll: widget.onPlayAll,
+                    onPlay: widget.onPlay,
+                    onPlayNext: widget.onPlayNext,
+                  ),
+                ),
+              ),
     );
   }
 }

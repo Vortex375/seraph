@@ -96,6 +96,83 @@ void main() {
     });
   });
 
+  group('ArtistDetailView albums as getArtist sends them (no songs)', () {
+    _FakeSubsonicClient songlessArtistClient() =>
+        _FakeSubsonicClient((method, params) {
+          switch (method) {
+            case 'getArtist':
+              return _ok({
+                'artist': {
+                  'id': 'ar-1',
+                  'name': 'Ada Lovelace',
+                  'album': [
+                    {'id': 'al-1', 'name': 'Album One', 'songCount': 2},
+                  ],
+                },
+              });
+            case 'getAlbum':
+              expect(params, {'id': 'al-1'});
+              return _ok({
+                'album': {
+                  'id': 'al-1',
+                  'name': 'Album One',
+                  'song': [
+                    {'id': 't1', 'title': 'Song A'},
+                    {'id': 't2', 'title': 'Song B'},
+                  ],
+                },
+              });
+            default:
+              return _ok({});
+          }
+        });
+
+    testWidgets('tapping an album opens it', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ArtistDetailView(
+            artistId: 'ar-1',
+            client: songlessArtistClient(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Album One'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlbumDetailView), findsOneWidget);
+      expect(find.text('Song A'), findsOneWidget);
+    });
+
+    testWidgets('play album and play all fetch the songs first', (
+      tester,
+    ) async {
+      final played = <(List<TrackChild>, int)>[];
+      final playedAll = <List<TrackChild>>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ArtistDetailView(
+            artistId: 'ar-1',
+            client: songlessArtistClient(),
+            onPlay: (tracks, index) => played.add((tracks, index)),
+            onPlayAll: playedAll.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Play album'));
+      await tester.pumpAndSettle();
+      expect(played.single.$1.map((t) => t.id), ['t1', 't2']);
+      expect(played.single.$2, 0);
+
+      await tester.tap(find.byTooltip('Play all'));
+      await tester.pumpAndSettle();
+      expect(playedAll.single.map((t) => t.id), ['t1', 't2']);
+    });
+  });
+
   group('AlbumDetailView', () {
     testWidgets('renders tracks in server order and shows the cover', (
       tester,
