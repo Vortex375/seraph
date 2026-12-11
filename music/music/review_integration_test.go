@@ -261,6 +261,12 @@ func TestFolderBrowsingIndexesAndRootDirectory(t *testing.T) {
 	}
 	assert.Equal(t, 3, dirs)
 	assert.Equal(t, 1, songs, "only the direct track, not the subtree's")
+
+	// The getMusicFolders id opens the same root.
+	byFolder := libraryCall(t, nc, "pino", "getMusicDirectory", libraryParams("id", folderIds[0].Hex())).Directory
+	require.NotNil(t, byFolder)
+	assert.Equal(t, folderIds[0].Hex(), *byFolder.ID)
+	assert.Len(t, byFolder.Children, len(dir.Children))
 }
 
 func indexLetterOf(name string) string {

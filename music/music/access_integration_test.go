@@ -600,6 +600,8 @@ func TestAccessForeignUserIdsReportNotFound(t *testing.T) {
 
 	dirRes := subsonicCall(t, nc, stranger, "getMusicDirectory", map[string][]string{"id": {folderRootId.String()}})
 	requireAccessNotFound(t, dirRes)
+	byFolderId := subsonicCall(t, nc, stranger, "getMusicDirectory", map[string][]string{"id": {folderId.Hex()}})
+	requireAccessNotFound(t, byFolderId)
 
 	// And the stranger's library is simply empty - no leakage of the
 	// owner's tracks into search3 (FR-002).

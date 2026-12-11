@@ -520,7 +520,12 @@ func (m *MusicProvider) subsonicGetMusicDirectory(ctx context.Context, userId, c
 	}
 	folderId, relPath, ok := parseDirectoryID(raw)
 	if !ok {
-		return nil, subsonicNotFound()
+		// A getMusicFolders id opens that folder's root, as clients that
+		// browse folder-first expect.
+		if _, err := bson.ObjectIDFromHex(raw); err != nil {
+			return nil, subsonicNotFound()
+		}
+		folderId, relPath = raw, ""
 	}
 
 	folders, filter, err := m.visibleBrowse(ctx, userId)
