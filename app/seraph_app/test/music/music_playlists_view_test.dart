@@ -198,7 +198,7 @@ void main() {
 
     testWidgets(
         'removing a track confirms and calls updatePlaylist with '
-        'songIdToRemove', (tester) async {
+        'its songIndexToRemove', (tester) async {
       var loads = 0;
       final client = _FakeSubsonicClient((method, params) {
         switch (method) {
@@ -214,7 +214,7 @@ void main() {
               },
             });
           case 'updatePlaylist':
-            expect(params, {'id': 'pl-1', 'songIdToRemove': 't2'});
+            expect(params, {'playlistId': 'pl-1', 'songIndexToRemove': 1});
             return _ok({});
           default:
             return _ok({});
@@ -245,13 +245,13 @@ void main() {
       await tester.tap(find.text('Remove'));
       await tester.pumpAndSettle();
 
-      expect(client.callsOf('updatePlaylist'), ['pl-1']);
+      expect(client.calls.where((m) => m == 'updatePlaylist'), hasLength(1));
       final updateParams = [
         for (var i = 0; i < client.calls.length; i++)
           if (client.calls[i] == 'updatePlaylist') client.callParams[i],
       ];
       expect(updateParams, [
-        {'id': 'pl-1', 'songIdToRemove': 't2'},
+        {'playlistId': 'pl-1', 'songIndexToRemove': 1},
       ]);
       expect(find.text('Second'), findsNothing);
     });

@@ -42,6 +42,24 @@ void main() {
     );
   });
 
+  test('updatePlaylist sends the Subsonic parameter names', () async {
+    final adapter = _FakeAdapter({
+      'subsonic-response': {'status': 'ok', 'v': '1.16.1'},
+    });
+    final client = buildClient(adapter);
+
+    await client.updatePlaylist(id: 'pl-1', songIdsToAdd: ['t1', 't2']);
+    var query = adapter.lastRequest!.uri.queryParametersAll;
+    expect(query['playlistId'], ['pl-1']);
+    expect(query['songIdToAdd'], ['t1', 't2'],
+        reason: 'one repeated songIdToAdd per song, as the server reads it');
+
+    await client.updatePlaylist(id: 'pl-1', songIndexToRemove: 2);
+    query = adapter.lastRequest!.uri.queryParametersAll;
+    expect(query['songIndexToRemove'], ['2']);
+    expect(query.containsKey('songIdToAdd'), isFalse);
+  });
+
   test('ok envelope returns the unwrapped response map', () async {
     final adapter = _FakeAdapter({
       'subsonic-response': {

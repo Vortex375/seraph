@@ -321,7 +321,7 @@ void main() {
   });
 
   group('Add to playlist', () {
-    testWidgets('the album page adds the whole album with albumId', (
+    testWidgets('the album page adds every song of the album', (
       tester,
     ) async {
       final client = _addToListClient();
@@ -349,12 +349,15 @@ void main() {
           if (client.calls[i] == 'updatePlaylist') client.callParams[i],
       ];
       expect(updates, [
-        {'id': 'pl-1', 'albumId': 'al-1'},
+        {
+          'playlistId': 'pl-1',
+          'songIdToAdd': ['t1', 't2', 't3'],
+        },
       ]);
       expect(find.text('Added to "Morning Mix"'), findsOneWidget);
     });
 
-    testWidgets('a track row adds the track with songId', (tester) async {
+    testWidgets('a track row adds the track with songIdToAdd', (tester) async {
       final client = _addToListClient();
 
       await tester.pumpWidget(
@@ -383,7 +386,10 @@ void main() {
           if (client.calls[i] == 'updatePlaylist') client.callParams[i],
       ];
       expect(updates, [
-        {'id': 'pl-1', 'songId': 't2'},
+        {
+          'playlistId': 'pl-1',
+          'songIdToAdd': ['t2'],
+        },
       ]);
     });
 
@@ -420,7 +426,10 @@ void main() {
           if (client.calls[i] == 'updatePlaylist') client.callParams[i],
       ];
       expect(updates, [
-        {'id': 'pl-new', 'albumId': 'al-1'},
+        {
+          'playlistId': 'pl-new',
+          'songIdToAdd': ['t1', 't2', 't3'],
+        },
       ]);
     });
   });

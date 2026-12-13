@@ -125,22 +125,19 @@ class SubsonicClient {
     return playlist;
   }
 
-  /// Updates a playlist (`updatePlaylist`), one operation per call:
-  /// add [songId] or [albumId], or remove the entry [songIdToRemove].
-  ///
-  /// Exactly one of [songId], [albumId] and [songIdToRemove] should be given
-  /// per call; the server treats them as separate operations.
+  /// Updates a playlist (`updatePlaylist`): appends [songIdsToAdd] and/or
+  /// removes the entry at [songIndexToRemove], counted in the list
+  /// `getPlaylist` returned.
   Future<void> updatePlaylist({
     required String id,
-    String? songId,
-    String? albumId,
-    String? songIdToRemove,
+    List<String> songIdsToAdd = const [],
+    int? songIndexToRemove,
   }) async {
-    final params = <String, dynamic>{'id': id};
-    if (songId != null) params['songId'] = songId;
-    if (albumId != null) params['albumId'] = albumId;
-    if (songIdToRemove != null) params['songIdToRemove'] = songIdToRemove;
-    await call('updatePlaylist', params);
+    await call('updatePlaylist', {
+      'playlistId': id,
+      if (songIdsToAdd.isNotEmpty) 'songIdToAdd': songIdsToAdd,
+      if (songIndexToRemove != null) 'songIndexToRemove': songIndexToRemove,
+    });
   }
 
   /// Deletes the playlist [id] (`deletePlaylist`).

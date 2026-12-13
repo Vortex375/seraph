@@ -2,7 +2,7 @@
 // the playlists list (`getPlaylists`) with create (`createPlaylist`) and
 // delete (`deletePlaylist`, with confirmation), and one open playlist
 // (`getPlaylist`) whose tracks can be played or removed
-// (`updatePlaylist` with `songIdToRemove`, with confirmation).
+// (`updatePlaylist` with `songIndexToRemove`, with confirmation).
 //
 // Also provides the shared "Add to playlist" flow used by the album page
 // and the track rows of `music_detail_views.dart`: a bottom sheet listing
@@ -203,7 +203,7 @@ class _MusicPlaylistsViewState extends State<MusicPlaylistsView> {
 }
 
 /// One open playlist: its entries via `getPlaylist`, each playable (or
-/// removable with confirmation, `updatePlaylist` with `songIdToRemove`).
+/// removable with confirmation, `updatePlaylist` with `songIndexToRemove`).
 ///
 /// The app bar also offers play-all and playlist deletion (`deletePlaylist`,
 /// with confirmation); after a delete the screen pops back to the list.
@@ -265,7 +265,7 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
     }
   }
 
-  Future<void> _removeTrack(TrackChild track) async {
+  Future<void> _removeTrack(TrackChild track, int index) async {
     final confirmed = await showPlaylistConfirmDialog(
       context,
       title: 'Remove track',
@@ -279,7 +279,7 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
     try {
       await _client.updatePlaylist(
         id: widget.playlistId,
-        songIdToRemove: track.id,
+        songIndexToRemove: index,
       );
       if (!mounted) return;
       await _load();
@@ -388,7 +388,7 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
       trailing: IconButton(
         icon: const Icon(Icons.remove_circle_outline),
         tooltip: 'Remove from playlist',
-        onPressed: track.id == null ? null : () => _removeTrack(track),
+        onPressed: () => _removeTrack(track, index),
       ),
       onTap: onPlay == null ? null : () => onPlay(entries, index),
     );
@@ -511,6 +511,18 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     }
   }
 
+  /// The track to add, or every song of the album to add.
+  Future<List<String>> _songIds() async {
+    final songId = widget.songId;
+    if (songId != null) return [songId];
+    final result = await widget.client.call('getAlbum', {'id': widget.albumId});
+    return [
+      for (final song in SubsonicEnvelope.fromJson(result).album?.songs ??
+          const <TrackChild>[])
+        if (song.id != null) song.id!,
+    ];
+  }
+
   Future<void> _addTo(Playlist playlist) async {
     final name = playlist.name;
     final messenger = ScaffoldMessenger.of(context);
@@ -518,8 +530,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     try {
       await widget.client.updatePlaylist(
         id: playlist.id,
-        songId: widget.songId,
-        albumId: widget.albumId,
+        songIdsToAdd: await _songIds(),
       );
       if (!mounted) return;
       navigator.pop();
@@ -545,8 +556,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       final playlist = await widget.client.createPlaylist(name);
       await widget.client.updatePlaylist(
         id: playlist.id,
-        songId: widget.songId,
-        albumId: widget.albumId,
+        songIdsToAdd: await _songIds(),
       );
       if (!mounted) return;
       navigator.pop();
