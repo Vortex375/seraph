@@ -7,6 +7,8 @@
 
 Seraph is a WebDAV, CardDAV, CalDAV (and Subsonic) server with a distributed microservice architecture. It is written in Go (with a mobile app developed with Flutter/Dart, probably).
 
+See the [architecture documentation](https://vortex375.github.io/seraph/c4/) (C4 diagrams) for how the services fit together.
+
 This project is in very early development. It is mostly a fun side-project for me to learn more about distributed architectures.
 
 The goal for this project is to become a self-hosted alternative to commercial cloud providers. Unlike software like [Nextcloud](https://nextcloud.com/), Seraph does not aim to be a collaboration platform. Instead, it is targeted at single-user or home / family use-cases.

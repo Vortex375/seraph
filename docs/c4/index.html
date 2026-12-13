@@ -307,11 +307,11 @@
   <table>
     <tr><th>Concern</th><th>How</th><th>Code</th></tr>
     <tr><td>Composition</td><td class="wrap">Each Go service is an <code>fx.New(...)</code> of shared modules (logging, messaging, config, mongodb, tracing, service-discovery) plus its own module.</td><td><code>*/main.go</code></td></tr>
-    <tr><td>Configuration</td><td class="wrap">Viper. Keys map to <code>SERAPH_*</code> environment variables (e.g. <code>SERAPH_NATS_URL</code>, <code>SERAPH_MONGO_URL</code>).</td><td><a href="../../config/">config/</a></td></tr>
-    <tr><td>Logging</td><td class="wrap"><code>slog</code>; a NATS handler also publishes every record to <code>seraph.log</code>, which the Log Viewer prints.</td><td><a href="../../logging/">logging/</a></td></tr>
-    <tr><td>Tracing</td><td class="wrap">OpenTelemetry, exported over OTLP gRPC (<code>tracing.otlp.grpc</code>) or to stdout. Trace context travels in NATS headers, including into the Python agents.</td><td><a href="../../tracing/">tracing/</a></td></tr>
-    <tr><td>Jobs</td><td class="wrap"><code>messaging.Job</code> publishes progress for a key (Queue Job: backlog; Batch Job: done/total) to <code>seraph.jobs.&lt;key&gt;</code>. The Jobs service keeps the latest event per key, and admins see them in the app.</td><td><a href="../../messaging/job.go">messaging/job.go</a></td></tr>
-    <tr><td>Service discovery</td><td class="wrap">Services announce themselves and send heartbeats. The gateway lists them for admins.</td><td><a href="../../service-discovery/">service-discovery/</a></td></tr>
+    <tr><td>Configuration</td><td class="wrap">Viper. Keys map to <code>SERAPH_*</code> environment variables (e.g. <code>SERAPH_NATS_URL</code>, <code>SERAPH_MONGO_URL</code>).</td><td><a href="https://github.com/Vortex375/seraph/blob/main/config/">config/</a></td></tr>
+    <tr><td>Logging</td><td class="wrap"><code>slog</code>; a NATS handler also publishes every record to <code>seraph.log</code>, which the Log Viewer prints.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/logging/">logging/</a></td></tr>
+    <tr><td>Tracing</td><td class="wrap">OpenTelemetry, exported over OTLP gRPC (<code>tracing.otlp.grpc</code>) or to stdout. Trace context travels in NATS headers, including into the Python agents.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/tracing/">tracing/</a></td></tr>
+    <tr><td>Jobs</td><td class="wrap"><code>messaging.Job</code> publishes progress for a key (Queue Job: backlog; Batch Job: done/total) to <code>seraph.jobs.&lt;key&gt;</code>. The Jobs service keeps the latest event per key, and admins see them in the app.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/messaging/job.go">messaging/job.go</a></td></tr>
+    <tr><td>Service discovery</td><td class="wrap">Services announce themselves and send heartbeats. The gateway lists them for admins.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/service-discovery/">service-discovery/</a></td></tr>
     <tr><td>Schema migrations</td><td class="wrap">Each Mongo-backed service applies its own migrations at startup. Gallery AI and Agents migrate their Postgres schemas the same way.</td><td><code>*/migrations.go</code></td></tr>
     <tr><td>Scaling</td><td class="wrap">Request handlers use queue groups and background work uses durable JetStream consumers, so running more replicas of a service spreads its load.</td><td>–</td></tr>
   </table>
@@ -355,16 +355,16 @@
   <figure class="diagram"><svg id="d-gateway"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>HTTP router</td><td class="wrap">Gin engine with slog, recovery, OTel and session middleware; mounts every handler; serves <code>/app</code> and <code>/webapp</code>.</td><td><a href="../../api-gateway/gateway/gateway.go">gateway/</a></td></tr>
-    <tr><td>Auth</td><td class="wrap">OIDC login and callback, bearer introspection with KV cache, Basic auth to stored refresh token, app-password registration, Subsonic API keys, space-admin claim.</td><td><a href="../../api-gateway/auth/">auth/</a></td></tr>
-    <tr><td>Agents proxy</td><td class="wrap">Reverse proxy for <code>/api/v1/chat</code> and <code>/api/v1/documents</code> that adds <code>X-Seraph-User</code>.</td><td><a href="../../api-gateway/agents/agents.go">agents/</a></td></tr>
-    <tr><td>Search API</td><td class="wrap">Publishes <code>seraph.search</code> and gathers acks and replies until every responder has answered or the request times out.</td><td><a href="../../api-gateway/search/search.go">search/</a></td></tr>
-    <tr><td>Spaces &amp; Shares API</td><td class="wrap">REST for spaces and shares, plus the public share endpoint.</td><td><a href="../../api-gateway/spaces/spaces.go">spaces/</a>, <a href="../../api-gateway/shares/shares.go">shares/</a></td></tr>
-    <tr><td>WebDAV</td><td class="wrap"><code>x/net/webdav</code> on a delegating filesystem. It resolves each top-level segment through Spaces or Shares, enforces read-only mounts with <code>LimitedFs</code>, and makes PUT atomic (staging file + rename, with a sweeper for orphaned staging files).</td><td><a href="../../api-gateway/webdav/">webdav/</a></td></tr>
-    <tr><td>Media endpoints</td><td class="wrap">Thumbnail preview, file and zip download, and audio tags. A shared <code>resourcefile</code> resolver turns <code>?p=</code> / <code>?s=</code> into a provider path.</td><td><a href="../../api-gateway/preview/preview.go">preview/</a>, <a href="../../api-gateway/download/download.go">download/</a>, <a href="../../api-gateway/audio/audio.go">audio/</a></td></tr>
-    <tr><td>Music &amp; Subsonic</td><td class="wrap">Music Folder REST; the Subsonic protocol (parameter parsing, XML/JSON envelopes, API-key auth) forwarding to <code>seraph.music.subsonic</code>; <code>stream</code>, <code>download</code> and <code>getCoverArt</code> served directly from the File Provider or Thumbnailer.</td><td><a href="../../api-gateway/music/music.go">music/</a>, <a href="../../api-gateway/subsonic/">subsonic/</a>, <a href="../../subsonic/">subsonic lib</a></td></tr>
-    <tr><td>Gallery API</td><td class="wrap">Source folders, timeline, delta feed, people, faces, semantic search, analysis status.</td><td><a href="../../api-gateway/gallery/gallery.go">gallery/</a></td></tr>
-    <tr><td>Jobs &amp; Services API</td><td class="wrap">Admin-only views of the Jobs KV and the service-discovery registry.</td><td><a href="../../api-gateway/jobs/jobs.go">jobs/</a>, <a href="../../api-gateway/services/services.go">services/</a></td></tr>
+    <tr><td>HTTP router</td><td class="wrap">Gin engine with slog, recovery, OTel and session middleware; mounts every handler; serves <code>/app</code> and <code>/webapp</code>.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/gateway/gateway.go">gateway/</a></td></tr>
+    <tr><td>Auth</td><td class="wrap">OIDC login and callback, bearer introspection with KV cache, Basic auth to stored refresh token, app-password registration, Subsonic API keys, space-admin claim.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/auth/">auth/</a></td></tr>
+    <tr><td>Agents proxy</td><td class="wrap">Reverse proxy for <code>/api/v1/chat</code> and <code>/api/v1/documents</code> that adds <code>X-Seraph-User</code>.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/agents/agents.go">agents/</a></td></tr>
+    <tr><td>Search API</td><td class="wrap">Publishes <code>seraph.search</code> and gathers acks and replies until every responder has answered or the request times out.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/search/search.go">search/</a></td></tr>
+    <tr><td>Spaces &amp; Shares API</td><td class="wrap">REST for spaces and shares, plus the public share endpoint.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/spaces/spaces.go">spaces/</a>, <a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/shares/shares.go">shares/</a></td></tr>
+    <tr><td>WebDAV</td><td class="wrap"><code>x/net/webdav</code> on a delegating filesystem. It resolves each top-level segment through Spaces or Shares, enforces read-only mounts with <code>LimitedFs</code>, and makes PUT atomic (staging file + rename, with a sweeper for orphaned staging files).</td><td><a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/webdav/">webdav/</a></td></tr>
+    <tr><td>Media endpoints</td><td class="wrap">Thumbnail preview, file and zip download, and audio tags. A shared <code>resourcefile</code> resolver turns <code>?p=</code> / <code>?s=</code> into a provider path.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/preview/preview.go">preview/</a>, <a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/download/download.go">download/</a>, <a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/audio/audio.go">audio/</a></td></tr>
+    <tr><td>Music &amp; Subsonic</td><td class="wrap">Music Folder REST; the Subsonic protocol (parameter parsing, XML/JSON envelopes, API-key auth) forwarding to <code>seraph.music.subsonic</code>; <code>stream</code>, <code>download</code> and <code>getCoverArt</code> served directly from the File Provider or Thumbnailer.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/music/music.go">music/</a>, <a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/subsonic/">subsonic/</a>, <a href="https://github.com/Vortex375/seraph/blob/main/subsonic/">subsonic lib</a></td></tr>
+    <tr><td>Gallery API</td><td class="wrap">Source folders, timeline, delta feed, people, faces, semantic search, analysis status.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/gallery/gallery.go">gallery/</a></td></tr>
+    <tr><td>Jobs &amp; Services API</td><td class="wrap">Admin-only views of the Jobs KV and the service-discovery registry.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/jobs/jobs.go">jobs/</a>, <a href="https://github.com/Vortex375/seraph/blob/main/api-gateway/services/services.go">services/</a></td></tr>
   </table>
 
   <!-- Spaces -->
@@ -375,10 +375,10 @@
   <figure class="diagram"><svg id="d-spaces"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>CRUD handler</td><td class="wrap">Create, update, delete, list spaces (all spaces for admins, own spaces for a user id).</td><td><a href="../../spaces/spaces/spaces.go">spaces/spaces.go</a></td></tr>
+    <tr><td>CRUD handler</td><td class="wrap">Create, update, delete, list spaces (all spaces for admins, own spaces for a user id).</td><td><a href="https://github.com/Vortex375/seraph/blob/main/spaces/spaces/spaces.go">spaces/spaces.go</a></td></tr>
     <tr><td>Resolve handler</td><td class="wrap">Given user + space path, finds the mount and returns provider id, provider path and read-only flag.</td><td>spaces/spaces.go</td></tr>
     <tr><td>Change publisher</td><td class="wrap">Publishes <code>seraph.spaces.&lt;id&gt;.changed</code> after every write, so read models can drop or add the files the space now grants.</td><td>spaces/spaces.go</td></tr>
-    <tr><td>Client helpers</td><td class="wrap"><code>GetSpacesForUser</code> etc. Callers import these to make the requests.</td><td><a href="../../spaces/spaces/util.go">spaces/util.go</a></td></tr>
+    <tr><td>Client helpers</td><td class="wrap"><code>GetSpacesForUser</code> etc. Callers import these to make the requests.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/spaces/spaces/util.go">spaces/util.go</a></td></tr>
     <tr><td>Migrations</td><td class="wrap">Indexes on the <code>spaces</code> collection.</td><td>spaces/migrations.go</td></tr>
   </table>
 
@@ -389,7 +389,7 @@
   <figure class="diagram"><svg id="d-shares"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>CRUD handler</td><td class="wrap">Owner-scoped create, read, update, delete of shares.</td><td><a href="../../shares/shares/shares.go">shares/shares.go</a></td></tr>
+    <tr><td>CRUD handler</td><td class="wrap">Owner-scoped create, read, update, delete of shares.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/shares/shares/shares.go">shares/shares.go</a></td></tr>
     <tr><td>Resolve handler</td><td class="wrap">Share id + path → owner's space → provider path; enforces read-only.</td><td>shares/shares.go</td></tr>
     <tr><td>Migrations</td><td class="wrap">Indexes on <code>shares</code>.</td><td>shares/migrations.go</td></tr>
   </table>
@@ -403,12 +403,12 @@
   <figure class="diagram"><svg id="d-fp"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>Provider server</td><td class="wrap">Queue-subscribes <code>seraph.fileprovider.&lt;id&gt;</code>: stat, mkdir, open, rename, remove-all.</td><td><a href="../../file-provider/fileprovider/server.go">fileprovider/server.go</a></td></tr>
-    <tr><td>Open-file sessions</td><td class="wrap">Each opened file gets a private subject for read, write, seek, close, and readdir results streamed in batches.</td><td><a href="../../file-provider/fileprovider/server_file.go">server_file.go</a></td></tr>
+    <tr><td>Provider server</td><td class="wrap">Queue-subscribes <code>seraph.fileprovider.&lt;id&gt;</code>: stat, mkdir, open, rename, remove-all.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/file-provider/fileprovider/server.go">fileprovider/server.go</a></td></tr>
+    <tr><td>Open-file sessions</td><td class="wrap">Each opened file gets a private subject for read, write, seek, close, and readdir results streamed in batches.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/file-provider/fileprovider/server_file.go">server_file.go</a></td></tr>
     <tr><td>Event publisher</td><td class="wrap">Emits <code>fileinfo</code> after writes, stats and listings, and <code>fileremoved</code> after deletes and renames. This is how the File Index learns about files.</td><td>server.go</td></tr>
-    <tr><td>Read-only guard</td><td class="wrap"><code>LimitedFs</code> reduces open flags and refuses writes on read-only providers and mounts.</td><td><a href="../../file-provider/fileprovider/limited_fs.go">limited_fs.go</a></td></tr>
-    <tr><td>Dir backend</td><td class="wrap"><code>webdav.Dir</code> over a mounted directory.</td><td><a href="../../file-provider-dir/main.go">file-provider-dir/</a></td></tr>
-    <tr><td>SMB backend</td><td class="wrap">SMB filesystem on a patched <code>go-smb2</code> fork, with a pool of sessions that close when idle.</td><td><a href="../../file-provider-smb/smbprovider/">smbprovider/</a></td></tr>
+    <tr><td>Read-only guard</td><td class="wrap"><code>LimitedFs</code> reduces open flags and refuses writes on read-only providers and mounts.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/file-provider/fileprovider/limited_fs.go">limited_fs.go</a></td></tr>
+    <tr><td>Dir backend</td><td class="wrap"><code>webdav.Dir</code> over a mounted directory.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/file-provider-dir/main.go">file-provider-dir/</a></td></tr>
+    <tr><td>SMB backend</td><td class="wrap">SMB filesystem on a patched <code>go-smb2</code> fork, with a pool of sessions that close when idle.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/file-provider-smb/smbprovider/">smbprovider/</a></td></tr>
   </table>
 
   <!-- File indexer -->
@@ -419,9 +419,9 @@
   <figure class="diagram"><svg id="d-fi"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>Index consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_INFO</code>. Upserts <code>files</code>, uses readdir snapshots to detect deletions, detects MIME (by extension, else by magic number read from the provider) and computes an imohash. Publishes <code>seraph.file.&lt;provider&gt;.changed</code>. Reports progress as the <em>file-indexer</em> job.</td><td><a href="../../file-indexer/fileindexer/consumer.go">consumer.go</a></td></tr>
-    <tr><td>Search responder</td><td class="wrap">Answers <code>seraph.search</code>. Looks up the user's spaces, searches the word index and maps hits back to space paths.</td><td><a href="../../file-indexer/fileindexer/search.go">search.go</a></td></tr>
-    <tr><td>List responder</td><td class="wrap">Answers <code>seraph.fileindex.list</code>, paging all files under a provider prefix, for read-model backfills.</td><td><a href="../../file-indexer/fileindexer/list.go">list.go</a></td></tr>
+    <tr><td>Index consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_INFO</code>. Upserts <code>files</code>, uses readdir snapshots to detect deletions, detects MIME (by extension, else by magic number read from the provider) and computes an imohash. Publishes <code>seraph.file.&lt;provider&gt;.changed</code>. Reports progress as the <em>file-indexer</em> job.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/file-indexer/fileindexer/consumer.go">consumer.go</a></td></tr>
+    <tr><td>Search responder</td><td class="wrap">Answers <code>seraph.search</code>. Looks up the user's spaces, searches the word index and maps hits back to space paths.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/file-indexer/fileindexer/search.go">search.go</a></td></tr>
+    <tr><td>List responder</td><td class="wrap">Answers <code>seraph.fileindex.list</code>, paging all files under a provider prefix, for read-model backfills.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/file-indexer/fileindexer/list.go">list.go</a></td></tr>
   </table>
 
   <!-- Thumbnailer -->
@@ -432,11 +432,11 @@
   <figure class="diagram"><svg id="d-thumb"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>Request handler</td><td class="wrap">Queue-subscribes <code>seraph.thumbnail.request</code> and replies with the stored thumbnail's path.</td><td><a href="../../thumbnailer/thumbnailer/thumbnailer.go">thumbnailer.go</a></td></tr>
-    <tr><td>Generator</td><td class="wrap">Decodes, orients and resizes to a fixed set of sizes, encodes JPEG, and stores the result under a key derived from the source's hash.</td><td>thumbnailer.go, <a href="../../thumbnailer/thumbnailer/hash.go">hash.go</a></td></tr>
-    <tr><td>Album art</td><td class="wrap">For audio files: the embedded picture from Audio Metadata, otherwise a cover image in the same folder.</td><td><a href="../../thumbnailer/thumbnailer/albumart.go">albumart.go</a></td></tr>
-    <tr><td>Warm consumer</td><td class="wrap">Durable consumer on <code>SERAPH_THUMBNAIL_WARM</code>. Pre-generates the warm size and reports files it cannot render on <code>…​.unsupported</code>.</td><td><a href="../../thumbnailer/thumbnailer/warm.go">warm.go</a></td></tr>
-    <tr><td>Invalidation consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_CHANGED</code>. Deletes thumbnails of changed or removed files.</td><td><a href="../../thumbnailer/thumbnailer/invalidation.go">invalidation.go</a></td></tr>
+    <tr><td>Request handler</td><td class="wrap">Queue-subscribes <code>seraph.thumbnail.request</code> and replies with the stored thumbnail's path.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/thumbnailer/thumbnailer/thumbnailer.go">thumbnailer.go</a></td></tr>
+    <tr><td>Generator</td><td class="wrap">Decodes, orients and resizes to a fixed set of sizes, encodes JPEG, and stores the result under a key derived from the source's hash.</td><td>thumbnailer.go, <a href="https://github.com/Vortex375/seraph/blob/main/thumbnailer/thumbnailer/hash.go">hash.go</a></td></tr>
+    <tr><td>Album art</td><td class="wrap">For audio files: the embedded picture from Audio Metadata, otherwise a cover image in the same folder.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/thumbnailer/thumbnailer/albumart.go">albumart.go</a></td></tr>
+    <tr><td>Warm consumer</td><td class="wrap">Durable consumer on <code>SERAPH_THUMBNAIL_WARM</code>. Pre-generates the warm size and reports files it cannot render on <code>…​.unsupported</code>.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/thumbnailer/thumbnailer/warm.go">warm.go</a></td></tr>
+    <tr><td>Invalidation consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_CHANGED</code>. Deletes thumbnails of changed or removed files.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/thumbnailer/thumbnailer/invalidation.go">invalidation.go</a></td></tr>
   </table>
 
   <!-- Audio metadata -->
@@ -446,33 +446,33 @@
   <figure class="diagram"><svg id="d-audio"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>Responder</td><td class="wrap">Queue-subscribes <code>seraph.audio.tags</code> and <code>seraph.audio.picture</code> with bounded parallelism. Pictures are returned in chunks.</td><td><a href="../../audio-metadata/tagreader/responder.go">tagreader/responder.go</a></td></tr>
-    <tr><td>Tag reader</td><td class="wrap">TagLib through cgo: tags, audio properties, MusicBrainz ids, compilation flag, embedded pictures.</td><td><a href="../../audio-metadata/tagreader/reader.go">tagreader/reader.go</a>, <a href="../../taglib/">taglib/</a></td></tr>
+    <tr><td>Responder</td><td class="wrap">Queue-subscribes <code>seraph.audio.tags</code> and <code>seraph.audio.picture</code> with bounded parallelism. Pictures are returned in chunks.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/audio-metadata/tagreader/responder.go">tagreader/responder.go</a></td></tr>
+    <tr><td>Tag reader</td><td class="wrap">TagLib through cgo: tags, audio properties, MusicBrainz ids, compilation flag, embedded pictures.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/audio-metadata/tagreader/reader.go">tagreader/reader.go</a>, <a href="https://github.com/Vortex375/seraph/blob/main/taglib/">taglib/</a></td></tr>
     <tr><td>Provider opener</td><td class="wrap">Gives TagLib a seekable stream over the File Provider client, so the file is never copied locally.</td><td>tagreader/reader.go</td></tr>
   </table>
 
   <!-- Gallery -->
   <h3 id="c-gallery">Gallery</h3>
-  <p>The server side of Gallery Mode (ADR <a href="../adr/0001-gallery-read-model-and-device-mirror.md">0001</a>,
-    <a href="../adr/0002-photo-upload-safety-model.md">0002</a>,
-    <a href="../adr/0003-capture-date-wall-time.md">0003</a>). It keeps a read model of every photo in any Gallery
+  <p>The server side of Gallery Mode (ADR <a href="https://github.com/Vortex375/seraph/blob/main/docs/adr/0001-gallery-read-model-and-device-mirror.md">0001</a>,
+    <a href="https://github.com/Vortex375/seraph/blob/main/docs/adr/0002-photo-upload-safety-model.md">0002</a>,
+    <a href="https://github.com/Vortex375/seraph/blob/main/docs/adr/0003-capture-date-wall-time.md">0003</a>). It keeps a read model of every photo in any Gallery
     Source Folder, indexed by physical path and ordered by Capture Date. Access is applied at query time: a user's
     folders are resolved through Spaces on every request. The delta feed is ordered by one global sequence counter,
     so the app's mirror can catch up from a single cursor.</p>
   <figure class="diagram"><svg id="d-gallery"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>Source folder CRUD</td><td class="wrap">Add, remove, list and rescan Gallery Source Folders, with an access check through Spaces. Adding a folder triggers backfill.</td><td><a href="../../gallery/gallery/gallery.go">gallery.go</a></td></tr>
-    <tr><td>List &amp; delta queries</td><td class="wrap">Timeline pages (keyset cursor) and the delta feed (changes and tombstones since a sequence number) over the user's resolved folders.</td><td><a href="../../gallery/gallery/query.go">query.go</a>, <a href="../../gallery/gallery/delta.go">delta.go</a></td></tr>
-    <tr><td>AI front</td><td class="wrap">User-scoped search, people, faces and analysis endpoints. Resolves the user's folders to prefixes, then calls <code>seraph.gallery.ai.*</code>.</td><td><a href="../../gallery/gallery/ai_api.go">ai_api.go</a></td></tr>
-    <tr><td>Ingest consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_CHANGED</code>. Keeps a cache of folder prefixes, skips dotfiles and upserts or tombstones photos.</td><td><a href="../../gallery/gallery/ingest.go">ingest.go</a></td></tr>
-    <tr><td>Metadata extractor</td><td class="wrap">Reads dimensions, orientation, EXIF capture time with UTC offset, and GPS, which it turns into a Place using an embedded offline GeoNames/Natural Earth dataset.</td><td><a href="../../gallery/gallery/metadata.go">metadata.go</a>, <a href="../../gallery/geo/">geo/</a></td></tr>
-    <tr><td>Backfill</td><td class="wrap">Fills a new folder from the File Index (<code>seraph.fileindex.list</code>). Resumable through a persisted cursor.</td><td><a href="../../gallery/gallery/backfill.go">backfill.go</a></td></tr>
-    <tr><td>Rescan</td><td class="wrap">Walks the File Provider itself, to pick up files the index has not seen (e.g. copied onto the SMB share).</td><td><a href="../../gallery/gallery/rescan.go">rescan.go</a></td></tr>
-    <tr><td>Sweeps &amp; replays</td><td class="wrap">Re-extract photos below the current metadata version; one-off dotfile cleanup; replay all photos to Gallery AI after its database is reset.</td><td><a href="../../gallery/gallery/sweep.go">sweep.go</a>, dotfile_sweep.go, photo_replay.go</td></tr>
-    <tr><td>Spaces-changed consumer</td><td class="wrap">Durable consumer on <code>SERAPH_SPACES_CHANGED</code>. Re-evaluates the folders affected by a space edit.</td><td><a href="../../gallery/gallery/spaceschanged.go">spaceschanged.go</a></td></tr>
-    <tr><td>Warm dispatcher</td><td class="wrap">Queues thumbnail warming for new photos, records photos the Thumbnailer reports as unsupported, and publishes <em>photo changed</em> for Gallery AI.</td><td><a href="../../gallery/gallery/warm.go">warm.go</a></td></tr>
-    <tr><td>Sequence allocator</td><td class="wrap">The single global counter that orders the delta feed. Shared by all writers.</td><td><a href="../../gallery/gallery/sequence.go">sequence.go</a></td></tr>
+    <tr><td>Source folder CRUD</td><td class="wrap">Add, remove, list and rescan Gallery Source Folders, with an access check through Spaces. Adding a folder triggers backfill.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/gallery.go">gallery.go</a></td></tr>
+    <tr><td>List &amp; delta queries</td><td class="wrap">Timeline pages (keyset cursor) and the delta feed (changes and tombstones since a sequence number) over the user's resolved folders.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/query.go">query.go</a>, <a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/delta.go">delta.go</a></td></tr>
+    <tr><td>AI front</td><td class="wrap">User-scoped search, people, faces and analysis endpoints. Resolves the user's folders to prefixes, then calls <code>seraph.gallery.ai.*</code>.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/ai_api.go">ai_api.go</a></td></tr>
+    <tr><td>Ingest consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_CHANGED</code>. Keeps a cache of folder prefixes, skips dotfiles and upserts or tombstones photos.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/ingest.go">ingest.go</a></td></tr>
+    <tr><td>Metadata extractor</td><td class="wrap">Reads dimensions, orientation, EXIF capture time with UTC offset, and GPS, which it turns into a Place using an embedded offline GeoNames/Natural Earth dataset.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/metadata.go">metadata.go</a>, <a href="https://github.com/Vortex375/seraph/blob/main/gallery/geo/">geo/</a></td></tr>
+    <tr><td>Backfill</td><td class="wrap">Fills a new folder from the File Index (<code>seraph.fileindex.list</code>). Resumable through a persisted cursor.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/backfill.go">backfill.go</a></td></tr>
+    <tr><td>Rescan</td><td class="wrap">Walks the File Provider itself, to pick up files the index has not seen (e.g. copied onto the SMB share).</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/rescan.go">rescan.go</a></td></tr>
+    <tr><td>Sweeps &amp; replays</td><td class="wrap">Re-extract photos below the current metadata version; one-off dotfile cleanup; replay all photos to Gallery AI after its database is reset.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/sweep.go">sweep.go</a>, dotfile_sweep.go, photo_replay.go</td></tr>
+    <tr><td>Spaces-changed consumer</td><td class="wrap">Durable consumer on <code>SERAPH_SPACES_CHANGED</code>. Re-evaluates the folders affected by a space edit.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/spaceschanged.go">spaceschanged.go</a></td></tr>
+    <tr><td>Warm dispatcher</td><td class="wrap">Queues thumbnail warming for new photos, records photos the Thumbnailer reports as unsupported, and publishes <em>photo changed</em> for Gallery AI.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/warm.go">warm.go</a></td></tr>
+    <tr><td>Sequence allocator</td><td class="wrap">The single global counter that orders the delta feed. Shared by all writers.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery/gallery/sequence.go">sequence.go</a></td></tr>
   </table>
   <p class="src">MongoDB <code>seraph-gallery</code>: <code>galleryPhotos</code>, <code>gallerySourceFolders</code>,
     <code>galleryPendingTombstones</code>, <code>gallerySequenceCounters</code>, used by all components above.</p>
@@ -485,18 +485,18 @@
   <figure class="diagram"><svg id="d-gai"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>AI API</td><td class="wrap">Queue handlers for <code>seraph.gallery.ai.*</code>: text-to-image search, people, a photo's analysis, rename person, reassign face, status.</td><td><a href="../../gallery-ai/galleryai/api.go">api.go</a></td></tr>
-    <tr><td>Photo consumer</td><td class="wrap">Durable consumer on <code>SERAPH_GALLERY_PHOTO_CHANGED</code>. Analyses each photo once per change and deletes the data of removed photos. Reports progress as a Queue Job.</td><td><a href="../../gallery-ai/galleryai/service.go">service.go</a></td></tr>
-    <tr><td>Thumbnail source</td><td class="wrap">Fetches the 512&nbsp;px thumbnail through the Thumbnailer, so the ML input is small and the decoding is shared.</td><td><a href="../../gallery-ai/galleryai/thumbnails.go">thumbnails.go</a></td></tr>
-    <tr><td>ML client</td><td class="wrap"><code>POST /predict</code>: CLIP visual embedding, face boxes and embeddings, CLIP text embeddings.</td><td><a href="../../gallery-ai/galleryai/ml.go">ml.go</a></td></tr>
-    <tr><td>Tagger</td><td class="wrap">Zero-shot tags: configured tag prompts are embedded once and scored against each photo's embedding.</td><td><a href="../../gallery-ai/galleryai/tags.go">tags.go</a></td></tr>
-    <tr><td>Face clustering</td><td class="wrap">Groups unassigned faces into people, incrementally and in a periodic full pass, under one Postgres advisory lock.</td><td><a href="../../gallery-ai/galleryai/people.go">people.go</a></td></tr>
-    <tr><td>Migrations</td><td class="wrap">Creates the <code>gallery_ai</code> database if missing and applies the schema.</td><td><a href="../../gallery-ai/galleryai/migrate.go">migrate.go</a></td></tr>
+    <tr><td>AI API</td><td class="wrap">Queue handlers for <code>seraph.gallery.ai.*</code>: text-to-image search, people, a photo's analysis, rename person, reassign face, status.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery-ai/galleryai/api.go">api.go</a></td></tr>
+    <tr><td>Photo consumer</td><td class="wrap">Durable consumer on <code>SERAPH_GALLERY_PHOTO_CHANGED</code>. Analyses each photo once per change and deletes the data of removed photos. Reports progress as a Queue Job.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery-ai/galleryai/service.go">service.go</a></td></tr>
+    <tr><td>Thumbnail source</td><td class="wrap">Fetches the 512&nbsp;px thumbnail through the Thumbnailer, so the ML input is small and the decoding is shared.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery-ai/galleryai/thumbnails.go">thumbnails.go</a></td></tr>
+    <tr><td>ML client</td><td class="wrap"><code>POST /predict</code>: CLIP visual embedding, face boxes and embeddings, CLIP text embeddings.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery-ai/galleryai/ml.go">ml.go</a></td></tr>
+    <tr><td>Tagger</td><td class="wrap">Zero-shot tags: configured tag prompts are embedded once and scored against each photo's embedding.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery-ai/galleryai/tags.go">tags.go</a></td></tr>
+    <tr><td>Face clustering</td><td class="wrap">Groups unassigned faces into people, incrementally and in a periodic full pass, under one Postgres advisory lock.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery-ai/galleryai/people.go">people.go</a></td></tr>
+    <tr><td>Migrations</td><td class="wrap">Creates the <code>gallery_ai</code> database if missing and applies the schema.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/gallery-ai/galleryai/migrate.go">migrate.go</a></td></tr>
   </table>
 
   <!-- Music -->
   <h3 id="c-music">Music</h3>
-  <p>Modelled on Gallery (ADR <a href="../adr/0004-music-library-read-model.md">0004</a>, spec
+  <p>Modelled on Gallery (ADR <a href="https://github.com/Vortex375/seraph/blob/main/docs/adr/0004-music-library-read-model.md">0004</a>, spec
     <code>specs/001-subsonic-music-library</code>). It keeps a read model of Tracks in each user's Music Folders,
     plus small album and artist <em>views</em> used to page lists. Indexing is read-only: Seraph never moves or
     deletes music files. A track keeps its id when its file moves, matched by fingerprint, so stars, play counts
@@ -504,19 +504,19 @@
   <figure class="diagram"><svg id="d-music"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>Folder CRUD</td><td class="wrap">List, add, remove and rescan Music Folders, with an access check.</td><td><a href="../../music/music/folders.go">folders.go</a></td></tr>
-    <tr><td>Subsonic dispatcher</td><td class="wrap">Runs one Subsonic method per <code>seraph.music.subsonic</code> request from a dispatch table and encodes the result or <code>spec.Error</code>.</td><td><a href="../../music/music/subsonic.go">subsonic.go</a></td></tr>
-    <tr><td>Subsonic methods</td><td class="wrap">Browsing (indexes, directories, songs), albums, artists and genres over the views, search2/3, playlists, annotations (star, rating, scrobble, now playing), bookmarks and the play queue.</td><td><a href="../../music/music/library.go">library.go</a>, <a href="../../music/music/albums.go">albums.go</a>, search.go, playlists.go, annotations.go, bookmarks.go</td></tr>
-    <tr><td>Media resolver</td><td class="wrap">Song id → audio file; song, album or artist id → cover file, with the visibility rule applied.</td><td><a href="../../music/music/resolve.go">resolve.go</a></td></tr>
-    <tr><td>Access control</td><td class="wrap">Resolves the caller's Music Folders through Spaces on every request and builds the Mongo visibility filter.</td><td><a href="../../music/music/access.go">access.go</a></td></tr>
-    <tr><td>Ingest consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_CHANGED</code>. Upserts or tombstones tracks, keeps track identity across moves, maintains the album and artist views and cover images.</td><td><a href="../../music/music/ingest.go">ingest.go</a>, <a href="../../music/music/identity.go">identity.go</a>, <a href="../../music/music/views.go">views.go</a></td></tr>
-    <tr><td>Tag reader client</td><td class="wrap">Fetches tags from Audio Metadata and versions them, so tracks can be re-tagged when extraction improves.</td><td><a href="../../music/music/tags.go">tags.go</a></td></tr>
-    <tr><td>Tag sweep</td><td class="wrap">Slowly re-tags tracks that are behind the current tag version.</td><td><a href="../../music/music/tagsweep.go">tagsweep.go</a></td></tr>
-    <tr><td>Backfill &amp; rescan</td><td class="wrap">Fill a new folder from the File Index; walk the provider on request.</td><td><a href="../../music/music/backfill.go">backfill.go</a>, <a href="../../music/music/rescan.go">rescan.go</a></td></tr>
-    <tr><td>Spaces-changed consumer</td><td class="wrap">Re-evaluates folders affected by a space edit.</td><td><a href="../../music/music/spaceschanged.go">spaceschanged.go</a></td></tr>
+    <tr><td>Folder CRUD</td><td class="wrap">List, add, remove and rescan Music Folders, with an access check.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/music/music/folders.go">folders.go</a></td></tr>
+    <tr><td>Subsonic dispatcher</td><td class="wrap">Runs one Subsonic method per <code>seraph.music.subsonic</code> request from a dispatch table and encodes the result or <code>spec.Error</code>.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/music/music/subsonic.go">subsonic.go</a></td></tr>
+    <tr><td>Subsonic methods</td><td class="wrap">Browsing (indexes, directories, songs), albums, artists and genres over the views, search2/3, playlists, annotations (star, rating, scrobble, now playing), bookmarks and the play queue.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/music/music/library.go">library.go</a>, <a href="https://github.com/Vortex375/seraph/blob/main/music/music/albums.go">albums.go</a>, search.go, playlists.go, annotations.go, bookmarks.go</td></tr>
+    <tr><td>Media resolver</td><td class="wrap">Song id → audio file; song, album or artist id → cover file, with the visibility rule applied.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/music/music/resolve.go">resolve.go</a></td></tr>
+    <tr><td>Access control</td><td class="wrap">Resolves the caller's Music Folders through Spaces on every request and builds the Mongo visibility filter.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/music/music/access.go">access.go</a></td></tr>
+    <tr><td>Ingest consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_CHANGED</code>. Upserts or tombstones tracks, keeps track identity across moves, maintains the album and artist views and cover images.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/music/music/ingest.go">ingest.go</a>, <a href="https://github.com/Vortex375/seraph/blob/main/music/music/identity.go">identity.go</a>, <a href="https://github.com/Vortex375/seraph/blob/main/music/music/views.go">views.go</a></td></tr>
+    <tr><td>Tag reader client</td><td class="wrap">Fetches tags from Audio Metadata and versions them, so tracks can be re-tagged when extraction improves.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/music/music/tags.go">tags.go</a></td></tr>
+    <tr><td>Tag sweep</td><td class="wrap">Slowly re-tags tracks that are behind the current tag version.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/music/music/tagsweep.go">tagsweep.go</a></td></tr>
+    <tr><td>Backfill &amp; rescan</td><td class="wrap">Fill a new folder from the File Index; walk the provider on request.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/music/music/backfill.go">backfill.go</a>, <a href="https://github.com/Vortex375/seraph/blob/main/music/music/rescan.go">rescan.go</a></td></tr>
+    <tr><td>Spaces-changed consumer</td><td class="wrap">Re-evaluates folders affected by a space edit.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/music/music/spaceschanged.go">spaceschanged.go</a></td></tr>
   </table>
   <p class="src">MongoDB <code>seraph-music</code>: music folders, tracks, album and artist views, cover images, annotations,
-    playlists, bookmarks and play queues. The wire contract is in <a href="../../music/musicapi/messages.go">musicapi</a>.</p>
+    playlists, bookmarks and play queues. The wire contract is in <a href="https://github.com/Vortex375/seraph/blob/main/music/musicapi/messages.go">musicapi</a>.</p>
 
   <!-- Jobs -->
   <h3 id="c-jobs">Jobs</h3>
@@ -525,8 +525,8 @@
   <figure class="diagram"><svg id="d-jobs"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>Job event consumer</td><td class="wrap">Durable consumer that decodes each <code>JobEvent</code> and writes it to KV under the job key. Drops undecodable events.</td><td><a href="../../jobs/jobs/jobs.go">jobs/jobs.go</a></td></tr>
-    <tr><td>Job reporter (library)</td><td class="wrap"><code>messaging.Job</code>, used inside each producing service, throttles and publishes progress.</td><td><a href="../../messaging/job.go">messaging/job.go</a></td></tr>
+    <tr><td>Job event consumer</td><td class="wrap">Durable consumer that decodes each <code>JobEvent</code> and writes it to KV under the job key. Drops undecodable events.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/jobs/jobs/jobs.go">jobs/jobs.go</a></td></tr>
+    <tr><td>Job reporter (library)</td><td class="wrap"><code>messaging.Job</code>, used inside each producing service, throttles and publishes progress.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/messaging/job.go">messaging/job.go</a></td></tr>
   </table>
 
   <!-- Log viewer -->
@@ -536,8 +536,8 @@
   <figure class="diagram"><svg id="d-logv"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>Log subscriber &amp; printer</td><td class="wrap">Subscribes <code>seraph.log</code> and formats time, level, component, message and attributes.</td><td><a href="../../log-viewer/main.go">log-viewer/main.go</a></td></tr>
-    <tr><td>NATS log handler (library)</td><td class="wrap">The <code>slog</code> handler in every service that publishes JSON records.</td><td><a href="../../logging/nats_handler.go">logging/nats_handler.go</a></td></tr>
+    <tr><td>Log subscriber &amp; printer</td><td class="wrap">Subscribes <code>seraph.log</code> and formats time, level, component, message and attributes.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/log-viewer/main.go">log-viewer/main.go</a></td></tr>
+    <tr><td>NATS log handler (library)</td><td class="wrap">The <code>slog</code> handler in every service that publishes JSON records.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/logging/nats_handler.go">logging/nats_handler.go</a></td></tr>
   </table>
 
   <!-- Agents -->
@@ -548,14 +548,14 @@
   <figure class="diagram"><svg id="d-agents"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>HTTP API</td><td class="wrap">FastAPI routers for chat sessions, messages, an SSE stream per turn and document status. Typed <code>Depends</code> for DB session, agent factory and current user.</td><td><a href="../../agents/api/">api/</a>, <a href="../../agents/auth/current_user.py">auth/</a></td></tr>
-    <tr><td>Turn runner</td><td class="wrap">Runs one turn on one DB session and yields typed events. Persists turn state, de-duplicated citations, failures and history, then names the chat.</td><td><a href="../../agents/chat/turns.py">chat/turns.py</a></td></tr>
-    <tr><td>Agent factory</td><td class="wrap">Builds the Pydantic AI agent for each turn (static system prompt plus a current-time instruction) and the small title agent; (de)serializes message history.</td><td><a href="../../agents/chat/agent_factory.py">chat/agent_factory.py</a>, prompts.py</td></tr>
-    <tr><td>Session service</td><td class="wrap">Lists sessions and messages for the API.</td><td><a href="../../agents/chat/session_service.py">chat/session_service.py</a></td></tr>
-    <tr><td>Tools</td><td class="wrap"><code>search_knowledge_base</code>, <code>search_files</code>, <code>list_directory</code>, <code>stat_file</code>, <code>read_file_excerpt</code>. Exceptions become failed tool results the model can explain.</td><td><a href="../../agents/chat/tools.py">chat/tools.py</a>, file_access.py</td></tr>
-    <tr><td>Knowledge retrieval</td><td class="wrap">Semantic search over chunk embeddings, filtered to the user's spaces.</td><td><a href="../../agents/retrieval/">retrieval/</a>, <a href="../../agents/knowledge/">knowledge/</a>, <a href="../../agents/spaces/access.py">spaces/</a></td></tr>
-    <tr><td>NATS clients</td><td class="wrap">Python ports of the file-provider client, the search client and the spaces client, with trace propagation.</td><td><a href="../../agents/fileprovider/">fileprovider/</a>, chat/search_client.py, spaces/client.py</td></tr>
-    <tr><td>Ingestion consumer</td><td class="wrap">Pull consumer on <code>SERAPH_FILE_CHANGED</code>. Fetches documents, chunks and embeds them, stores them, and reports a <em>knowledge-indexer</em> job.</td><td><a href="../../agents/ingestion/">ingestion/</a>, <a href="../../agents/documents/">documents/</a></td></tr>
+    <tr><td>HTTP API</td><td class="wrap">FastAPI routers for chat sessions, messages, an SSE stream per turn and document status. Typed <code>Depends</code> for DB session, agent factory and current user.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/agents/api/">api/</a>, <a href="https://github.com/Vortex375/seraph/blob/main/agents/auth/current_user.py">auth/</a></td></tr>
+    <tr><td>Turn runner</td><td class="wrap">Runs one turn on one DB session and yields typed events. Persists turn state, de-duplicated citations, failures and history, then names the chat.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/agents/chat/turns.py">chat/turns.py</a></td></tr>
+    <tr><td>Agent factory</td><td class="wrap">Builds the Pydantic AI agent for each turn (static system prompt plus a current-time instruction) and the small title agent; (de)serializes message history.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/agents/chat/agent_factory.py">chat/agent_factory.py</a>, prompts.py</td></tr>
+    <tr><td>Session service</td><td class="wrap">Lists sessions and messages for the API.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/agents/chat/session_service.py">chat/session_service.py</a></td></tr>
+    <tr><td>Tools</td><td class="wrap"><code>search_knowledge_base</code>, <code>search_files</code>, <code>list_directory</code>, <code>stat_file</code>, <code>read_file_excerpt</code>. Exceptions become failed tool results the model can explain.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/agents/chat/tools.py">chat/tools.py</a>, file_access.py</td></tr>
+    <tr><td>Knowledge retrieval</td><td class="wrap">Semantic search over chunk embeddings, filtered to the user's spaces.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/agents/retrieval/">retrieval/</a>, <a href="https://github.com/Vortex375/seraph/blob/main/agents/knowledge/">knowledge/</a>, <a href="https://github.com/Vortex375/seraph/blob/main/agents/spaces/access.py">spaces/</a></td></tr>
+    <tr><td>NATS clients</td><td class="wrap">Python ports of the file-provider client, the search client and the spaces client, with trace propagation.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/agents/fileprovider/">fileprovider/</a>, chat/search_client.py, spaces/client.py</td></tr>
+    <tr><td>Ingestion consumer</td><td class="wrap">Pull consumer on <code>SERAPH_FILE_CHANGED</code>. Fetches documents, chunks and embeds them, stores them, and reports a <em>knowledge-indexer</em> job.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/agents/ingestion/">ingestion/</a>, <a href="https://github.com/Vortex375/seraph/blob/main/agents/documents/">documents/</a></td></tr>
   </table>
   <p class="src">Postgres <code>ai</code>: chat sessions (history as Pydantic AI JSON in <code>agent_state</code>), turn states,
     turn sources, documents and chunks with pgvector embeddings. Additive migrations run at startup.</p>
@@ -570,18 +570,18 @@
   <figure class="diagram"><svg id="d-app"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code (<code>app/seraph_app/lib/src/</code>)</th></tr>
-    <tr><td>Files &amp; viewer</td><td class="wrap">Space and share browsing over WebDAV; grid and list views, selection, download, file viewer.</td><td><a href="../../app/seraph_app/lib/src/file_browser/">file_browser/</a>, file_viewer/</td></tr>
+    <tr><td>Files &amp; viewer</td><td class="wrap">Space and share browsing over WebDAV; grid and list views, selection, download, file viewer.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/app/seraph_app/lib/src/file_browser/">file_browser/</a>, file_viewer/</td></tr>
     <tr><td>Shares, Search</td><td class="wrap">Create, edit and open share links; File Index search.</td><td>share/, search/</td></tr>
-    <tr><td>Gallery UI</td><td class="wrap">Timeline grid, photo viewer (including HDR), people, semantic search, source and local folder pickers.</td><td><a href="../../app/seraph_app/lib/src/gallery/">gallery/</a></td></tr>
-    <tr><td>Music</td><td class="wrap">Library, details and playlists through the app's own Subsonic client; Music Folders and Subsonic API-key management.</td><td><a href="../../app/seraph_app/lib/src/music/">music/</a></td></tr>
-    <tr><td>Chat</td><td class="wrap">Chat sessions; renders the SSE reply stream as Markdown with citations.</td><td><a href="../../app/seraph_app/lib/src/chat/">chat/</a></td></tr>
+    <tr><td>Gallery UI</td><td class="wrap">Timeline grid, photo viewer (including HDR), people, semantic search, source and local folder pickers.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/app/seraph_app/lib/src/gallery/">gallery/</a></td></tr>
+    <tr><td>Music</td><td class="wrap">Library, details and playlists through the app's own Subsonic client; Music Folders and Subsonic API-key management.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/app/seraph_app/lib/src/music/">music/</a></td></tr>
+    <tr><td>Chat</td><td class="wrap">Chat sessions; renders the SSE reply stream as Markdown with citations.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/app/seraph_app/lib/src/chat/">chat/</a></td></tr>
     <tr><td>Spaces admin, Jobs, Settings</td><td class="wrap">Admin screens for spaces (with provider picker) and jobs; server URL and preferences.</td><td>spaces_admin/, jobs/, settings/</td></tr>
-    <tr><td>Login &amp; session</td><td class="wrap">OIDC sign-in (<code>oidc</code> package) and token refresh, coordinated with background isolates.</td><td><a href="../../app/seraph_app/lib/src/login/login_controller.dart">login/</a>, gallery/sync/token_refresh_coordination.dart</td></tr>
+    <tr><td>Login &amp; session</td><td class="wrap">OIDC sign-in (<code>oidc</code> package) and token refresh, coordinated with background isolates.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/app/seraph_app/lib/src/login/login_controller.dart">login/</a>, gallery/sync/token_refresh_coordination.dart</td></tr>
     <tr><td>HTTP / WebDAV clients</td><td class="wrap">Dio, <code>http</code> and <code>webdav_client</code> with bearer auth against the gateway.</td><td>file_browser/file_service.dart, */…_service.dart</td></tr>
-    <tr><td>Gallery mirror</td><td class="wrap">Local drift (SQLite) read model of server photos, kept current from <code>/api/gallery/delta</code>, merged with the local scan; upload backend (WebDAV) and erase.</td><td><a href="../../app/seraph_app/lib/src/gallery/mirror/">gallery/mirror/</a></td></tr>
-    <tr><td>Media player</td><td class="wrap"><code>audio_service</code> + <code>just_audio</code> for audio (queue, history, media session, MPRIS), <code>media_kit</code> for video; authenticated sources.</td><td><a href="../../app/seraph_app/lib/src/media_player/">media_player/</a></td></tr>
-    <tr><td>Upload &amp; backup</td><td class="wrap">Local scan of Local Sources, sync engine for Sync Pairs, background scheduling (<code>workmanager</code>, foreground task), headless sync.</td><td><a href="../../app/seraph_app/lib/src/gallery/sync/">gallery/sync/</a>, gallery/local/</td></tr>
-    <tr><td>Local media plugin</td><td class="wrap">In-repo Flutter plugin (Kotlin) for MediaStore queries, file access and the native HDR photo view.</td><td><a href="../../app/seraph_app/plugins/seraph_local_media/">plugins/seraph_local_media/</a></td></tr>
+    <tr><td>Gallery mirror</td><td class="wrap">Local drift (SQLite) read model of server photos, kept current from <code>/api/gallery/delta</code>, merged with the local scan; upload backend (WebDAV) and erase.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/app/seraph_app/lib/src/gallery/mirror/">gallery/mirror/</a></td></tr>
+    <tr><td>Media player</td><td class="wrap"><code>audio_service</code> + <code>just_audio</code> for audio (queue, history, media session, MPRIS), <code>media_kit</code> for video; authenticated sources.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/app/seraph_app/lib/src/media_player/">media_player/</a></td></tr>
+    <tr><td>Upload &amp; backup</td><td class="wrap">Local scan of Local Sources, sync engine for Sync Pairs, background scheduling (<code>workmanager</code>, foreground task), headless sync.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/app/seraph_app/lib/src/gallery/sync/">gallery/sync/</a>, gallery/local/</td></tr>
+    <tr><td>Local media plugin</td><td class="wrap">In-repo Flutter plugin (Kotlin) for MediaStore queries, file access and the native HDR photo view.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/app/seraph_app/plugins/seraph_local_media/">plugins/seraph_local_media/</a></td></tr>
   </table>
 
   <!-- Angular -->
@@ -592,8 +592,8 @@
   <figure class="diagram"><svg id="d-web"></svg></figure>
   <table>
     <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
-    <tr><td>AppComponent</td><td class="wrap">Password form. Fetches a nonce, then posts nonce and password straight to <code>/auth/password</code>, which redirects into the OIDC offline-access flow.</td><td><a href="../../webapp/seraph-web-app/src/app/app.component.ts">app.component.ts</a></td></tr>
-    <tr><td>PasswordService</td><td class="wrap"><code>GET /auth/password</code> (nonce) and <code>DELETE /auth/password</code> (revoke).</td><td><a href="../../webapp/seraph-web-app/src/app/password.service.ts">password.service.ts</a></td></tr>
+    <tr><td>AppComponent</td><td class="wrap">Password form. Fetches a nonce, then posts nonce and password straight to <code>/auth/password</code>, which redirects into the OIDC offline-access flow.</td><td><a href="https://github.com/Vortex375/seraph/blob/main/webapp/seraph-web-app/src/app/app.component.ts">app.component.ts</a></td></tr>
+    <tr><td>PasswordService</td><td class="wrap"><code>GET /auth/password</code> (nonce) and <code>DELETE /auth/password</code> (revoke).</td><td><a href="https://github.com/Vortex375/seraph/blob/main/webapp/seraph-web-app/src/app/password.service.ts">password.service.ts</a></td></tr>
   </table>
 </section>
 </main>
