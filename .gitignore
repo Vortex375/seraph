@@ -1,7 +1,6 @@
 .worktrees/
 .env
 .env.seraph-prod
-.factory/
 
 # local, never committed: per-service dev configs (may hold secrets), built binaries, logs
 /*/config.yaml
