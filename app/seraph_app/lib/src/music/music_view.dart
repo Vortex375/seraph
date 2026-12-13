@@ -332,8 +332,8 @@ class _LazyTabViewState<T> extends State<_LazyTabView<T>>
         if (data == null) {
           return const Center(child: CircularProgressIndicator());
         }
-        final empty = widget.isEmpty?.call(data) ??
-            (data is List && data.isEmpty);
+        final empty =
+            widget.isEmpty?.call(data) ?? (data is List && data.isEmpty);
         if (empty) {
           return const Center(child: Text('Nothing here yet.'));
         }
@@ -395,7 +395,8 @@ void _openAlbum(BuildContext context, _Actions actions, String albumId) {
 /// tab: cover art, name, artist/year subtitle, a play button, and a tap that
 /// opens the album.
 Widget _albumTile(BuildContext context, _Actions actions, Album album) {
-  final artistName = album.artist.isNotEmpty ? album.artist : album.displayArtist;
+  final artistName =
+      album.artist.isNotEmpty ? album.artist : album.displayArtist;
   final subtitle = [
     if (artistName.isNotEmpty) artistName,
     if (album.year != null) '${album.year}',
@@ -413,7 +414,8 @@ Widget _albumTile(BuildContext context, _Actions actions, Album album) {
       icon: const Icon(Icons.play_arrow),
       onPressed: () => actions.playAlbum(album),
     ),
-    onTap: album.id == null ? null : () => _openAlbum(context, actions, album.id!),
+    onTap:
+        album.id == null ? null : () => _openAlbum(context, actions, album.id!),
   );
 }
 
@@ -460,7 +462,8 @@ class _StarredTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return _LazyTabView<_StarredData>(
       load: _load,
-      isEmpty: (data) => data.starred.albums.isEmpty &&
+      isEmpty: (data) =>
+          data.starred.albums.isEmpty &&
           data.starred.songs.isEmpty &&
           data.recent.isEmpty,
       builder: (context, data) {
