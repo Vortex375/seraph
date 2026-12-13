@@ -1,0 +1,1220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seraph — C4 architecture</title>
+<style>
+  :root {
+    --bg: #ffffff; --bg2: #f6f7f9; --fg: #1d2330; --muted: #5d6675; --rule: #e3e6eb;
+    --edge: #6b7383; --bnd: #8d96a6; --accent: #1168bd; --code: #eef1f5;
+    --person: #0b3d6b; --system: #1168bd; --container: #1f7ad1; --comp: #cfe3f7; --comp-fg: #0d2b4a;
+    --ext: #737b88; --bus: #0f766e; --stream: #d5efec; --stream-fg: #0b4d47;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c; --bg2: #1b1f26; --fg: #e4e7ec; --muted: #9aa3b2; --rule: #2a303a;
+      --edge: #8e97a7; --bnd: #6d7686; --accent: #5aa9f0; --code: #222833;
+      --comp: #24476b; --comp-fg: #e6f0fb; --stream: #17423e; --stream-fg: #c9efe9;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code); padding: 1px 4px; border-radius: 4px; }
+  .layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); max-width: 1480px; margin: 0 auto; }
+  nav { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
+    padding: 28px 18px; border-right: 1px solid var(--rule); font-size: 13.5px; }
+  nav .brand { font-weight: 700; font-size: 16px; margin-bottom: 14px; }
+  nav ol { list-style: none; padding: 0; margin: 0; }
+  nav li { margin: 2px 0; }
+  nav ol ol { padding-left: 12px; border-left: 1px solid var(--rule); margin: 4px 0 8px 4px; }
+  nav a { color: var(--fg); opacity: .85; }
+  nav a:hover { color: var(--accent); opacity: 1; }
+  main { padding: 28px 40px 80px; min-width: 0; }
+  header h1 { margin: 0 0 4px; font-size: 30px; }
+  header p { margin: 0; color: var(--muted); max-width: 820px; }
+  section { margin-top: 44px; }
+  h2 { font-size: 23px; margin: 0 0 6px; padding-top: 8px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 18px; margin: 34px 0 6px; }
+  h4 { font-size: 15px; margin: 20px 0 6px; }
+  .lead { color: var(--muted); max-width: 860px; margin: 0 0 14px; }
+  p, ul { max-width: 900px; }
+  figure.diagram { margin: 14px 0 10px; padding: 14px; background: var(--bg2);
+    border: 1px solid var(--rule); border-radius: 10px; overflow-x: auto; }
+  figure.diagram svg { display: block; width: 100%; height: auto; margin: 0 auto; }
+  figcaption { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  table { border-collapse: collapse; width: 100%; max-width: 1100px; margin: 8px 0 14px; font-size: 13.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--rule); }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  td:first-child { white-space: nowrap; font-weight: 600; }
+  td.wrap, .subj td:first-child { white-space: normal; }
+  .chips { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); margin: 10px 0; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 22px; height: 14px; border-radius: 3px; display: inline-block; }
+  .note { border-left: 3px solid var(--accent); background: var(--bg2); padding: 8px 14px; margin: 12px 0;
+    max-width: 900px; font-size: 14px; }
+  .src { font-size: 12.5px; color: var(--muted); }
+  ol.flow { max-width: 920px; padding-left: 22px; }
+  ol.flow li { margin: 3px 0; }
+
+  /* diagram styling */
+  svg text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .node .shape { stroke: none; }
+  .k-person .shape { fill: var(--person); }
+  .k-system .shape { fill: var(--system); }
+  .k-container .shape, .k-db .shape { fill: var(--container); }
+  .k-comp .shape { fill: var(--comp); }
+  .k-ext .shape { fill: var(--ext); }
+  .k-bus .shape { fill: var(--bus); }
+  .k-stream .shape { fill: var(--stream); stroke: var(--bus); stroke-width: 1; }
+  .k-db .lid { fill: none; stroke: rgba(255,255,255,.55); stroke-width: 1.2; }
+  .node .nm { font-weight: 650; font-size: 13px; fill: #fff; }
+  .node .tc { font-size: 10.5px; fill: rgba(255,255,255,.82); }
+  .k-comp .nm { fill: var(--comp-fg); font-size: 12.5px; }
+  .k-comp .tc { fill: var(--comp-fg); opacity: .78; }
+  .k-stream .nm { fill: var(--stream-fg); font-size: 11.5px; font-weight: 600; }
+  .k-stream .tc { fill: var(--stream-fg); opacity: .8; }
+  .node a { cursor: pointer; }
+  .node a:hover .shape { filter: brightness(1.12); }
+  .bnd rect { fill: none; stroke: var(--bnd); stroke-width: 1.2; stroke-dasharray: 6 4; rx: 12; }
+  .bnd.inner rect { stroke-dasharray: 3 3; }
+  .bnd text { font-size: 11px; font-weight: 650; fill: var(--muted); }
+  .edge path { fill: none; stroke: var(--edge); stroke-width: 1.3; }
+  .edge.async path { stroke-dasharray: 5 4; }
+  .edge text { font-size: 10.5px; fill: var(--muted); paint-order: stroke; stroke: var(--bg2); stroke-width: 4px;
+    stroke-linejoin: round; }
+  .arrow { fill: var(--edge); }
+  svg.focus .node:not(.hl), svg.focus .edge:not(.hl) { opacity: .16; }
+  svg.focus .edge.hl path { stroke: var(--accent); stroke-width: 1.8; }
+  .node, .edge { transition: opacity .12s; }
+
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rule); }
+    main { padding: 20px 16px 60px; }
+    td:first-child { white-space: normal; }
+    code { word-break: break-word; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <div class="brand">Seraph · C4</div>
+  <ol>
+    <li><a href="#intro">How to read this</a></li>
+    <li><a href="#context">1 · System context</a></li>
+    <li><a href="#containers">2 · Containers</a>
+      <ol>
+        <li><a href="#messaging">NATS subjects &amp; streams</a></li>
+        <li><a href="#http">HTTP surface</a></li>
+        <li><a href="#auth">Authentication</a></li>
+        <li><a href="#crosscutting">Cross-cutting</a></li>
+        <li><a href="#flows">Key flows</a></li>
+      </ol>
+    </li>
+    <li><a href="#components">3 · Components</a>
+      <ol>
+        <li><a href="#c-gateway">API Gateway</a></li>
+        <li><a href="#c-spaces">Spaces</a></li>
+        <li><a href="#c-shares">Shares</a></li>
+        <li><a href="#c-fp">File Providers</a></li>
+        <li><a href="#c-fi">File Indexer</a></li>
+        <li><a href="#c-thumb">Thumbnailer</a></li>
+        <li><a href="#c-audio">Audio Metadata</a></li>
+        <li><a href="#c-gallery">Gallery</a></li>
+        <li><a href="#c-gai">Gallery AI</a></li>
+        <li><a href="#c-music">Music</a></li>
+        <li><a href="#c-jobs">Jobs</a></li>
+        <li><a href="#c-logv">Log Viewer</a></li>
+        <li><a href="#c-agents">Agents API</a></li>
+        <li><a href="#c-app">Seraph app (Flutter)</a></li>
+        <li><a href="#c-web">Web app (Angular)</a></li>
+      </ol>
+    </li>
+  </ol>
+</nav>
+
+<main>
+<header>
+  <h1>Seraph architecture</h1>
+  <p>Seraph is a self-hosted file, photo and music server for one person, a family or a household: WebDAV,
+    Subsonic, a gallery with on-device mirroring, and a chat assistant over your documents. It is built as Go
+    microservices on NATS, a Flutter client and a Python agent service. This document describes it with the
+    <a href="https://c4model.com/diagrams">C4 model</a>, from system context down to the components of every
+    service and both client apps.</p>
+</header>
+
+<section id="intro">
+  <h2>How to read this</h2>
+  <p class="lead">The diagrams show only names and technologies. Responsibilities, NATS subjects and data
+    ownership are in the tables under each diagram. Hover over an element to highlight its connections. In the
+    container diagram you can click a service to jump to its components.</p>
+  <div class="chips">
+    <span class="chip"><span class="sw" style="background:var(--person)"></span>Person</span>
+    <span class="chip"><span class="sw" style="background:var(--system)"></span>Seraph (system / container)</span>
+    <span class="chip"><span class="sw" style="background:var(--comp)"></span>Component</span>
+    <span class="chip"><span class="sw" style="background:var(--ext)"></span>External system</span>
+    <span class="chip"><span class="sw" style="background:var(--bus)"></span>Message bus</span>
+    <span class="chip"><span class="sw" style="background:var(--stream);border:1px solid var(--bus)"></span>JetStream stream</span>
+    <span class="chip"><svg width="34" height="10"><line x1="0" y1="5" x2="34" y2="5" stroke="var(--edge)" stroke-width="1.4"/></svg>Synchronous (HTTP, NATS request/reply)</span>
+    <span class="chip"><svg width="34" height="10"><line x1="0" y1="5" x2="34" y2="5" stroke="var(--edge)" stroke-width="1.4" stroke-dasharray="5 4"/></svg>Asynchronous (JetStream event)</span>
+  </div>
+  <div class="note">If an arrow starts at a container's dashed boundary rather than at a component, several
+    components share that dependency, usually the service's own database. The table under the diagram says which.
+    Two concerns that every Go service shares, job progress and log shipping, are described once under
+    <a href="#crosscutting">Cross-cutting</a> and are not drawn on each diagram.</div>
+  <p class="src">Status: this document describes the code as of December 2026 (branch <code>speckit</code>). The
+    README lists CalDAV and CardDAV as goals, but neither is implemented yet, so they do not appear here.</p>
+</section>
+
+<!-- ============================ LEVEL 1 ============================ -->
+<section id="context">
+  <h2>1 · System context</h2>
+  <p class="lead">Who uses Seraph and which external systems it relies on.</p>
+  <figure class="diagram"><svg id="d-context"></svg>
+    <figcaption>System context diagram</figcaption></figure>
+
+  <h4>People</h4>
+  <table>
+    <tr><th>Person</th><th>Description</th></tr>
+    <tr><td>Household member</td><td class="wrap">Signs in through the identity provider. Browses and uploads files, backs up and browses photos in Gallery Mode, plays music and chats with the document assistant, mostly in the Seraph app. Can also point third-party WebDAV or Subsonic clients at Seraph.</td></tr>
+    <tr><td>Space admin</td><td class="wrap">A household member whose token carries the space-admin claim. Creates Spaces (groupings of file providers assigned to users) and can see Jobs and the service registry.</td></tr>
+    <tr><td>Share recipient</td><td class="wrap">Anyone who has a share link. Opens shared files through the public share API and the <code>/dav/s</code> WebDAV tree, without an account.</td></tr>
+  </table>
+  <h4>External systems</h4>
+  <table>
+    <tr><th>System</th><th>Used for</th><th>Interface</th></tr>
+    <tr><td>Identity provider</td><td class="wrap">All user authentication. Seraph has no user database of its own; the user id is the token subject. Compose points it at a Keycloak realm.</td><td class="wrap">OIDC authorization code flow, token introspection, refresh grants</td></tr>
+    <tr><td>File storage</td><td class="wrap">Where the files live. Each storage location is served by its own File Provider instance.</td><td class="wrap">Local filesystem, SMB2/3</td></tr>
+    <tr><td>LLM provider</td><td class="wrap">Chat completions and text embeddings for the document assistant and knowledge base.</td><td class="wrap">Any OpenAI-compatible endpoint (<code>OPENAI_BASE_URL</code>; the dev stack uses OpenRouter)</td></tr>
+    <tr><td>Third-party clients</td><td class="wrap">OS file managers and sync tools over WebDAV; music players over the Subsonic API.</td><td class="wrap">WebDAV with Basic auth (app password); Subsonic with a per-client API key</td></tr>
+  </table>
+</section>
+
+<!-- ============================ LEVEL 2 ============================ -->
+<section id="containers">
+  <h2>2 · Containers</h2>
+  <p class="lead">Everything that runs, and how it connects. All Go services ship in one image (<code>Dockerfile</code>),
+    and the container command picks which binary runs. The image also contains the Flutter web build and the Angular
+    build, which the gateway serves.</p>
+  <figure class="diagram"><svg id="d-containers"></svg>
+    <figcaption>Container diagram. Every service inside the inner boundary talks to the others only through NATS;
+      the subjects and streams are listed in the tables below.</figcaption></figure>
+
+  <table>
+    <tr><th>Container</th><th>Technology</th><th>Responsibility</th><th>Owns data</th></tr>
+    <tr><td><a href="#c-app">Seraph app</a></td><td class="wrap">Flutter (Android; web build served at <code>/app</code>)</td><td class="wrap">The main client: files, shares, search, Gallery Mode with device mirror and photo upload, music, chat, space admin, jobs.</td><td class="wrap">On-device gallery mirror (drift/SQLite), tokens in secure storage</td></tr>
+    <tr><td><a href="#c-web">Web app</a></td><td class="wrap">Angular 18, served at <code>/webapp</code> behind login</td><td class="wrap">Lets a user set or delete the app password used by WebDAV/Basic-auth clients.</td><td>–</td></tr>
+    <tr><td><a href="#c-gateway">API Gateway</a></td><td class="wrap">Go, Gin, fx</td><td class="wrap">The only HTTP entry point. Handles authentication, REST, WebDAV, Subsonic, previews and downloads, serves the static apps and proxies chat to the Agents API.</td><td class="wrap">Mongo <code>seraph-auth</code> (tokens, subsonicApiKeys); KV <code>SERAPH_AUTH_*</code></td></tr>
+    <tr><td><a href="#c-spaces">Spaces</a></td><td class="wrap">Go</td><td class="wrap">Owns Spaces, resolves a space path to <code>(providerId, path)</code> for a user, and announces changes.</td><td><code>seraph-spaces</code></td></tr>
+    <tr><td><a href="#c-shares">Shares</a></td><td class="wrap">Go</td><td class="wrap">Owns share links and resolves them to provider paths.</td><td><code>seraph-shares</code></td></tr>
+    <tr><td><a href="#c-fp">File Providers</a></td><td class="wrap">Go; <code>file-provider-dir</code> and <code>file-provider-smb</code></td><td class="wrap">Each instance exposes one filesystem under a provider id through the NATS file protocol, and emits file events.</td><td class="wrap">The files themselves</td></tr>
+    <tr><td><a href="#c-fi">File Indexer</a></td><td class="wrap">Go</td><td class="wrap">Builds the File Index (MIME type, content hash) from provider events. Answers search and list requests and publishes <em>file changed</em> events.</td><td class="wrap"><code>seraph-files</code>; KV <code>SERAPH_FILE_INDEXER</code></td></tr>
+    <tr><td><a href="#c-thumb">Thumbnailer</a></td><td class="wrap">Go, horizontally scaled (6 replicas in compose)</td><td class="wrap">Generates and caches thumbnails on demand and in the background. Invalidates them when the source file changes.</td><td class="wrap">Thumbnail files in a dedicated provider (<code>SERAPH_THUMBNAILER_PROVIDERID</code>)</td></tr>
+    <tr><td><a href="#c-audio">Audio Metadata</a></td><td class="wrap">Go + cgo TagLib</td><td class="wrap">Reads audio tags and embedded pictures, streaming the file from its provider.</td><td>–</td></tr>
+    <tr><td><a href="#c-gallery">Gallery</a></td><td class="wrap">Go</td><td class="wrap">The gallery read model: capture date, EXIF, Place, the delta feed for the app's mirror, thumbnail warming, and the user-scoped front for AI features.</td><td><code>seraph-gallery</code></td></tr>
+    <tr><td><a href="#c-gai">Gallery AI</a></td><td class="wrap">Go, pgx</td><td class="wrap">CLIP embeddings, face detection and clustering into people, zero-shot tags, semantic photo search.</td><td class="wrap">Postgres <code>gallery_ai</code> (pgvector)</td></tr>
+    <tr><td>Immich ML</td><td class="wrap">Off-the-shelf <code>immich-machine-learning</code> v3.4.2</td><td class="wrap">Model inference (<code>POST /predict</code>) for CLIP and facial recognition. Not Seraph code.</td><td>Model cache volume</td></tr>
+    <tr><td><a href="#c-music">Music</a></td><td class="wrap">Go</td><td class="wrap">The music library read model built from Music Folders. Executes Subsonic methods and resolves song and cover ids to files.</td><td><code>seraph-music</code></td></tr>
+    <tr><td><a href="#c-jobs">Jobs</a></td><td class="wrap">Go</td><td class="wrap">Folds job progress events into a KV bucket that the gateway reads.</td><td class="wrap">KV <code>SERAPH_JOBS</code> (14-day TTL)</td></tr>
+    <tr><td><a href="#c-agents">Agents API</a></td><td class="wrap">Python 3.12, FastAPI, Pydantic AI</td><td class="wrap">Document chat with tools over the user's files, plus knowledge-base ingestion.</td><td class="wrap">Postgres <code>ai</code> (sessions, documents, chunks, pgvector)</td></tr>
+    <tr><td><a href="#c-logv">Log Viewer</a></td><td class="wrap">Go (developer tool)</td><td class="wrap">Pretty-prints the cluster-wide <code>seraph.log</code> stream in a terminal.</td><td>–</td></tr>
+    <tr><td>NATS</td><td class="wrap"><code>nats</code> with JetStream</td><td class="wrap">Transport for all traffic between services: core request/reply, durable streams, KV buckets.</td><td><code>nats-data</code> volume</td></tr>
+    <tr><td>MongoDB</td><td><code>mongo:8</code></td><td class="wrap">One database per service (names above). No service reads another service's database.</td><td><code>mongo-data</code> volume</td></tr>
+    <tr><td>PostgreSQL</td><td class="wrap"><code>pgvector</code> (<code>agents-db</code>)</td><td class="wrap">Vector storage for the agents (<code>ai</code>) and gallery AI (<code>gallery_ai</code>) databases.</td><td><code>agents-pgdata</code> volume</td></tr>
+  </table>
+
+  <h3 id="messaging">NATS subjects and streams</h3>
+  <p class="lead">Request/reply uses queue groups, so any service can be scaled out by starting more instances.
+    Search and list are scatter/gather: the caller publishes, every responder acks on
+    <code>…​.&lt;requestId&gt;.ack</code>, and results arrive on <code>…​.&lt;requestId&gt;.reply</code>.
+    Message schemas are Avro (<code>events/schema.avsc</code>, the file-provider and thumbnailer schemas) or JSON.</p>
+  <h4>Request/reply (core NATS)</h4>
+  <table class="subj">
+    <tr><th>Subject</th><th>Responder</th><th>Callers</th><th>Purpose</th></tr>
+    <tr><td><code>seraph.spaces.crud</code></td><td>Spaces</td><td class="wrap">Gateway, File Indexer, Gallery, Music, Agents</td><td class="wrap">Manage spaces; list a user's spaces</td></tr>
+    <tr><td><code>seraph.spaces.resolve</code></td><td>Spaces</td><td class="wrap">Gateway, Shares, Gallery, Music</td><td class="wrap">Space path → provider path, with access check</td></tr>
+    <tr><td><code>seraph.shares.crud</code></td><td>Shares</td><td>Gateway</td><td class="wrap">Manage share links</td></tr>
+    <tr><td><code>seraph.shares.resolve</code></td><td>Shares</td><td>Gateway</td><td class="wrap">Share id + path → provider path</td></tr>
+    <tr><td><code>seraph.fileprovider.&lt;id&gt;</code></td><td>File Provider</td><td class="wrap">Gateway, File Indexer, Thumbnailer, Gallery, Gallery AI*, Music, Audio Metadata, Agents</td><td class="wrap">Stat, open, mkdir, rename, remove. An open file becomes a session on <code>seraph.fileprovider_file.&lt;uid&gt;</code>; directory listings stream on <code>seraph.fileprovider_readdir.&lt;uid&gt;</code>. <span class="src">*via the Thumbnailer</span></td></tr>
+    <tr><td><code>seraph.search</code></td><td>File Indexer</td><td>Gateway, Agents</td><td class="wrap">Search the File Index (scatter/gather), scoped to the user's spaces</td></tr>
+    <tr><td><code>seraph.fileindex.list</code></td><td>File Indexer</td><td>Gallery, Music</td><td class="wrap">Page the index under a prefix (backfill)</td></tr>
+    <tr><td><code>seraph.thumbnail.request</code></td><td>Thumbnailer</td><td class="wrap">Gateway (preview, Subsonic coverArt), Gallery AI</td><td class="wrap">Return the path of a thumbnail of a given size, generating it if needed</td></tr>
+    <tr><td><code>seraph.audio.tags</code>, <code>.picture</code></td><td>Audio Metadata</td><td class="wrap">Gateway, Music, Thumbnailer</td><td class="wrap">Tags; embedded cover art (chunked)</td></tr>
+    <tr><td><code>seraph.gallery.sourcefolder.crud</code>, <code>.list</code>, <code>.delta</code></td><td>Gallery</td><td>Gateway</td><td class="wrap">Source folders; timeline listing; mirror delta feed</td></tr>
+    <tr><td><code>seraph.gallery.search</code>, <code>.people</code>, <code>.people.rename</code>, <code>.photo.analysis</code>, <code>.faces.assign</code>, <code>.analysis.status</code></td><td>Gallery</td><td>Gateway</td><td class="wrap">User-scoped front: resolves the user's folders, then calls Gallery AI</td></tr>
+    <tr><td><code>seraph.gallery.ai.*</code> (search, people, person.rename, photo, face.assign, status)</td><td>Gallery AI</td><td>Gallery</td><td class="wrap">Path-scoped AI queries (prefixes already authorized)</td></tr>
+    <tr><td><code>seraph.music.folder.crud</code>, <code>.subsonic</code>, <code>.resolve</code></td><td>Music</td><td>Gateway</td><td class="wrap">Music Folders; run one Subsonic method; song or cover id → file</td></tr>
+    <tr><td><code>seraph.service.announcement</code>, <code>.inquiry</code>, <code>.heartbeat</code></td><td>All services</td><td class="wrap">Gateway (<code>/api/services</code>)</td><td class="wrap">Service discovery registry</td></tr>
+  </table>
+  <h4>JetStream streams</h4>
+  <table>
+    <tr><th>Stream</th><th>Subjects</th><th>Producer</th><th>Durable consumers</th></tr>
+    <tr><td><code>SERAPH_FILE_INFO</code></td><td><code>seraph.fileprovider.*.fileinfo</code>, <code>*.fileremoved</code></td><td>File Providers</td><td>File Indexer</td></tr>
+    <tr><td><code>SERAPH_FILE_CHANGED</code></td><td><code>seraph.file.*.changed</code></td><td>File Indexer</td><td class="wrap">Gallery (ingest), Music (ingest), Thumbnailer (invalidation), Agents (knowledge ingestion)</td></tr>
+    <tr><td><code>SERAPH_SPACES_CHANGED</code></td><td><code>seraph.spaces.*.changed</code></td><td>Spaces</td><td>Gallery, Music</td></tr>
+    <tr><td><code>SERAPH_THUMBNAIL_WARM</code></td><td><code>seraph.thumbnail.warm</code></td><td>Gallery</td><td>Thumbnailer</td></tr>
+    <tr><td><code>SERAPH_THUMBNAIL_WARM_UNSUPPORTED</code></td><td><code>seraph.thumbnail.warm.unsupported</code></td><td>Thumbnailer</td><td>Gallery</td></tr>
+    <tr><td><code>SERAPH_GALLERY_PHOTO_CHANGED</code></td><td><code>seraph.gallery.photo.changed</code></td><td>Gallery</td><td>Gallery AI</td></tr>
+    <tr><td><code>SERAPH_JOBS</code></td><td><code>seraph.jobs.&gt;</code> (one message per subject)</td><td class="wrap">Every service that runs background work, and Agents</td><td>Jobs</td></tr>
+  </table>
+  <h4>KV buckets</h4>
+  <table>
+    <tr><th>Bucket</th><th>Writer</th><th>Reader</th><th>Content</th></tr>
+    <tr><td><code>SERAPH_JOBS</code></td><td>Jobs</td><td>Gateway</td><td class="wrap">Latest event per job key, 14-day TTL</td></tr>
+    <tr><td><code>SERAPH_AUTH_PASSWORD</code></td><td>Gateway</td><td>Gateway</td><td class="wrap">Short-lived cache of tokens obtained for Basic-auth requests</td></tr>
+    <tr><td><code>SERAPH_AUTH_INTROSPECTION</code></td><td>Gateway</td><td>Gateway</td><td class="wrap">Cache of token introspection results, shared across gateway instances</td></tr>
+    <tr><td><code>SERAPH_FILE_INDEXER</code></td><td>File Indexer</td><td>File Indexer</td><td class="wrap">Last processed stream sequence</td></tr>
+  </table>
+
+  <h3 id="http">HTTP surface (API Gateway, port 8080)</h3>
+  <table>
+    <tr><th>Path</th><th>Auth</th><th>Backed by</th></tr>
+    <tr><td><code>/app</code></td><td>public</td><td class="wrap">Flutter web build (static)</td></tr>
+    <tr><td><code>/webapp</code></td><td>session</td><td class="wrap">Angular build (static)</td></tr>
+    <tr><td><code>/auth/config|login|callback|password</code></td><td>–</td><td class="wrap">OIDC flow and app-password registration</td></tr>
+    <tr><td><code>/api/spaces</code>, <code>/api/shares</code></td><td>bearer / session</td><td>Spaces, Shares</td></tr>
+    <tr><td><code>/api/search</code></td><td>bearer / session</td><td>File Indexer</td></tr>
+    <tr><td><code>/api/gallery/…</code></td><td>bearer / session</td><td>Gallery (→ Gallery AI)</td></tr>
+    <tr><td><code>/api/music/folders</code>, <code>/api/subsonic/api-keys</code></td><td>bearer / session</td><td>Music; gateway (Mongo)</td></tr>
+    <tr><td><code>/api/jobs</code>, <code>/api/services</code></td><td>space admin</td><td>KV <code>SERAPH_JOBS</code>; service discovery</td></tr>
+    <tr><td><code>/api/v1/chat/…</code>, <code>/api/v1/documents/…</code></td><td>bearer / session</td><td class="wrap">Reverse proxy to the Agents API, adding <code>X-Seraph-User</code></td></tr>
+    <tr><td><code>/public-api/shares/:id</code></td><td>public</td><td>Shares</td></tr>
+    <tr><td><code>/dav/p/…</code></td><td>bearer / Basic</td><td class="wrap">WebDAV over the user's spaces → Spaces + File Providers</td></tr>
+    <tr><td><code>/dav/s/…</code></td><td>public (share)</td><td class="wrap">WebDAV over a share → Shares + File Providers</td></tr>
+    <tr><td><code>/download/p|s/…</code>, <code>/preview</code>, <code>/audio/tags</code></td><td>per tree</td><td class="wrap">File or zip download; thumbnail; audio tags</td></tr>
+    <tr><td><code>/subsonic/rest/:method</code></td><td>API key / session</td><td class="wrap">Music (methods, resolve) + Thumbnailer + File Providers</td></tr>
+  </table>
+
+  <h3 id="auth">Authentication</h3>
+  <table>
+    <tr><th>Client</th><th>Mechanism</th></tr>
+    <tr><td>Browser (web app, Flutter web)</td><td class="wrap">OIDC authorization code flow. The gateway holds the token in a server-side session (cookie <code>seraphsession</code>).</td></tr>
+    <tr><td>Seraph app</td><td class="wrap">OIDC in the app. Sends <code>Authorization: Bearer</code>; the gateway validates by introspection (cached in KV) and refreshes when needed.</td></tr>
+    <tr><td>WebDAV clients</td><td class="wrap">Basic auth with an <em>app password</em>. In the web app the user grants an offline token; the gateway stores the refresh token in Mongo <code>tokens</code>, keyed to that password, and exchanges it for an access token on each Basic request.</td></tr>
+    <tr><td>Subsonic clients</td><td class="wrap">Per-client <em>Subsonic API Key</em> (<code>seraph_…</code>, stored as a SHA-256 hash in <code>subsonicApiKeys</code>). The user names a key when issuing it and can revoke it.</td></tr>
+  </table>
+  <p>Authorization happens in the domain services. Spaces decides which provider paths a user can reach,
+    and every resolve and listing re-checks against Spaces, so revoking access takes effect on the next request.
+    Space admin rights come from a token claim.</p>
+
+  <h3 id="crosscutting">Cross-cutting concerns</h3>
+  <table>
+    <tr><th>Concern</th><th>How</th><th>Code</th></tr>
+    <tr><td>Composition</td><td class="wrap">Each Go service is an <code>fx.New(...)</code> of shared modules (logging, messaging, config, mongodb, tracing, service-discovery) plus its own module.</td><td><code>*/main.go</code></td></tr>
+    <tr><td>Configuration</td><td class="wrap">Viper. Keys map to <code>SERAPH_*</code> environment variables (e.g. <code>SERAPH_NATS_URL</code>, <code>SERAPH_MONGO_URL</code>).</td><td><a href="../../config/">config/</a></td></tr>
+    <tr><td>Logging</td><td class="wrap"><code>slog</code>; a NATS handler also publishes every record to <code>seraph.log</code>, which the Log Viewer prints.</td><td><a href="../../logging/">logging/</a></td></tr>
+    <tr><td>Tracing</td><td class="wrap">OpenTelemetry, exported over OTLP gRPC (<code>tracing.otlp.grpc</code>) or to stdout. Trace context travels in NATS headers, including into the Python agents.</td><td><a href="../../tracing/">tracing/</a></td></tr>
+    <tr><td>Jobs</td><td class="wrap"><code>messaging.Job</code> publishes progress for a key (Queue Job: backlog; Batch Job: done/total) to <code>seraph.jobs.&lt;key&gt;</code>. The Jobs service keeps the latest event per key, and admins see them in the app.</td><td><a href="../../messaging/job.go">messaging/job.go</a></td></tr>
+    <tr><td>Service discovery</td><td class="wrap">Services announce themselves and send heartbeats. The gateway lists them for admins.</td><td><a href="../../service-discovery/">service-discovery/</a></td></tr>
+    <tr><td>Schema migrations</td><td class="wrap">Each Mongo-backed service applies its own migrations at startup. Gallery AI and Agents migrate their Postgres schemas the same way.</td><td><code>*/migrations.go</code></td></tr>
+    <tr><td>Scaling</td><td class="wrap">Request handlers use queue groups and background work uses durable JetStream consumers, so running more replicas of a service spreads its load.</td><td>–</td></tr>
+  </table>
+
+  <h3 id="flows">Key flows</h3>
+  <h4>Photo backup: from phone to AI search</h4>
+  <ol class="flow">
+    <li>The app's sync engine finds a new photo through the local media plugin and uploads it with WebDAV <code>PUT /dav/p/…</code>.</li>
+    <li>The gateway resolves the space path (<code>seraph.spaces.resolve</code>) and writes the photo atomically to a staging file, then renames it into place through the File Provider.</li>
+    <li>The provider publishes <code>fileinfo</code>. The File Indexer records the file, sniffs MIME and hash, and publishes <code>seraph.file.&lt;provider&gt;.changed</code>.</li>
+    <li>Gallery ingest sees a file inside a Gallery Source Folder. It reads EXIF through the provider, resolves Capture Date and Place, upserts the photo with a new delta sequence number and queues a thumbnail warm.</li>
+    <li>The Thumbnailer pre-generates the thumbnail. Gallery publishes <em>photo changed</em>; Gallery AI fetches the 512&nbsp;px thumbnail, calls Immich ML for the CLIP embedding and faces, stores them in pgvector and clusters faces into people.</li>
+    <li>The app polls <code>/api/gallery/delta</code>, sees the photo, and marks the item <em>Verified</em> in its mirror. Only now may the device copy be removed.</li>
+  </ol>
+  <h4>Subsonic playback</h4>
+  <ol class="flow">
+    <li>A player calls <code>/subsonic/rest/stream?id=…&amp;apiKey=…</code>. The gateway looks up the key's owner in Mongo.</li>
+    <li>The gateway sends <code>seraph.music.resolve</code>. Music checks that the track is in one of the owner's Music Folders, re-resolving the folders through Spaces, and returns <code>(providerId, path)</code>.</li>
+    <li>The gateway opens the file through the File Provider client and serves it with HTTP range support. <code>getCoverArt</code> goes through the Thumbnailer instead, which falls back to Audio Metadata for embedded art.</li>
+  </ol>
+  <h4>Chat turn</h4>
+  <ol class="flow">
+    <li>The app posts to <code>/api/v1/chat/sessions/{id}/messages/stream</code>. The gateway authenticates, sets <code>X-Seraph-User</code> and proxies to the Agents API.</li>
+    <li>The Agents API starts the turn as a background task and relays its events as Server-Sent Events.</li>
+    <li>The Pydantic AI agent calls the LLM, and when needed uses its tools: knowledge-base search (pgvector), <code>seraph.search</code>, directory listing and file excerpts through the File Providers, always limited to the user's spaces.</li>
+    <li>Citations come only from tool results. The turn, its citations and the message history are stored in Postgres, and a placeholder chat title is replaced afterwards.</li>
+  </ol>
+</section>
+
+<!-- ============================ LEVEL 3 ============================ -->
+<section id="components">
+  <h2>3 · Components</h2>
+  <p class="lead">One diagram per backend service and per client app. Neighbouring containers are drawn in container
+    blue and external systems in grey. File paths are relative to the repository root.</p>
+
+  <!-- Gateway -->
+  <h3 id="c-gateway">API Gateway</h3>
+  <p>A modular monolith at the edge. Each route group is an fx-provided <code>GatewayHandler</code> registered in the
+    <code>gatewayhandlers</code> group. The router mounts them all, behind the auth middleware where needed. Handlers
+    contain no domain logic: they authenticate, translate HTTP into a NATS request and translate the reply back.</p>
+  <figure class="diagram"><svg id="d-gateway"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>HTTP router</td><td class="wrap">Gin engine with slog, recovery, OTel and session middleware; mounts every handler; serves <code>/app</code> and <code>/webapp</code>.</td><td><a href="../../api-gateway/gateway/gateway.go">gateway/</a></td></tr>
+    <tr><td>Auth</td><td class="wrap">OIDC login and callback, bearer introspection with KV cache, Basic auth to stored refresh token, app-password registration, Subsonic API keys, space-admin claim.</td><td><a href="../../api-gateway/auth/">auth/</a></td></tr>
+    <tr><td>Agents proxy</td><td class="wrap">Reverse proxy for <code>/api/v1/chat</code> and <code>/api/v1/documents</code> that adds <code>X-Seraph-User</code>.</td><td><a href="../../api-gateway/agents/agents.go">agents/</a></td></tr>
+    <tr><td>Search API</td><td class="wrap">Publishes <code>seraph.search</code> and gathers acks and replies until every responder has answered or the request times out.</td><td><a href="../../api-gateway/search/search.go">search/</a></td></tr>
+    <tr><td>Spaces &amp; Shares API</td><td class="wrap">REST for spaces and shares, plus the public share endpoint.</td><td><a href="../../api-gateway/spaces/spaces.go">spaces/</a>, <a href="../../api-gateway/shares/shares.go">shares/</a></td></tr>
+    <tr><td>WebDAV</td><td class="wrap"><code>x/net/webdav</code> on a delegating filesystem. It resolves each top-level segment through Spaces or Shares, enforces read-only mounts with <code>LimitedFs</code>, and makes PUT atomic (staging file + rename, with a sweeper for orphaned staging files).</td><td><a href="../../api-gateway/webdav/">webdav/</a></td></tr>
+    <tr><td>Media endpoints</td><td class="wrap">Thumbnail preview, file and zip download, and audio tags. A shared <code>resourcefile</code> resolver turns <code>?p=</code> / <code>?s=</code> into a provider path.</td><td><a href="../../api-gateway/preview/preview.go">preview/</a>, <a href="../../api-gateway/download/download.go">download/</a>, <a href="../../api-gateway/audio/audio.go">audio/</a></td></tr>
+    <tr><td>Music &amp; Subsonic</td><td class="wrap">Music Folder REST; the Subsonic protocol (parameter parsing, XML/JSON envelopes, API-key auth) forwarding to <code>seraph.music.subsonic</code>; <code>stream</code>, <code>download</code> and <code>getCoverArt</code> served directly from the File Provider or Thumbnailer.</td><td><a href="../../api-gateway/music/music.go">music/</a>, <a href="../../api-gateway/subsonic/">subsonic/</a>, <a href="../../subsonic/">subsonic lib</a></td></tr>
+    <tr><td>Gallery API</td><td class="wrap">Source folders, timeline, delta feed, people, faces, semantic search, analysis status.</td><td><a href="../../api-gateway/gallery/gallery.go">gallery/</a></td></tr>
+    <tr><td>Jobs &amp; Services API</td><td class="wrap">Admin-only views of the Jobs KV and the service-discovery registry.</td><td><a href="../../api-gateway/jobs/jobs.go">jobs/</a>, <a href="../../api-gateway/services/services.go">services/</a></td></tr>
+  </table>
+
+  <!-- Spaces -->
+  <h3 id="c-spaces">Spaces</h3>
+  <p>Owns the access-control model. A Space mounts file providers at paths and is assigned to users. The resolve
+    handler is on the hot path of almost every file operation, which is why the gateway caches resolutions for the
+    duration of a single WebDAV request.</p>
+  <figure class="diagram"><svg id="d-spaces"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>CRUD handler</td><td class="wrap">Create, update, delete, list spaces (all spaces for admins, own spaces for a user id).</td><td><a href="../../spaces/spaces/spaces.go">spaces/spaces.go</a></td></tr>
+    <tr><td>Resolve handler</td><td class="wrap">Given user + space path, finds the mount and returns provider id, provider path and read-only flag.</td><td>spaces/spaces.go</td></tr>
+    <tr><td>Change publisher</td><td class="wrap">Publishes <code>seraph.spaces.&lt;id&gt;.changed</code> after every write, so read models can drop or add the files the space now grants.</td><td>spaces/spaces.go</td></tr>
+    <tr><td>Client helpers</td><td class="wrap"><code>GetSpacesForUser</code> etc. Callers import these to make the requests.</td><td><a href="../../spaces/spaces/util.go">spaces/util.go</a></td></tr>
+    <tr><td>Migrations</td><td class="wrap">Indexes on the <code>spaces</code> collection.</td><td>spaces/migrations.go</td></tr>
+  </table>
+
+  <!-- Shares -->
+  <h3 id="c-shares">Shares</h3>
+  <p>Share links point at a path inside a space. Resolving a share re-resolves its space as the owner, so a share
+    stops working as soon as the owner loses access.</p>
+  <figure class="diagram"><svg id="d-shares"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>CRUD handler</td><td class="wrap">Owner-scoped create, read, update, delete of shares.</td><td><a href="../../shares/shares/shares.go">shares/shares.go</a></td></tr>
+    <tr><td>Resolve handler</td><td class="wrap">Share id + path → owner's space → provider path; enforces read-only.</td><td>shares/shares.go</td></tr>
+    <tr><td>Migrations</td><td class="wrap">Indexes on <code>shares</code>.</td><td>shares/migrations.go</td></tr>
+  </table>
+
+  <!-- File providers -->
+  <h3 id="c-fp">File Providers</h3>
+  <p>One container image and protocol, deployed once per storage location with its own <code>SERAPH_FILEPROVIDER_ID</code>.
+    The server side lives in the shared <code>file-provider</code> library; <code>file-provider-dir</code> and
+    <code>file-provider-smb</code> only plug in a backend filesystem. Clients use the Go <code>fileprovider.Client</code>
+    or its Python port in the agents.</p>
+  <figure class="diagram"><svg id="d-fp"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>Provider server</td><td class="wrap">Queue-subscribes <code>seraph.fileprovider.&lt;id&gt;</code>: stat, mkdir, open, rename, remove-all.</td><td><a href="../../file-provider/fileprovider/server.go">fileprovider/server.go</a></td></tr>
+    <tr><td>Open-file sessions</td><td class="wrap">Each opened file gets a private subject for read, write, seek, close, and readdir results streamed in batches.</td><td><a href="../../file-provider/fileprovider/server_file.go">server_file.go</a></td></tr>
+    <tr><td>Event publisher</td><td class="wrap">Emits <code>fileinfo</code> after writes, stats and listings, and <code>fileremoved</code> after deletes and renames. This is how the File Index learns about files.</td><td>server.go</td></tr>
+    <tr><td>Read-only guard</td><td class="wrap"><code>LimitedFs</code> reduces open flags and refuses writes on read-only providers and mounts.</td><td><a href="../../file-provider/fileprovider/limited_fs.go">limited_fs.go</a></td></tr>
+    <tr><td>Dir backend</td><td class="wrap"><code>webdav.Dir</code> over a mounted directory.</td><td><a href="../../file-provider-dir/main.go">file-provider-dir/</a></td></tr>
+    <tr><td>SMB backend</td><td class="wrap">SMB filesystem on a patched <code>go-smb2</code> fork, with a pool of sessions that close when idle.</td><td><a href="../../file-provider-smb/smbprovider/">smbprovider/</a></td></tr>
+  </table>
+
+  <!-- File indexer -->
+  <h3 id="c-fi">File Indexer</h3>
+  <p>Turns the raw provider event stream into the File Index and the normalized <em>file changed</em> stream that
+    every read model consumes. It is the only consumer of provider events, so all downstream services see a
+    de-duplicated, enriched view of each file.</p>
+  <figure class="diagram"><svg id="d-fi"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>Index consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_INFO</code>. Upserts <code>files</code>, uses readdir snapshots to detect deletions, detects MIME (by extension, else by magic number read from the provider) and computes an imohash. Publishes <code>seraph.file.&lt;provider&gt;.changed</code>. Reports progress as the <em>file-indexer</em> job.</td><td><a href="../../file-indexer/fileindexer/consumer.go">consumer.go</a></td></tr>
+    <tr><td>Search responder</td><td class="wrap">Answers <code>seraph.search</code>. Looks up the user's spaces, searches the word index and maps hits back to space paths.</td><td><a href="../../file-indexer/fileindexer/search.go">search.go</a></td></tr>
+    <tr><td>List responder</td><td class="wrap">Answers <code>seraph.fileindex.list</code>, paging all files under a provider prefix, for read-model backfills.</td><td><a href="../../file-indexer/fileindexer/list.go">list.go</a></td></tr>
+  </table>
+
+  <!-- Thumbnailer -->
+  <h3 id="c-thumb">Thumbnailer</h3>
+  <p>Stateless apart from the thumbnails it stores through a dedicated File Provider. On-demand requests, background
+    warming and invalidation each have their own concurrency budget, so a large warm backlog cannot starve
+    interactive previews.</p>
+  <figure class="diagram"><svg id="d-thumb"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>Request handler</td><td class="wrap">Queue-subscribes <code>seraph.thumbnail.request</code> and replies with the stored thumbnail's path.</td><td><a href="../../thumbnailer/thumbnailer/thumbnailer.go">thumbnailer.go</a></td></tr>
+    <tr><td>Generator</td><td class="wrap">Decodes, orients and resizes to a fixed set of sizes, encodes JPEG, and stores the result under a key derived from the source's hash.</td><td>thumbnailer.go, <a href="../../thumbnailer/thumbnailer/hash.go">hash.go</a></td></tr>
+    <tr><td>Album art</td><td class="wrap">For audio files: the embedded picture from Audio Metadata, otherwise a cover image in the same folder.</td><td><a href="../../thumbnailer/thumbnailer/albumart.go">albumart.go</a></td></tr>
+    <tr><td>Warm consumer</td><td class="wrap">Durable consumer on <code>SERAPH_THUMBNAIL_WARM</code>. Pre-generates the warm size and reports files it cannot render on <code>…​.unsupported</code>.</td><td><a href="../../thumbnailer/thumbnailer/warm.go">warm.go</a></td></tr>
+    <tr><td>Invalidation consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_CHANGED</code>. Deletes thumbnails of changed or removed files.</td><td><a href="../../thumbnailer/thumbnailer/invalidation.go">invalidation.go</a></td></tr>
+  </table>
+
+  <!-- Audio metadata -->
+  <h3 id="c-audio">Audio Metadata</h3>
+  <p>The only cgo service, isolated so that the native TagLib dependency stays out of every other binary. Callers use
+    the small <code>audiometadata</code> client package, which only knows the protocol.</p>
+  <figure class="diagram"><svg id="d-audio"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>Responder</td><td class="wrap">Queue-subscribes <code>seraph.audio.tags</code> and <code>seraph.audio.picture</code> with bounded parallelism. Pictures are returned in chunks.</td><td><a href="../../audio-metadata/tagreader/responder.go">tagreader/responder.go</a></td></tr>
+    <tr><td>Tag reader</td><td class="wrap">TagLib through cgo: tags, audio properties, MusicBrainz ids, compilation flag, embedded pictures.</td><td><a href="../../audio-metadata/tagreader/reader.go">tagreader/reader.go</a>, <a href="../../taglib/">taglib/</a></td></tr>
+    <tr><td>Provider opener</td><td class="wrap">Gives TagLib a seekable stream over the File Provider client, so the file is never copied locally.</td><td>tagreader/reader.go</td></tr>
+  </table>
+
+  <!-- Gallery -->
+  <h3 id="c-gallery">Gallery</h3>
+  <p>The server side of Gallery Mode (ADR <a href="../adr/0001-gallery-read-model-and-device-mirror.md">0001</a>,
+    <a href="../adr/0002-photo-upload-safety-model.md">0002</a>,
+    <a href="../adr/0003-capture-date-wall-time.md">0003</a>). It keeps a read model of every photo in any Gallery
+    Source Folder, indexed by physical path and ordered by Capture Date. Access is applied at query time: a user's
+    folders are resolved through Spaces on every request. The delta feed is ordered by one global sequence counter,
+    so the app's mirror can catch up from a single cursor.</p>
+  <figure class="diagram"><svg id="d-gallery"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>Source folder CRUD</td><td class="wrap">Add, remove, list and rescan Gallery Source Folders, with an access check through Spaces. Adding a folder triggers backfill.</td><td><a href="../../gallery/gallery/gallery.go">gallery.go</a></td></tr>
+    <tr><td>List &amp; delta queries</td><td class="wrap">Timeline pages (keyset cursor) and the delta feed (changes and tombstones since a sequence number) over the user's resolved folders.</td><td><a href="../../gallery/gallery/query.go">query.go</a>, <a href="../../gallery/gallery/delta.go">delta.go</a></td></tr>
+    <tr><td>AI front</td><td class="wrap">User-scoped search, people, faces and analysis endpoints. Resolves the user's folders to prefixes, then calls <code>seraph.gallery.ai.*</code>.</td><td><a href="../../gallery/gallery/ai_api.go">ai_api.go</a></td></tr>
+    <tr><td>Ingest consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_CHANGED</code>. Keeps a cache of folder prefixes, skips dotfiles and upserts or tombstones photos.</td><td><a href="../../gallery/gallery/ingest.go">ingest.go</a></td></tr>
+    <tr><td>Metadata extractor</td><td class="wrap">Reads dimensions, orientation, EXIF capture time with UTC offset, and GPS, which it turns into a Place using an embedded offline GeoNames/Natural Earth dataset.</td><td><a href="../../gallery/gallery/metadata.go">metadata.go</a>, <a href="../../gallery/geo/">geo/</a></td></tr>
+    <tr><td>Backfill</td><td class="wrap">Fills a new folder from the File Index (<code>seraph.fileindex.list</code>). Resumable through a persisted cursor.</td><td><a href="../../gallery/gallery/backfill.go">backfill.go</a></td></tr>
+    <tr><td>Rescan</td><td class="wrap">Walks the File Provider itself, to pick up files the index has not seen (e.g. copied onto the SMB share).</td><td><a href="../../gallery/gallery/rescan.go">rescan.go</a></td></tr>
+    <tr><td>Sweeps &amp; replays</td><td class="wrap">Re-extract photos below the current metadata version; one-off dotfile cleanup; replay all photos to Gallery AI after its database is reset.</td><td><a href="../../gallery/gallery/sweep.go">sweep.go</a>, dotfile_sweep.go, photo_replay.go</td></tr>
+    <tr><td>Spaces-changed consumer</td><td class="wrap">Durable consumer on <code>SERAPH_SPACES_CHANGED</code>. Re-evaluates the folders affected by a space edit.</td><td><a href="../../gallery/gallery/spaceschanged.go">spaceschanged.go</a></td></tr>
+    <tr><td>Warm dispatcher</td><td class="wrap">Queues thumbnail warming for new photos, records photos the Thumbnailer reports as unsupported, and publishes <em>photo changed</em> for Gallery AI.</td><td><a href="../../gallery/gallery/warm.go">warm.go</a></td></tr>
+    <tr><td>Sequence allocator</td><td class="wrap">The single global counter that orders the delta feed. Shared by all writers.</td><td><a href="../../gallery/gallery/sequence.go">sequence.go</a></td></tr>
+  </table>
+  <p class="src">MongoDB <code>seraph-gallery</code>: <code>galleryPhotos</code>, <code>gallerySourceFolders</code>,
+    <code>galleryPendingTombstones</code>, <code>gallerySequenceCounters</code>, used by all components above.</p>
+
+  <!-- Gallery AI -->
+  <h3 id="c-gai">Gallery AI</h3>
+  <p>Analyses photos with Immich's machine-learning container and keeps the results in Postgres/pgvector. It works on
+    physical paths and never checks access itself: every query arrives from Gallery with prefixes that are already
+    authorized. Failures are classified as transient (retried with backoff) or permanent (recorded, not retried).</p>
+  <figure class="diagram"><svg id="d-gai"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>AI API</td><td class="wrap">Queue handlers for <code>seraph.gallery.ai.*</code>: text-to-image search, people, a photo's analysis, rename person, reassign face, status.</td><td><a href="../../gallery-ai/galleryai/api.go">api.go</a></td></tr>
+    <tr><td>Photo consumer</td><td class="wrap">Durable consumer on <code>SERAPH_GALLERY_PHOTO_CHANGED</code>. Analyses each photo once per change and deletes the data of removed photos. Reports progress as a Queue Job.</td><td><a href="../../gallery-ai/galleryai/service.go">service.go</a></td></tr>
+    <tr><td>Thumbnail source</td><td class="wrap">Fetches the 512&nbsp;px thumbnail through the Thumbnailer, so the ML input is small and the decoding is shared.</td><td><a href="../../gallery-ai/galleryai/thumbnails.go">thumbnails.go</a></td></tr>
+    <tr><td>ML client</td><td class="wrap"><code>POST /predict</code>: CLIP visual embedding, face boxes and embeddings, CLIP text embeddings.</td><td><a href="../../gallery-ai/galleryai/ml.go">ml.go</a></td></tr>
+    <tr><td>Tagger</td><td class="wrap">Zero-shot tags: configured tag prompts are embedded once and scored against each photo's embedding.</td><td><a href="../../gallery-ai/galleryai/tags.go">tags.go</a></td></tr>
+    <tr><td>Face clustering</td><td class="wrap">Groups unassigned faces into people, incrementally and in a periodic full pass, under one Postgres advisory lock.</td><td><a href="../../gallery-ai/galleryai/people.go">people.go</a></td></tr>
+    <tr><td>Migrations</td><td class="wrap">Creates the <code>gallery_ai</code> database if missing and applies the schema.</td><td><a href="../../gallery-ai/galleryai/migrate.go">migrate.go</a></td></tr>
+  </table>
+
+  <!-- Music -->
+  <h3 id="c-music">Music</h3>
+  <p>Modelled on Gallery (ADR <a href="../adr/0004-music-library-read-model.md">0004</a>, spec
+    <code>specs/001-subsonic-music-library</code>). It keeps a read model of Tracks in each user's Music Folders,
+    plus small album and artist <em>views</em> used to page lists. Indexing is read-only: Seraph never moves or
+    deletes music files. A track keeps its id when its file moves, matched by fingerprint, so stars, play counts
+    and playlists survive reorganising the library.</p>
+  <figure class="diagram"><svg id="d-music"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>Folder CRUD</td><td class="wrap">List, add, remove and rescan Music Folders, with an access check.</td><td><a href="../../music/music/folders.go">folders.go</a></td></tr>
+    <tr><td>Subsonic dispatcher</td><td class="wrap">Runs one Subsonic method per <code>seraph.music.subsonic</code> request from a dispatch table and encodes the result or <code>spec.Error</code>.</td><td><a href="../../music/music/subsonic.go">subsonic.go</a></td></tr>
+    <tr><td>Subsonic methods</td><td class="wrap">Browsing (indexes, directories, songs), albums, artists and genres over the views, search2/3, playlists, annotations (star, rating, scrobble, now playing), bookmarks and the play queue.</td><td><a href="../../music/music/library.go">library.go</a>, <a href="../../music/music/albums.go">albums.go</a>, search.go, playlists.go, annotations.go, bookmarks.go</td></tr>
+    <tr><td>Media resolver</td><td class="wrap">Song id → audio file; song, album or artist id → cover file, with the visibility rule applied.</td><td><a href="../../music/music/resolve.go">resolve.go</a></td></tr>
+    <tr><td>Access control</td><td class="wrap">Resolves the caller's Music Folders through Spaces on every request and builds the Mongo visibility filter.</td><td><a href="../../music/music/access.go">access.go</a></td></tr>
+    <tr><td>Ingest consumer</td><td class="wrap">Durable consumer on <code>SERAPH_FILE_CHANGED</code>. Upserts or tombstones tracks, keeps track identity across moves, maintains the album and artist views and cover images.</td><td><a href="../../music/music/ingest.go">ingest.go</a>, <a href="../../music/music/identity.go">identity.go</a>, <a href="../../music/music/views.go">views.go</a></td></tr>
+    <tr><td>Tag reader client</td><td class="wrap">Fetches tags from Audio Metadata and versions them, so tracks can be re-tagged when extraction improves.</td><td><a href="../../music/music/tags.go">tags.go</a></td></tr>
+    <tr><td>Tag sweep</td><td class="wrap">Slowly re-tags tracks that are behind the current tag version.</td><td><a href="../../music/music/tagsweep.go">tagsweep.go</a></td></tr>
+    <tr><td>Backfill &amp; rescan</td><td class="wrap">Fill a new folder from the File Index; walk the provider on request.</td><td><a href="../../music/music/backfill.go">backfill.go</a>, <a href="../../music/music/rescan.go">rescan.go</a></td></tr>
+    <tr><td>Spaces-changed consumer</td><td class="wrap">Re-evaluates folders affected by a space edit.</td><td><a href="../../music/music/spaceschanged.go">spaceschanged.go</a></td></tr>
+  </table>
+  <p class="src">MongoDB <code>seraph-music</code>: music folders, tracks, album and artist views, cover images, annotations,
+    playlists, bookmarks and play queues. The wire contract is in <a href="../../music/musicapi/messages.go">musicapi</a>.</p>
+
+  <!-- Jobs -->
+  <h3 id="c-jobs">Jobs</h3>
+  <p>A small aggregator. The <code>SERAPH_JOBS</code> stream keeps only the newest message per subject, and the KV
+    bucket gives the gateway a direct, query-free read of every job's latest state.</p>
+  <figure class="diagram"><svg id="d-jobs"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>Job event consumer</td><td class="wrap">Durable consumer that decodes each <code>JobEvent</code> and writes it to KV under the job key. Drops undecodable events.</td><td><a href="../../jobs/jobs/jobs.go">jobs/jobs.go</a></td></tr>
+    <tr><td>Job reporter (library)</td><td class="wrap"><code>messaging.Job</code>, used inside each producing service, throttles and publishes progress.</td><td><a href="../../messaging/job.go">messaging/job.go</a></td></tr>
+  </table>
+
+  <!-- Log viewer -->
+  <h3 id="c-logv">Log Viewer</h3>
+  <p>A developer tool: one subscriber that prints every service's logs, colour-coded, in one terminal. Core NATS
+    only, so no logs are kept.</p>
+  <figure class="diagram"><svg id="d-logv"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>Log subscriber &amp; printer</td><td class="wrap">Subscribes <code>seraph.log</code> and formats time, level, component, message and attributes.</td><td><a href="../../log-viewer/main.go">log-viewer/main.go</a></td></tr>
+    <tr><td>NATS log handler (library)</td><td class="wrap">The <code>slog</code> handler in every service that publishes JSON records.</td><td><a href="../../logging/nats_handler.go">logging/nats_handler.go</a></td></tr>
+  </table>
+
+  <!-- Agents -->
+  <h3 id="c-agents">Agents API</h3>
+  <p>The only Python container. It speaks the same NATS protocols as the Go services (Avro events, the file-provider
+    protocol, scatter/gather search) through small native clients, and it trusts the gateway for identity: the user
+    is the <code>X-Seraph-User</code> header, which is only reachable through the gateway's proxy.</p>
+  <figure class="diagram"><svg id="d-agents"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>HTTP API</td><td class="wrap">FastAPI routers for chat sessions, messages, an SSE stream per turn and document status. Typed <code>Depends</code> for DB session, agent factory and current user.</td><td><a href="../../agents/api/">api/</a>, <a href="../../agents/auth/current_user.py">auth/</a></td></tr>
+    <tr><td>Turn runner</td><td class="wrap">Runs one turn on one DB session and yields typed events. Persists turn state, de-duplicated citations, failures and history, then names the chat.</td><td><a href="../../agents/chat/turns.py">chat/turns.py</a></td></tr>
+    <tr><td>Agent factory</td><td class="wrap">Builds the Pydantic AI agent for each turn (static system prompt plus a current-time instruction) and the small title agent; (de)serializes message history.</td><td><a href="../../agents/chat/agent_factory.py">chat/agent_factory.py</a>, prompts.py</td></tr>
+    <tr><td>Session service</td><td class="wrap">Lists sessions and messages for the API.</td><td><a href="../../agents/chat/session_service.py">chat/session_service.py</a></td></tr>
+    <tr><td>Tools</td><td class="wrap"><code>search_knowledge_base</code>, <code>search_files</code>, <code>list_directory</code>, <code>stat_file</code>, <code>read_file_excerpt</code>. Exceptions become failed tool results the model can explain.</td><td><a href="../../agents/chat/tools.py">chat/tools.py</a>, file_access.py</td></tr>
+    <tr><td>Knowledge retrieval</td><td class="wrap">Semantic search over chunk embeddings, filtered to the user's spaces.</td><td><a href="../../agents/retrieval/">retrieval/</a>, <a href="../../agents/knowledge/">knowledge/</a>, <a href="../../agents/spaces/access.py">spaces/</a></td></tr>
+    <tr><td>NATS clients</td><td class="wrap">Python ports of the file-provider client, the search client and the spaces client, with trace propagation.</td><td><a href="../../agents/fileprovider/">fileprovider/</a>, chat/search_client.py, spaces/client.py</td></tr>
+    <tr><td>Ingestion consumer</td><td class="wrap">Pull consumer on <code>SERAPH_FILE_CHANGED</code>. Fetches documents, chunks and embeds them, stores them, and reports a <em>knowledge-indexer</em> job.</td><td><a href="../../agents/ingestion/">ingestion/</a>, <a href="../../agents/documents/">documents/</a></td></tr>
+  </table>
+  <p class="src">Postgres <code>ai</code>: chat sessions (history as Pydantic AI JSON in <code>agent_state</code>), turn states,
+    turn sources, documents and chunks with pgvector embeddings. Additive migrations run at startup.</p>
+
+  <!-- Flutter -->
+  <h3 id="c-app">Seraph app (Flutter)</h3>
+  <p>A GetX application. <code>InitialBinding</code> wires services and controllers once at startup, and feature
+    modules each pair views with a controller and a service. The gallery is the most complex part: it merges
+    device photos and server photos into one timeline through a local mirror database, and uploads in the
+    background with Android work scheduling. Device copies may only be deleted once the server has
+    <em>Verified</em> the photo.</p>
+  <figure class="diagram"><svg id="d-app"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code (<code>app/seraph_app/lib/src/</code>)</th></tr>
+    <tr><td>Files &amp; viewer</td><td class="wrap">Space and share browsing over WebDAV; grid and list views, selection, download, file viewer.</td><td><a href="../../app/seraph_app/lib/src/file_browser/">file_browser/</a>, file_viewer/</td></tr>
+    <tr><td>Shares, Search</td><td class="wrap">Create, edit and open share links; File Index search.</td><td>share/, search/</td></tr>
+    <tr><td>Gallery UI</td><td class="wrap">Timeline grid, photo viewer (including HDR), people, semantic search, source and local folder pickers.</td><td><a href="../../app/seraph_app/lib/src/gallery/">gallery/</a></td></tr>
+    <tr><td>Music</td><td class="wrap">Library, details and playlists through the app's own Subsonic client; Music Folders and Subsonic API-key management.</td><td><a href="../../app/seraph_app/lib/src/music/">music/</a></td></tr>
+    <tr><td>Chat</td><td class="wrap">Chat sessions; renders the SSE reply stream as Markdown with citations.</td><td><a href="../../app/seraph_app/lib/src/chat/">chat/</a></td></tr>
+    <tr><td>Spaces admin, Jobs, Settings</td><td class="wrap">Admin screens for spaces (with provider picker) and jobs; server URL and preferences.</td><td>spaces_admin/, jobs/, settings/</td></tr>
+    <tr><td>Login &amp; session</td><td class="wrap">OIDC sign-in (<code>oidc</code> package) and token refresh, coordinated with background isolates.</td><td><a href="../../app/seraph_app/lib/src/login/login_controller.dart">login/</a>, gallery/sync/token_refresh_coordination.dart</td></tr>
+    <tr><td>HTTP / WebDAV clients</td><td class="wrap">Dio, <code>http</code> and <code>webdav_client</code> with bearer auth against the gateway.</td><td>file_browser/file_service.dart, */…_service.dart</td></tr>
+    <tr><td>Gallery mirror</td><td class="wrap">Local drift (SQLite) read model of server photos, kept current from <code>/api/gallery/delta</code>, merged with the local scan; upload backend (WebDAV) and erase.</td><td><a href="../../app/seraph_app/lib/src/gallery/mirror/">gallery/mirror/</a></td></tr>
+    <tr><td>Media player</td><td class="wrap"><code>audio_service</code> + <code>just_audio</code> for audio (queue, history, media session, MPRIS), <code>media_kit</code> for video; authenticated sources.</td><td><a href="../../app/seraph_app/lib/src/media_player/">media_player/</a></td></tr>
+    <tr><td>Upload &amp; backup</td><td class="wrap">Local scan of Local Sources, sync engine for Sync Pairs, background scheduling (<code>workmanager</code>, foreground task), headless sync.</td><td><a href="../../app/seraph_app/lib/src/gallery/sync/">gallery/sync/</a>, gallery/local/</td></tr>
+    <tr><td>Local media plugin</td><td class="wrap">In-repo Flutter plugin (Kotlin) for MediaStore queries, file access and the native HDR photo view.</td><td><a href="../../app/seraph_app/plugins/seraph_local_media/">plugins/seraph_local_media/</a></td></tr>
+  </table>
+
+  <!-- Angular -->
+  <h3 id="c-web">Web app (Angular)</h3>
+  <p>A deliberately small, single-purpose app. A browser session is needed to run the OIDC consent that issues an
+    offline token, so it is the only place where a user can create the app password for WebDAV clients. Everything
+    else lives in the Flutter app, whose web build the gateway also serves.</p>
+  <figure class="diagram"><svg id="d-web"></svg></figure>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th><th>Code</th></tr>
+    <tr><td>AppComponent</td><td class="wrap">Password form. Fetches a nonce, then posts nonce and password straight to <code>/auth/password</code>, which redirects into the OIDC offline-access flow.</td><td><a href="../../webapp/seraph-web-app/src/app/app.component.ts">app.component.ts</a></td></tr>
+    <tr><td>PasswordService</td><td class="wrap"><code>GET /auth/password</code> (nonce) and <code>DELETE /auth/password</code> (revoke).</td><td><a href="../../webapp/seraph-web-app/src/app/password.service.ts">password.service.ts</a></td></tr>
+  </table>
+</section>
+</main>
+</div>
+
+<script>
+/* Tiny C4 renderer: each diagram is a list of nodes (absolute boxes), boundaries and edges. */
+const NS = 'http://www.w3.org/2000/svg';
+function mk(tag, attrs, parent, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const N = (id, k, x, y, w, h, name, tech, href) => ({ id, k, x, y, w, h, name, tech, href });
+const E = (f, t, l, o = {}) => Object.assign({ f, t, l }, o);
+const B = (x, y, w, h, label, inner) => ({ x, y, w, h, label, inner });
+
+function center(n) { return [n.x + n.w / 2, n.y + n.h / 2]; }
+function border(n, tx, ty) {
+  const [cx, cy] = center(n), dx = tx - cx, dy = ty - cy;
+  if (!dx && !dy) return [cx, cy];
+  const s = Math.min(dx ? (n.w / 2) / Math.abs(dx) : Infinity, dy ? (n.h / 2) / Math.abs(dy) : Infinity);
+  return [cx + dx * s, cy + dy * s];
+}
+
+function drawNode(g, n) {
+  const grp = mk('g', { class: 'node k-' + n.k, 'data-id': n.id }, g);
+  const host = n.href ? mk('a', { href: n.href }, grp) : grp;
+  const { x, y, w, h } = n;
+  let ty = y, th = h;
+  if (n.k === 'person') {
+    mk('circle', { class: 'shape', cx: x + w / 2, cy: y + 15, r: 15 }, host);
+    mk('rect', { class: 'shape', x, y: y + 27, width: w, height: h - 27, rx: 20 }, host);
+    ty = y + 27; th = h - 27;
+  } else if (n.k === 'db') {
+    const ry = 8;
+    mk('path', { class: 'shape', d: `M${x},${y + ry} a${w / 2},${ry} 0 0 1 ${w},0 v${h - 2 * ry} a${w / 2},${ry} 0 0 1 ${-w},0 z` }, host);
+    mk('path', { class: 'lid', d: `M${x},${y + ry} a${w / 2},${ry} 0 0 0 ${w},0` }, host);
+    ty = y + ry; th = h - ry;
+  } else {
+    const rx = (n.k === 'bus' || n.k === 'stream') ? Math.min(h / 2, 22) : 8;
+    mk('rect', { class: 'shape', x, y, width: w, height: h, rx }, host);
+  }
+  const lines = n.name.split('\n'), techs = n.tech ? n.tech.split('\n') : [];
+  const lh = 15, tl = techs.length * 13;
+  let cy = ty + th / 2 - (lines.length * lh + tl) / 2 + 11;
+  for (const line of lines) { mk('text', { class: 'nm', x: x + w / 2, y: cy, 'text-anchor': 'middle' }, host, line); cy += lh; }
+  techs.forEach((t, i) => mk('text', { class: 'tc', x: x + w / 2, y: cy - 1 + i * 13, 'text-anchor': 'middle' }, host,
+    (i ? '' : '[') + t + (i === techs.length - 1 ? ']' : '')));
+}
+
+function render(id, d) {
+  const svg = document.getElementById(id);
+  svg.setAttribute('viewBox', `0 0 ${d.w} ${d.h}`);
+  svg.style.maxWidth = d.w + 'px';
+  const defs = mk('defs', {}, svg);
+  const m = mk('marker', { id: id + '-arr', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
+  mk('path', { class: 'arrow', d: 'M0,0 L10,5 L0,10 z' }, m);
+  const byId = {};
+  d.nodes.forEach(n => byId[n.id] = n);
+  const gb = mk('g', {}, svg), ge = mk('g', {}, svg), gn = mk('g', {}, svg);
+  (d.bounds || []).forEach(b => {
+    const g = mk('g', { class: 'bnd' + (b.inner ? ' inner' : '') }, gb);
+    mk('rect', { x: b.x, y: b.y, width: b.w, height: b.h }, g);
+    mk('text', { x: b.x + 10, y: b.y + 15 }, g, b.label);
+  });
+  d.edges.forEach(e => {
+    let pts;
+    if (e.pts) pts = e.pts;
+    else {
+      const A = byId[e.f], Bn = byId[e.t], via = e.via || [];
+      const first = via[0] || center(Bn), last = via[via.length - 1] || center(A);
+      pts = [border(A, ...first), ...via, border(Bn, ...last)];
+    }
+    const g = mk('g', { class: 'edge' + (e.a ? ' async' : ''), 'data-f': e.f || '', 'data-t': e.t || '' }, ge);
+    mk('path', { d: 'M' + pts.map(p => p.join(',')).join(' L'), 'marker-end': `url(#${id}-arr)` }, g);
+    if (e.l) {
+      let lp = e.lp;
+      if (!lp) { // middle of the longest segment
+        let best = 0;
+        for (let i = 1; i < pts.length; i++) {
+          const L = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+          if (L >= best) { best = L; lp = [(pts[i][0] + pts[i - 1][0]) / 2, (pts[i][1] + pts[i - 1][1]) / 2]; }
+        }
+      }
+      const ls = e.l.split('\n');
+      ls.forEach((t, i) => mk('text', { x: lp[0], y: lp[1] + 4 + (i - (ls.length - 1) / 2) * 12, 'text-anchor': 'middle' }, g, t));
+    }
+  });
+  d.nodes.forEach(n => drawNode(gn, n));
+  // hover: highlight a node, its edges and its neighbours
+  gn.querySelectorAll('.node').forEach(el => {
+    const nid = el.dataset.id;
+    el.addEventListener('mouseenter', () => {
+      svg.classList.add('focus');
+      const near = new Set([nid]);
+      ge.querySelectorAll('.edge').forEach(ed => {
+        if (ed.dataset.f === nid || ed.dataset.t === nid) { ed.classList.add('hl'); near.add(ed.dataset.f); near.add(ed.dataset.t); }
+      });
+      gn.querySelectorAll('.node').forEach(o => { if (near.has(o.dataset.id)) o.classList.add('hl'); });
+    });
+    el.addEventListener('mouseleave', () => {
+      svg.classList.remove('focus');
+      svg.querySelectorAll('.hl').forEach(o => o.classList.remove('hl'));
+    });
+  });
+}
+
+/* ---------- 1 · System context ---------- */
+render('d-context', {
+  w: 1000, h: 540,
+  nodes: [
+    N('member', 'person', 70, 15, 180, 95, 'Household member', 'Person'),
+    N('admin', 'person', 410, 15, 180, 95, 'Space admin', 'Person'),
+    N('recip', 'person', 750, 15, 180, 95, 'Share recipient', 'Person, anonymous'),
+    N('clients', 'ext', 40, 225, 200, 70, 'Third-party clients', 'WebDAV / Subsonic apps'),
+    N('seraph', 'system', 380, 210, 240, 100, 'Seraph', 'Software system'),
+    N('idp', 'ext', 760, 225, 200, 70, 'Identity provider', 'OIDC, e.g. Keycloak'),
+    N('storage', 'ext', 150, 430, 220, 70, 'File storage', 'Local disks, SMB / NAS'),
+    N('llm', 'ext', 630, 430, 220, 70, 'LLM provider', 'OpenAI-compatible API'),
+  ],
+  edges: [
+    E('member', 'seraph', 'Files, photos, music, chat\nvia the Seraph app', { lp: [330, 160] }),
+    E('member', 'clients', 'Uses'),
+    E('clients', 'seraph', 'WebDAV, Subsonic'),
+    E('admin', 'seraph', 'Manages spaces'),
+    E('recip', 'seraph', 'Opens share links'),
+    E('seraph', 'idp', 'Signs users in'),
+    E('seraph', 'storage', 'Reads & writes files'),
+    E('seraph', 'llm', 'Chat, embeddings'),
+  ],
+});
+
+/* ---------- 2 · Containers ---------- */
+render('d-containers', {
+  w: 1380, h: 890,
+  bounds: [
+    B(20, 135, 1125, 740, 'Seraph [software system]'),
+    B(45, 382, 1080, 290, 'Services (Go unless noted) — inter-service traffic only via NATS', true),
+  ],
+  nodes: [
+    N('tp', 'ext', 40, 30, 190, 66, 'Third-party clients', 'WebDAV / Subsonic'),
+    N('member', 'person', 290, 8, 170, 95, 'Household member', 'Person'),
+    N('recip', 'person', 530, 8, 170, 95, 'Share recipient', 'Person'),
+    N('idp', 'ext', 1000, 30, 190, 66, 'Identity provider', 'OIDC'),
+    N('web', 'container', 180, 168, 170, 62, 'Web app', 'Angular', '#c-web'),
+    N('app', 'container', 420, 168, 180, 62, 'Seraph app', 'Flutter, Android & web', '#c-app'),
+    N('nats', 'bus', 640, 286, 260, 54, 'NATS', 'JetStream, KV, request/reply'),
+    N('gw', 'container', 80, 412, 160, 62, 'API Gateway', 'Go, Gin', '#c-gateway'),
+    N('thumb', 'container', 290, 412, 130, 62, 'Thumbnailer', 'Go', '#c-thumb'),
+    N('audio', 'container', 440, 412, 130, 62, 'Audio Metadata', 'Go, cgo TagLib', '#c-audio'),
+    N('jobs', 'container', 590, 412, 130, 62, 'Jobs', 'Go', '#c-jobs'),
+    N('logv', 'container', 740, 412, 130, 62, 'Log Viewer', 'Go, dev tool', '#c-logv'),
+    N('fp', 'container', 980, 412, 130, 62, 'File Providers', 'Go, dir / SMB', '#c-fp'),
+    N('spaces', 'container', 80, 570, 130, 62, 'Spaces', 'Go', '#c-spaces'),
+    N('shares', 'container', 230, 570, 130, 62, 'Shares', 'Go', '#c-shares'),
+    N('fi', 'container', 380, 570, 130, 62, 'File Indexer', 'Go', '#c-fi'),
+    N('gallery', 'container', 530, 570, 130, 62, 'Gallery', 'Go', '#c-gallery'),
+    N('music', 'container', 680, 570, 130, 62, 'Music', 'Go', '#c-music'),
+    N('gai', 'container', 830, 570, 130, 62, 'Gallery AI', 'Go', '#c-gai'),
+    N('agents', 'container', 980, 570, 130, 62, 'Agents API', 'Python, FastAPI', '#c-agents'),
+    N('mongo', 'db', 260, 750, 220, 78, 'MongoDB', 'one DB per service'),
+    N('immich', 'container', 735, 755, 160, 66, 'Immich ML', 'off-the-shelf'),
+    N('pg', 'db', 930, 750, 170, 78, 'PostgreSQL', 'pgvector'),
+    N('storage', 'ext', 1185, 410, 180, 66, 'File storage', 'Disks, SMB'),
+    N('llm', 'ext', 1185, 568, 180, 66, 'LLM provider', 'OpenAI-compatible'),
+  ],
+  edges: [
+    E('member', 'tp', 'Uses'),
+    E('member', 'web', 'App password'),
+    E('member', 'app', 'Uses'),
+    E('recip', 'app', 'Opens share'),
+    E('tp', 'gw', 'WebDAV, Subsonic\n[HTTPS]', { lp: [130, 300] }),
+    E('web', 'gw', 'HTTPS', { lp: [235, 300] }),
+    E('app', 'gw', 'REST, WebDAV,\nSubsonic, SSE [HTTPS]', { lp: [380, 320] }),
+    E('gw', 'idp', 'OIDC login,\nintrospection', { lp: [770, 200] }),
+    E(null, null, 'publish / subscribe, request / reply', { pts: [[770, 382], [770, 340]], lp: [770, 362] }),
+    E('gw', 'agents', 'Proxies /api/v1 [HTTP]', { pts: [[160, 474], [160, 524], [1045, 524], [1045, 570]], lp: [600, 524] }),
+    E('gw', 'mongo', 'Tokens, API keys', { pts: [[80, 450], [30, 450], [30, 790], [260, 790]], lp: [160, 790] }),
+    E('spaces', 'mongo', ''), E('shares', 'mongo', ''), E('fi', 'mongo', ''),
+    E('gallery', 'mongo', ''), E('music', 'mongo', 'Read models'),
+    E('gai', 'immich', 'Inference [HTTP]'),
+    E('gai', 'pg', ''), E('agents', 'pg', 'Vectors, chat'),
+    E('fp', 'storage', 'FS / SMB'),
+    E('agents', 'llm', 'HTTPS'),
+  ],
+});
+
+/* ---------- 3 · API Gateway ---------- */
+render('d-gateway', {
+  w: 1110, h: 690,
+  bounds: [B(225, 20, 655, 650, 'API Gateway [container]'), B(480, 70, 380, 580, 'Route handlers (fx group "gatewayhandlers")', true)],
+  nodes: [
+    N('cl', 'container', 20, 60, 175, 60, 'Seraph app, web app', 'HTTPS'),
+    N('tp', 'ext', 20, 150, 175, 60, 'Third-party clients', 'WebDAV, Subsonic'),
+    N('idp', 'ext', 20, 380, 175, 60, 'Identity provider', 'OIDC'),
+    N('mongo', 'db', 20, 520, 175, 72, 'MongoDB', 'seraph-auth'),
+    N('router', 'comp', 250, 95, 200, 56, 'HTTP router', 'Gin, sessions, OTel'),
+    N('static', 'comp', 250, 245, 200, 56, 'Static hosting', '/app, /webapp'),
+    N('auth', 'comp', 250, 385, 200, 56, 'Auth', 'OIDC, Basic, API keys'),
+    N('h1', 'comp', 500, 98, 340, 50, 'Agents proxy', '/api/v1/chat, /documents'),
+    N('h2', 'comp', 500, 166, 340, 50, 'Search API', '/api/search'),
+    N('h3', 'comp', 500, 234, 340, 50, 'Spaces & Shares API', '/api/spaces, /api/shares'),
+    N('h4', 'comp', 500, 302, 340, 50, 'WebDAV', '/dav/p, /dav/s, atomic PUT'),
+    N('h5', 'comp', 500, 370, 340, 50, 'Media endpoints', '/preview, /download, /audio/tags'),
+    N('h6', 'comp', 500, 438, 340, 50, 'Music & Subsonic', '/api/music, /subsonic/rest'),
+    N('h7', 'comp', 500, 506, 340, 50, 'Gallery API', '/api/gallery'),
+    N('h8', 'comp', 500, 574, 340, 50, 'Jobs & Services API', '/api/jobs, /api/services'),
+    N('tAg', 'container', 930, 100, 160, 44, 'Agents API', 'HTTP'),
+    N('tFi', 'container', 930, 162, 160, 44, 'File Indexer', ''),
+    N('tSs', 'container', 930, 224, 160, 44, 'Spaces, Shares', ''),
+    N('tFp', 'container', 930, 286, 160, 44, 'File Providers', ''),
+    N('tTh', 'container', 930, 348, 160, 44, 'Thumbnailer', ''),
+    N('tAu', 'container', 930, 410, 160, 44, 'Audio Metadata', ''),
+    N('tMu', 'container', 930, 472, 160, 44, 'Music', ''),
+    N('tGa', 'container', 930, 534, 160, 44, 'Gallery', ''),
+    N('tKv', 'bus', 930, 596, 160, 44, 'NATS KV', 'SERAPH_JOBS'),
+  ],
+  edges: [
+    E('cl', 'router', ''), E('tp', 'router', ''),
+    E('router', 'static', 'Serves'),
+    E('static', 'auth', '/webapp needs login', { lp: [350, 343] }),
+    E('router', null, 'Dispatches', { pts: [[450, 123], [480, 123]], lp: [465, 166] }),
+    E('auth', 'idp', ''),
+    E('auth', 'mongo', 'Tokens, keys'),
+    E('h1', 'tAg', 'Reverse proxy'),
+    E('h2', 'tFi', ''), E('h3', 'tSs', ''), E('h4', 'tSs', ''), E('h4', 'tFp', ''),
+    E('h5', 'tFp', ''), E('h5', 'tTh', ''), E('h5', 'tAu', ''),
+    E('h6', 'tMu', ''), E('h6', 'tTh', ''), E('h6', 'tFp', ''),
+    E('h7', 'tGa', ''), E('h8', 'tKv', 'Reads'),
+  ],
+});
+
+/* ---------- Spaces ---------- */
+render('d-spaces', {
+  w: 960, h: 330,
+  bounds: [B(250, 20, 440, 290, 'Spaces [container]')],
+  nodes: [
+    N('callers', 'container', 20, 116, 200, 88, 'Callers', 'Gateway, Shares,\nFile Indexer, Gallery,\nMusic, Agents'),
+    N('crud', 'comp', 285, 60, 170, 56, 'CRUD handler', 'seraph.spaces.crud'),
+    N('resolve', 'comp', 285, 200, 170, 56, 'Resolve handler', 'seraph.spaces.resolve'),
+    N('pub', 'comp', 490, 60, 175, 56, 'Change publisher', 'spaces.<id>.changed'),
+    N('stream', 'stream', 740, 66, 200, 44, 'SERAPH_SPACES_CHANGED', ''),
+    N('cons', 'container', 750, 150, 180, 52, 'Gallery, Music', 'consumers'),
+    N('mongo', 'db', 755, 235, 170, 70, 'MongoDB', 'seraph-spaces'),
+  ],
+  edges: [
+    E('callers', 'crud', 'Manage, list'),
+    E('callers', 'resolve', 'Resolve path'),
+    E('crud', 'pub', 'On write', { lp: [472, 48] }),
+    E('pub', 'stream', '', { a: true }),
+    E('stream', 'cons', '', { a: true }),
+    E('crud', 'mongo', '', { pts: [[455, 100], [470, 100], [470, 270], [755, 270]] }),
+    E('resolve', 'mongo', 'spaces', { pts: [[455, 240], [470, 240], [470, 270], [755, 270]], lp: [610, 270] }),
+  ],
+});
+
+/* ---------- Shares ---------- */
+render('d-shares', {
+  w: 900, h: 300,
+  bounds: [B(250, 20, 380, 260, 'Shares [container]')],
+  nodes: [
+    N('gw', 'container', 20, 110, 180, 62, 'API Gateway', 'REST, WebDAV /dav/s'),
+    N('crud', 'comp', 290, 60, 300, 56, 'CRUD handler', 'seraph.shares.crud'),
+    N('resolve', 'comp', 290, 190, 300, 56, 'Resolve handler', 'seraph.shares.resolve'),
+    N('mongo', 'db', 700, 50, 180, 72, 'MongoDB', 'seraph-shares'),
+    N('spaces', 'container', 700, 186, 180, 62, 'Spaces', 'seraph.spaces.resolve'),
+  ],
+  edges: [
+    E('gw', 'crud', 'Manage'),
+    E('gw', 'resolve', 'Resolve link'),
+    E('crud', 'mongo', 'shares'),
+    E('resolve', 'mongo', ''),
+    E('resolve', 'spaces', "Owner's space"),
+  ],
+});
+
+/* ---------- File Providers ---------- */
+render('d-fp', {
+  w: 1080, h: 450,
+  bounds: [B(270, 20, 520, 410, 'File Provider [container], one per provider id')],
+  nodes: [
+    N('callers', 'container', 20, 76, 210, 100, 'Callers', 'Gateway, File Indexer,\nThumbnailer, Gallery, Music,\nAudio Metadata, Agents'),
+    N('server', 'comp', 300, 60, 200, 56, 'Provider server', 'seraph.fileprovider.<id>'),
+    N('sess', 'comp', 300, 190, 200, 56, 'Open-file sessions', 'read, write, seek, readdir'),
+    N('events', 'comp', 300, 340, 200, 56, 'Event publisher', 'fileinfo, fileremoved'),
+    N('limited', 'comp', 560, 60, 200, 56, 'Read-only guard', 'LimitedFs'),
+    N('dir', 'comp', 560, 170, 200, 52, 'Dir backend', 'webdav.Dir'),
+    N('smb', 'comp', 560, 250, 200, 52, 'SMB backend', 'go-smb2 fork, session pool'),
+    N('storage', 'ext', 870, 190, 190, 66, 'File storage', 'local disk / SMB share'),
+    N('stream', 'stream', 560, 347, 200, 42, 'SERAPH_FILE_INFO', ''),
+    N('fi', 'container', 870, 340, 190, 56, 'File Indexer', ''),
+  ],
+  edges: [
+    E('callers', 'server', 'Requests'),
+    E('callers', 'sess', 'File I/O'),
+    E('server', 'sess', 'Opens'),
+    E('server', 'limited', ''),
+    E('sess', 'limited', ''),
+    E('limited', 'dir', ''), E('limited', 'smb', '', { pts: [[740, 116], [740, 250]] }),
+    E('dir', 'storage', ''), E('smb', 'storage', ''),
+    E('server', 'events', 'After changes', { pts: [[300, 100], [285, 100], [285, 368], [300, 368]], lp: [285, 300] }),
+    E('events', 'stream', '', { a: true }),
+    E('stream', 'fi', '', { a: true }),
+  ],
+});
+
+/* ---------- File Indexer ---------- */
+render('d-fi', {
+  w: 1100, h: 470,
+  bounds: [B(440, 20, 330, 430, 'File Indexer [container]')],
+  nodes: [
+    N('fp', 'container', 20, 60, 170, 62, 'File Providers', ''),
+    N('sIn', 'stream', 225, 70, 180, 42, 'SERAPH_FILE_INFO', ''),
+    N('spaces', 'container', 240, 200, 150, 56, 'Spaces', 'seraph.spaces.crud'),
+    N('callers', 'container', 20, 316, 190, 88, 'Callers', 'search: Gateway, Agents\nlist: Gallery, Music'),
+    N('cons', 'comp', 470, 60, 270, 62, 'Index consumer', 'MIME sniffing, imohash, readdir diff'),
+    N('search', 'comp', 470, 270, 270, 56, 'Search responder', 'seraph.search'),
+    N('list', 'comp', 470, 370, 270, 56, 'List responder', 'seraph.fileindex.list'),
+    N('sOut', 'stream', 830, 70, 200, 42, 'SERAPH_FILE_CHANGED', ''),
+    N('down', 'container', 830, 156, 240, 70, 'Gallery, Music,\nThumbnailer, Agents', 'consumers'),
+    N('mongo', 'db', 860, 300, 180, 76, 'MongoDB', 'seraph-files'),
+  ],
+  edges: [
+    E('fp', 'sIn', '', { a: true }),
+    E('sIn', 'cons', 'fileinfo, removed', { a: true, lp: [437, 48] }),
+    E('cons', 'fp', 'Reads content', { pts: [[520, 122], [520, 150], [105, 150], [105, 122]], lp: [300, 150] }),
+    E('cons', 'sOut', 'Publishes', { a: true, lp: [785, 48] }),
+    E('sOut', 'down', '', { a: true }),
+    E('callers', 'search', ''), E('callers', 'list', ''),
+    E('search', 'spaces', "User's spaces"),
+    E('cons', 'mongo', 'files, readdir', { pts: [[740, 110], [790, 110], [790, 320], [860, 320]], lp: [790, 260] }),
+    E('search', 'mongo', '', { pts: [[740, 298], [800, 298], [800, 338], [860, 338]] }),
+    E('list', 'mongo', '', { pts: [[740, 398], [800, 398], [800, 356], [860, 356]] }),
+  ],
+});
+
+/* ---------- Thumbnailer ---------- */
+render('d-thumb', {
+  w: 1150, h: 520,
+  bounds: [B(440, 20, 480, 480, 'Thumbnailer [container]')],
+  nodes: [
+    N('callers', 'container', 20, 60, 190, 62, 'Gateway, Gallery AI', 'thumbnail request'),
+    N('fi', 'container', 20, 185, 190, 56, 'File Indexer', ''),
+    N('sChg', 'stream', 235, 192, 180, 42, 'SERAPH_FILE_CHANGED', ''),
+    N('gallery', 'container', 20, 380, 190, 62, 'Gallery', ''),
+    N('sWarm', 'stream', 235, 320, 180, 42, 'SERAPH_THUMBNAIL_WARM', ''),
+    N('sUns', 'stream', 235, 440, 180, 42, '…WARM_UNSUPPORTED', ''),
+    N('req', 'comp', 470, 60, 210, 56, 'Request handler', 'seraph.thumbnail.request'),
+    N('inval', 'comp', 470, 185, 210, 56, 'Invalidation consumer', 'durable'),
+    N('warm', 'comp', 470, 320, 210, 56, 'Warm consumer', 'durable, own budget'),
+    N('gen', 'comp', 710, 125, 190, 56, 'Generator', 'decode, resize, JPEG'),
+    N('art', 'comp', 710, 320, 190, 56, 'Album art', 'embedded / folder cover'),
+    N('fp', 'container', 970, 60, 160, 66, 'File Providers', 'sources, thumb store'),
+    N('audio', 'container', 970, 320, 160, 56, 'Audio Metadata', ''),
+  ],
+  edges: [
+    E('callers', 'req', ''),
+    E('req', 'gen', ''), E('warm', 'gen', ''),
+    E('gen', 'fp', 'Read source, write thumb', { lp: [905, 46] }),
+    E('gen', 'art', 'Audio files'),
+    E('art', 'audio', 'picture'),
+    E('inval', 'fp', 'Delete stale', { pts: [[680, 225], [1050, 225], [1050, 126]], lp: [940, 225] }),
+    E('fi', 'sChg', '', { a: true }), E('sChg', 'inval', '', { a: true }),
+    E('gallery', 'sWarm', '', { a: true }), E('sWarm', 'warm', '', { a: true }),
+    E('warm', 'sUns', '', { a: true }), E('sUns', 'gallery', '', { a: true }),
+  ],
+});
+
+/* ---------- Audio Metadata ---------- */
+render('d-audio', {
+  w: 960, h: 290,
+  bounds: [B(250, 20, 450, 250, 'Audio Metadata [container]')],
+  nodes: [
+    N('callers', 'container', 20, 60, 190, 72, 'Callers', 'Gateway, Music, Thumbnailer'),
+    N('resp', 'comp', 280, 66, 190, 56, 'Responder', 'seraph.audio.tags, .picture'),
+    N('reader', 'comp', 280, 190, 190, 56, 'Tag reader', 'TagLib via cgo'),
+    N('opener', 'comp', 500, 190, 175, 56, 'Provider opener', 'seekable stream'),
+    N('fp', 'container', 770, 190, 170, 56, 'File Providers', ''),
+  ],
+  edges: [
+    E('callers', 'resp', 'Request'),
+    E('resp', 'reader', ''), E('reader', 'opener', ''),
+    E('opener', 'fp', 'Read, seek'),
+  ],
+});
+
+/* ---------- Gallery ---------- */
+render('d-gallery', {
+  w: 1200, h: 630,
+  bounds: [B(260, 22, 680, 478, 'Gallery [container]'), B(275, 46, 650, 96, 'Request handlers (core NATS, queue groups)', true)],
+  nodes: [
+    N('gw', 'container', 20, 66, 190, 62, 'API Gateway', ''),
+    N('fi', 'container', 20, 230, 190, 62, 'File Indexer', ''),
+    N('spaces', 'container', 20, 400, 190, 62, 'Spaces', ''),
+    N('crud', 'comp', 290, 70, 190, 56, 'Source folder CRUD', 'sourcefolder.crud'),
+    N('query', 'comp', 510, 70, 190, 56, 'List & delta queries', 'gallery.list, .delta'),
+    N('ai', 'comp', 730, 70, 190, 56, 'AI front', 'search, people, faces'),
+    N('ingest', 'comp', 290, 200, 190, 56, 'Ingest consumer', 'durable'),
+    N('meta', 'comp', 510, 200, 190, 56, 'Metadata extractor', 'EXIF, capture date, Place'),
+    N('backfill', 'comp', 290, 300, 190, 56, 'Backfill', 'from the File Index'),
+    N('sweep', 'comp', 510, 300, 190, 56, 'Sweeps & replays', 'metadata version, AI replay'),
+    N('rescan', 'comp', 730, 300, 190, 56, 'Rescan', 'provider walk'),
+    N('spch', 'comp', 290, 410, 190, 56, 'Spaces-changed consumer', 'durable'),
+    N('warm', 'comp', 510, 410, 190, 56, 'Warm dispatcher', 'thumbnails, photo changed'),
+    N('gai', 'container', 1000, 66, 180, 62, 'Gallery AI', ''),
+    N('fp', 'container', 1000, 250, 180, 62, 'File Providers', ''),
+    N('thumb', 'container', 1000, 410, 180, 62, 'Thumbnailer', ''),
+    N('mongo', 'db', 500, 540, 210, 76, 'MongoDB', 'seraph-gallery'),
+  ],
+  edges: [
+    E('gw', null, 'Requests', { pts: [[210, 97], [275, 97]], lp: [242, 86] }),
+    E('ai', 'gai', 'gallery.ai.*', { lp: [960, 56] }),
+    E('fi', 'ingest', 'file changed', { a: true }),
+    E('backfill', 'fi', 'fileindex.list'),
+    E('ingest', 'meta', ''),
+    E('meta', 'fp', 'Read bytes'),
+    E('rescan', 'fp', 'Walk'),
+    E('sweep', 'meta', 'Re-extract'),
+    E('ingest', 'warm', '', { pts: [[480, 240], [495, 240], [495, 438], [510, 438]] }),
+    E('spaces', 'spch', 'space changed', { a: true }),
+    E('warm', 'thumb', 'thumbnail warm', { a: true, pts: [[700, 426], [1000, 426]], lp: [850, 418] }),
+    E('thumb', 'warm', 'unsupported', { a: true, pts: [[1000, 456], [700, 456]], lp: [850, 466] }),
+    E('warm', 'gai', 'photo changed', { a: true, pts: [[700, 416], [965, 416], [965, 112], [1000, 112]], lp: [965, 190] }),
+    E(null, 'mongo', 'Read model (all components)', { pts: [[605, 500], [605, 540]], lp: [605, 520] }),
+  ],
+});
+
+/* ---------- Gallery AI ---------- */
+render('d-gai', {
+  w: 1080, h: 460,
+  bounds: [B(255, 20, 510, 420, 'Gallery AI [container]')],
+  nodes: [
+    N('gallery', 'container', 20, 150, 180, 70, 'Gallery', 'user-scoped front'),
+    N('api', 'comp', 285, 60, 210, 56, 'AI API', 'seraph.gallery.ai.*'),
+    N('cons', 'comp', 285, 200, 210, 56, 'Photo consumer', 'durable, retry / permanent'),
+    N('cluster', 'comp', 285, 340, 210, 56, 'Face clustering', 'periodic, advisory lock'),
+    N('thumbs', 'comp', 530, 60, 210, 56, 'Thumbnail source', '512 px'),
+    N('ml', 'comp', 530, 200, 210, 56, 'ML client', 'POST /predict'),
+    N('tags', 'comp', 530, 340, 210, 56, 'Tagger', 'zero-shot CLIP'),
+    N('thumb', 'container', 850, 60, 200, 56, 'Thumbnailer', ''),
+    N('immich', 'container', 850, 200, 200, 56, 'Immich ML', 'CLIP, faces'),
+    N('pg', 'db', 850, 330, 200, 76, 'PostgreSQL', 'gallery_ai, pgvector'),
+  ],
+  edges: [
+    E('gallery', 'api', 'Queries'),
+    E('gallery', 'cons', 'photo changed', { a: true }),
+    E('cons', 'thumbs', ''), E('cons', 'ml', ''),
+    E('thumbs', 'thumb', 'thumbnail.request'),
+    E('ml', 'immich', 'HTTP'),
+    E('tags', 'ml', 'Tag prompts'),
+    E(null, 'pg', 'Embeddings, faces,\npeople, tags', { pts: [[765, 368], [850, 368]], lp: [808, 426] }),
+  ],
+});
+
+/* ---------- Music ---------- */
+render('d-music', {
+  w: 1200, h: 740,
+  bounds: [B(260, 22, 680, 588, 'Music [container]'), B(275, 46, 650, 96, 'Request handlers (core NATS, queue groups)', true)],
+  nodes: [
+    N('gw', 'container', 20, 66, 190, 62, 'API Gateway', ''),
+    N('spaces', 'container', 20, 222, 190, 62, 'Spaces', ''),
+    N('fi', 'container', 20, 430, 190, 62, 'File Indexer', ''),
+    N('crud', 'comp', 290, 70, 190, 56, 'Folder CRUD', 'music.folder.crud'),
+    N('disp', 'comp', 510, 70, 190, 56, 'Subsonic dispatcher', 'music.subsonic'),
+    N('resolve', 'comp', 730, 70, 190, 56, 'Media resolver', 'music.resolve'),
+    N('access', 'comp', 290, 180, 190, 56, 'Access control', 'folders via Spaces'),
+    N('methods', 'comp', 510, 180, 190, 56, 'Subsonic methods', 'library, playlists, stars…'),
+    N('spch', 'comp', 290, 290, 190, 56, 'Spaces-changed consumer', 'durable'),
+    N('ingest', 'comp', 290, 400, 190, 56, 'Ingest consumer', 'identity, views'),
+    N('tags', 'comp', 510, 400, 190, 56, 'Tag reader client', 'versioned tags'),
+    N('backfill', 'comp', 290, 510, 190, 56, 'Backfill', 'from the File Index'),
+    N('sweep', 'comp', 510, 510, 190, 56, 'Tag sweep', 'slow re-tag'),
+    N('rescan', 'comp', 730, 510, 190, 56, 'Rescan', 'provider walk'),
+    N('audio', 'container', 1000, 397, 180, 62, 'Audio Metadata', ''),
+    N('fp', 'container', 1000, 507, 180, 62, 'File Providers', ''),
+    N('mongo', 'db', 500, 650, 210, 76, 'MongoDB', 'seraph-music'),
+  ],
+  edges: [
+    E('gw', null, 'Requests', { pts: [[210, 97], [275, 97]], lp: [242, 86] }),
+    E('disp', 'methods', ''),
+    E('methods', 'access', ''),
+    E('crud', 'access', ''),
+    E('access', 'spaces', 'Resolve folders'),
+    E('spaces', 'spch', 'space changed', { a: true }),
+    E('fi', 'ingest', 'file changed', { a: true }),
+    E('backfill', 'fi', 'fileindex.list'),
+    E('ingest', 'tags', ''),
+    E('resolve', 'access', '', { pts: [[825, 126], [825, 156], [460, 156], [460, 180]] }),
+    E('sweep', 'tags', ''),
+    E('tags', 'audio', 'seraph.audio.tags'),
+    E('rescan', 'fp', 'Walk'),
+    E(null, 'mongo', 'Read model (all components)', { pts: [[605, 610], [605, 650]], lp: [605, 630] }),
+  ],
+});
+
+/* ---------- Jobs ---------- */
+render('d-jobs', {
+  w: 920, h: 260,
+  bounds: [B(260, 20, 320, 140, 'Jobs [container]')],
+  nodes: [
+    N('prod', 'container', 20, 56, 160, 72, 'Producing services', 'messaging.Job,\nAgents'),
+    N('cons', 'comp', 290, 62, 260, 60, 'Job event consumer', 'durable SERAPH_JOBS'),
+    N('kv', 'bus', 660, 62, 230, 60, 'KV SERAPH_JOBS', 'latest per key, 14-day TTL'),
+    N('gw', 'container', 680, 180, 190, 62, 'API Gateway', 'GET /api/jobs'),
+  ],
+  edges: [
+    E('prod', 'cons', 'seraph.jobs.<key>', { a: true }),
+    E('cons', 'kv', 'Put'),
+    E('gw', 'kv', 'Reads'),
+  ],
+});
+
+/* ---------- Log Viewer ---------- */
+render('d-logv', {
+  w: 860, h: 200,
+  bounds: [B(270, 20, 300, 140, 'Log Viewer [container]')],
+  nodes: [
+    N('prod', 'container', 20, 56, 190, 70, 'All Go services', 'slog NATS handler'),
+    N('sub', 'comp', 300, 60, 240, 62, 'Log subscriber & printer', 'seraph.log, colour output'),
+    N('dev', 'person', 650, 30, 180, 100, 'Developer', 'terminal'),
+  ],
+  edges: [
+    E('prod', 'sub', 'seraph.log'),
+    E('sub', 'dev', 'Prints'),
+  ],
+});
+
+/* ---------- Agents ---------- */
+render('d-agents', {
+  w: 1180, h: 580,
+  bounds: [B(260, 22, 660, 530, 'Agents API [container]')],
+  nodes: [
+    N('gw', 'container', 20, 66, 190, 62, 'API Gateway', 'X-Seraph-User'),
+    N('api', 'comp', 285, 70, 180, 56, 'HTTP API', 'FastAPI, SSE'),
+    N('turns', 'comp', 285, 180, 180, 56, 'Turn runner', 'events, persistence'),
+    N('factory', 'comp', 505, 180, 180, 56, 'Agent factory', 'Pydantic AI'),
+    N('sessions', 'comp', 285, 290, 180, 56, 'Session service', 'sessions, history'),
+    N('tools', 'comp', 505, 290, 180, 56, 'Tools', 'search, list, stat, read'),
+    N('clients', 'comp', 725, 290, 180, 56, 'NATS clients', 'search, spaces, files'),
+    N('retr', 'comp', 505, 400, 180, 56, 'Knowledge retrieval', 'pgvector, space filter'),
+    N('ingest', 'comp', 725, 400, 180, 56, 'Ingestion consumer', 'chunk, embed'),
+    N('llm', 'ext', 980, 66, 180, 62, 'LLM provider', 'OpenAI-compatible'),
+    N('spaces', 'container', 980, 196, 180, 52, 'Spaces', ''),
+    N('fp', 'container', 980, 268, 180, 52, 'File Providers', ''),
+    N('fi', 'container', 980, 340, 180, 52, 'File Indexer', 'search, file changed'),
+    N('pg', 'db', 980, 460, 180, 76, 'PostgreSQL', 'ai, pgvector'),
+  ],
+  edges: [
+    E('gw', 'api', 'HTTP'),
+    E('api', 'turns', 'Starts turn'),
+    E('api', 'sessions', '', { pts: [[285, 110], [272, 110], [272, 318], [285, 318]] }),
+    E('turns', 'factory', ''),
+    E('factory', 'tools', 'Calls'),
+    E('tools', 'retr', ''), E('tools', 'clients', ''),
+    E('clients', 'spaces', ''), E('clients', 'fp', ''), E('clients', 'fi', ''),
+    E('fi', 'ingest', 'file changed', { a: true, pts: [[1070, 392], [1070, 428], [905, 428]], lp: [1000, 428] }),
+    E('ingest', 'clients', 'Fetch'),
+    E(null, 'llm', 'Chat,\nembeddings', { pts: [[920, 97], [980, 97]], lp: [950, 76] }),
+    E(null, 'pg', 'Sessions,\nchunks', { pts: [[920, 498], [980, 498]], lp: [950, 476] }),
+  ],
+});
+
+/* ---------- Flutter app ---------- */
+render('d-app', {
+  w: 1180, h: 660,
+  bounds: [B(225, 20, 690, 620, 'Seraph app [container: Flutter]'), B(245, 44, 650, 216, 'Feature modules (GetX views + controllers + services)', true)],
+  nodes: [
+    N('user', 'person', 20, 90, 170, 95, 'Household member', 'Person'),
+    N('f1', 'comp', 260, 70, 195, 52, 'Files & viewer', 'WebDAV, download'),
+    N('f2', 'comp', 472, 70, 195, 52, 'Shares, Search', ''),
+    N('f3', 'comp', 684, 70, 195, 52, 'Chat', 'SSE, Markdown'),
+    N('f4', 'comp', 260, 132, 195, 52, 'Gallery UI', 'timeline, people, search'),
+    N('f5', 'comp', 472, 132, 195, 52, 'Music', 'Subsonic client, API keys'),
+    N('f6', 'comp', 684, 132, 195, 52, 'Spaces admin, Jobs', ''),
+    N('f7', 'comp', 472, 194, 195, 52, 'Settings', 'server URL'),
+    N('player', 'comp', 260, 300, 195, 56, 'Media player', 'audio_service, media_kit'),
+    N('mirror', 'comp', 472, 300, 195, 56, 'Gallery mirror', 'drift / SQLite'),
+    N('http', 'comp', 684, 300, 195, 56, 'HTTP / WebDAV clients', 'Dio, http, webdav_client'),
+    N('login', 'comp', 684, 420, 195, 56, 'Login & session', 'OIDC, token refresh'),
+    N('sync', 'comp', 260, 430, 195, 56, 'Upload & backup', 'scan, schedule, headless'),
+    N('plugin', 'comp', 260, 555, 195, 56, 'Local media plugin', 'Kotlin, MediaStore'),
+    N('gw', 'container', 970, 297, 190, 62, 'API Gateway', 'HTTPS'),
+    N('idp', 'ext', 970, 417, 190, 62, 'Identity provider', 'OIDC'),
+    N('device', 'ext', 970, 552, 190, 62, 'Android device', 'MediaStore, storage'),
+  ],
+  edges: [
+    E('user', null, 'Uses', { pts: [[190, 150], [245, 150]], lp: [218, 140] }),
+    E(null, 'player', '', { pts: [[357, 260], [357, 300]] }),
+    E(null, 'mirror', '', { pts: [[570, 260], [570, 300]] }),
+    E(null, 'http', 'API calls', { pts: [[782, 260], [782, 300]], lp: [820, 282] }),
+    E('mirror', 'http', ''),
+    E('player', 'http', 'Authenticated streams', { pts: [[357, 356], [357, 380], [730, 380], [730, 356]], lp: [545, 380] }),
+    E('login', 'http', 'Bearer token'),
+    E('sync', 'mirror', 'Queues uploads'),
+    E('sync', 'plugin', 'Scan'),
+    E('plugin', 'device', 'Platform channel'),
+    E('http', 'gw', ''),
+    E('login', 'idp', ''),
+  ],
+});
+
+/* ---------- Angular web app ---------- */
+render('d-web', {
+  w: 900, h: 270,
+  bounds: [B(240, 20, 360, 230, 'Web app [container: Angular 18]')],
+  nodes: [
+    N('user', 'person', 20, 40, 170, 95, 'Household member', 'Person'),
+    N('app', 'comp', 280, 60, 280, 56, 'AppComponent', 'app-password form'),
+    N('svc', 'comp', 280, 170, 280, 56, 'PasswordService', 'HttpClient'),
+    N('gw', 'container', 690, 110, 190, 66, 'API Gateway', '/auth/password'),
+  ],
+  edges: [
+    E('user', 'app', 'Sets password'),
+    E('app', 'svc', 'Nonce, revoke'),
+    E('app', 'gw', 'POST form,\nOIDC consent'),
+    E('svc', 'gw', 'GET, DELETE'),
+  ],
+});
+</script>
+</body>
+</html>
