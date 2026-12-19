@@ -126,6 +126,7 @@ type Response struct {
 	Directory             *Directory             `xml:"directory"             json:"directory,omitempty"`
 	RandomTracks          *RandomTracks          `xml:"randomSongs"           json:"randomSongs,omitempty"`
 	TracksByGenre         *TracksByGenre         `xml:"songsByGenre"          json:"songsByGenre,omitempty"`
+	SongsByPath           *SongsByPath           `xml:"songsByPath"           json:"songsByPath,omitempty"`
 	MusicFolders          *MusicFolders          `xml:"musicFolders"          json:"musicFolders,omitempty"`
 	ScanStatus            *ScanStatus            `xml:"scanStatus"            json:"scanStatus,omitempty"`
 	Licence               *Licence               `xml:"license"               json:"license,omitempty"`
@@ -279,6 +280,14 @@ type RandomTracks struct {
 }
 
 type TracksByGenre struct {
+	List []*TrackChild `xml:"song" json:"song"`
+}
+
+// SongsByPath is the payload of the Seraph extension method
+// getSongsByPath (contracts/subsonic-get-songs-by-path.md): one entry per
+// distinct requested path that is a visible song; entries the caller may not
+// see are simply absent.
+type SongsByPath struct {
 	List []*TrackChild `xml:"song" json:"song"`
 }
 
