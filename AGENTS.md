@@ -325,7 +325,9 @@ Pydantic AI patterns:
 - Message history is stored in `chat_sessions.agent_state` as `ModelMessagesTypeAdapter` JSON. Each turn's
   assistant message id is the Pydantic AI `run_id`, which links history to `ChatTurnState` and
   `ChatTurnSource` rows. Unreadable (legacy) history loads as `None` instead of failing.
-- Test agents with `pydantic_ai.models.function.FunctionModel` (or `agent.override(model=...)`), not by
+- Async tests need the explicit `@pytest.mark.asyncio` marker (pytest-asyncio runs in strict mode; an
+  unmarked `async def test_*` silently does not run). Test agents with
+  `pydantic_ai.models.function.FunctionModel` (or `agent.override(model=...)`), not by
   stubbing framework classes. `tests/conftest.py` provides a SQLite `session_factory`, `make_factory` and an
   `app`/`client` with dependencies overridden (no lifespan, so no Postgres/NATS); doubles live in
   `tests/support.py`. Do not monkeypatch private functions.
