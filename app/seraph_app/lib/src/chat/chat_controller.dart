@@ -304,20 +304,20 @@ class ChatController extends GetxController {
     }
   }
 
-  List<ChatCitation> _extractStreamCitations(dynamic rawCitations, List<ChatCitation> fallback) {
+  List<ChatLink> _extractStreamCitations(dynamic rawCitations, List<ChatLink> fallback) {
     if (rawCitations is! List<dynamic>) {
       return fallback;
     }
 
     return rawCitations
         .map(_extractCitation)
-        .whereType<ChatCitation>()
+        .whereType<ChatLink>()
         .toList();
   }
 
-  ChatCitation? _extractCitation(dynamic citation) {
+  ChatLink? _extractCitation(dynamic citation) {
     if (citation is String && citation.isNotEmpty) {
-      return ChatCitation.fromJson(citation);
+      return ChatLink.fromJson(citation);
     }
 
     if (citation is Map<dynamic, dynamic>) {
@@ -325,7 +325,7 @@ class ChatController extends GetxController {
         (key, value) => MapEntry(key.toString(), value),
       );
       try {
-        return ChatCitation.fromJson(normalized);
+        return ChatLink.fromJson(normalized);
       } on FormatException {
         return null;
       }

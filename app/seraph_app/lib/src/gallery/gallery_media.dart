@@ -19,7 +19,7 @@ library;
 /// The image file extensions the gallery shows as photos - the ONE list, the
 /// single source of truth for "is this path a photo the gallery shows".
 /// Code that classifies a path (chat photo citations, see
-/// [isGalleryPhotoPath] and `ChatCitation.isPhoto`) references this instead
+/// [isGalleryPhotoPath] and `ChatLink.isPhoto`) references this instead
 /// of copying the list.
 const Set<String> galleryPhotoExtensions = {
   '.jpg',

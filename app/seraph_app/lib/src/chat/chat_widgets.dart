@@ -404,7 +404,7 @@ class ChatMessageCard extends StatelessWidget {
                               if (citation.isPhoto && citation.isNavigable) {
                                 openChatPhoto(message.citations, index);
                               } else if (citation.isNavigable) {
-                                openChatCitation(citation);
+                                openChatLink(citation);
                               }
                             },
                           ),
@@ -433,7 +433,7 @@ class ChatPhotoCitationStrip extends StatelessWidget {
     required this.onOpen,
   });
 
-  final List<ChatCitation> citations;
+  final List<ChatLink> citations;
 
   /// Positions in [citations] of the photo citations to show - already
   /// capped at 50 by the caller.
@@ -472,7 +472,7 @@ class ChatPhotoThumbnail extends StatefulWidget {
     required this.onTap,
   });
 
-  final ChatCitation citation;
+  final ChatLink citation;
   final VoidCallback onTap;
 
   @override

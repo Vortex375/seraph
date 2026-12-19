@@ -1,47 +1,115 @@
+import 'package:seraph_app/src/file_browser/file_browser_view.dart';
+import 'package:seraph_app/src/file_viewer/file_viewer_view.dart';
 import 'package:seraph_app/src/gallery/gallery_media.dart';
+import 'package:seraph_app/src/music/music_routes.dart';
 
 enum ChatSessionStatus { running, finished }
 
 enum ChatMessageStatus { pending, failed, finished, running }
 
-class ChatCitation {
-  const ChatCitation({
+/// A link an agent's answer carries to the thing it mentions (data-model.md
+/// "Chat citation / link"): `{provider_id, path, label, kind, target_id,
+/// context_id, ref}`. Every key the feature added may be missing (legacy
+/// rows); a link without a `kind` is a file link and behaves exactly as the
+/// old `ChatCitation` did (FR-011).
+class ChatLink {
+  const ChatLink({
     this.providerId,
-    required this.path,
+    this.path = '',
     required this.label,
+    this.kind,
+    this.targetId,
+    this.contextId,
+    this.ref,
   });
 
   final String? providerId;
   final String path;
   final String label;
 
-  bool get isNavigable => providerId != null && providerId!.isNotEmpty;
+  /// Raw `kind` as the server sent it: `file`, `folder`, `album`, `track` or
+  /// `playlist`; null on legacy rows.
+  final String? kind;
 
-  /// True when this citation points at a photo the gallery shows: the path
+  /// The linked item's id (album/track/playlist); null for file links.
+  final String? targetId;
+
+  /// A track's containing album id; null otherwise.
+  final String? contextId;
+
+  /// The inline-reference token (`[label](ref:L2)`) this link answers to.
+  final String? ref;
+
+  /// The link's kind, normalized: anything missing or unrecognized is a
+  /// `file` link, the legacy default.
+  String get kindName => normalizeKind(kind);
+
+  /// Normalizes a raw `kind` value; missing or unknown kinds are `file`.
+  static String normalizeKind(String? kind) {
+    switch (kind?.toLowerCase()) {
+      case 'folder':
+        return 'folder';
+      case 'album':
+        return 'album';
+      case 'track':
+        return 'track';
+      case 'playlist':
+        return 'playlist';
+      default:
+        return 'file';
+    }
+  }
+
+  static bool _present(String? value) => value != null && value.isNotEmpty;
+
+  /// Whether tapping this link can open anything. File links navigate with a
+  /// Space (the legacy rule); music links navigate with the ids their kind
+  /// needs.
+  bool get isNavigable {
+    switch (kindName) {
+      case 'album':
+      case 'playlist':
+        return _present(targetId);
+      case 'track':
+        return _present(targetId) && _present(contextId);
+      default:
+        return _present(providerId);
+    }
+  }
+
+  /// True when this link points at a photo the gallery shows: the path
   /// extension is one of [galleryPhotoExtensions] - the gallery's own list,
   /// reused through [isGalleryPhotoPath] rather than copied here.
   bool get isPhoto => isGalleryPhotoPath(path);
 
-  factory ChatCitation.fromJson(dynamic json) {
+  factory ChatLink.fromJson(dynamic json) {
     if (json is String) {
-      return ChatCitation(providerId: null, path: json, label: json);
+      return ChatLink(providerId: null, path: json, label: json);
     }
 
     if (json is! Map) {
-      throw FormatException('Unknown chat citation payload: $json');
+      throw FormatException('Unknown chat link payload: $json');
     }
 
-    final parsed = json.cast();
-    final path = parsed['path'] as String?;
-    if (path == null || path.isEmpty) {
-      throw const FormatException('Chat citation path is required');
+    final parsed = json.cast<String, dynamic>();
+    final path = parsed['path'] as String? ?? '';
+    // Music links carry ids, not paths; file and folder links keep the
+    // legacy requirement of a path.
+    final linkKind = normalizeKind(parsed['kind'] as String?);
+    if ((linkKind == 'file' || linkKind == 'folder') && path.isEmpty) {
+      throw const FormatException('Chat link path is required');
     }
 
-    final providerId = json['provider_id'] as String?;
-    return ChatCitation(
-      providerId: providerId == null || providerId.isEmpty ? null : providerId,
+    final providerId = parsed['provider_id'] as String?;
+    return ChatLink(
+      providerId:
+          providerId == null || providerId.isEmpty ? null : providerId,
       path: path,
-      label: (json['label'] as String?) ?? path,
+      label: (parsed['label'] as String?) ?? path,
+      kind: parsed['kind'] as String?,
+      targetId: parsed['target_id'] as String?,
+      contextId: parsed['context_id'] as String?,
+      ref: parsed['ref'] as String?,
     );
   }
 
@@ -52,6 +120,36 @@ class ChatCitation {
       return normalizedPath;
     }
     return '$providerId$normalizedPath';
+  }
+
+  /// The route this link opens (data-model.md "Chat citation / link"), with
+  /// the path URL-encoded (`Uri.encodeQueryComponent`) so names with spaces,
+  /// `#`, `?`, `%` or non-Latin letters survive the trip:
+  ///
+  /// - `file` (or missing): the file viewer, `/view?path=<space>/<path>`
+  /// - `folder`: the file browser, `/files?path=/<space>/<path>`
+  /// - `album`: `/music/album?id=<target_id>`
+  /// - `track`: `/music/album?id=<context_id>&track=<target_id>`
+  /// - `playlist`: `/music/playlist?id=<target_id>`
+  String get destination {
+    switch (kindName) {
+      case 'folder':
+        return '${FileBrowserView.routeName}'
+            '?path=${Uri.encodeQueryComponent('/$viewerPath')}';
+      case 'album':
+        return '$kMusicAlbumRouteName'
+            '?id=${Uri.encodeQueryComponent(targetId ?? '')}';
+      case 'track':
+        return '$kMusicAlbumRouteName'
+            '?id=${Uri.encodeQueryComponent(contextId ?? '')}'
+            '&track=${Uri.encodeQueryComponent(targetId ?? '')}';
+      case 'playlist':
+        return '$kMusicPlaylistRouteName'
+            '?id=${Uri.encodeQueryComponent(targetId ?? '')}';
+      default:
+        return '${FileViewerView.routeName}'
+            '?path=${Uri.encodeQueryComponent(viewerPath)}';
+    }
   }
 }
 
@@ -120,7 +218,7 @@ class ChatMessage {
   final String role;
   final String content;
   final DateTime createdAt;
-  final List<ChatCitation> citations;
+  final List<ChatLink> citations;
   final ChatMessageStatus status;
   final String? error;
 
@@ -129,7 +227,7 @@ class ChatMessage {
     String? role,
     String? content,
     DateTime? createdAt,
-    List<ChatCitation>? citations,
+    List<ChatLink>? citations,
     ChatMessageStatus? status,
     String? error,
   }) {
@@ -169,7 +267,7 @@ class ChatMessage {
       content: parsed['content'] as String,
       createdAt: DateTime.parse(parsed['created_at'] as String),
       citations: ((parsed['citations'] as List?) ?? const [])
-          .map(ChatCitation.fromJson)
+          .map(ChatLink.fromJson)
           .toList(),
       status: _parseStatus(parsed['status'] as String?),
       error: parsed['error'] as String?,

@@ -146,7 +146,7 @@ void main() {
     late GalleryMirror mirror;
     late GalleryGridController controller;
 
-    ChatMessage photoMessage(List<ChatCitation> citations) => ChatMessage(
+    ChatMessage photoMessage(List<ChatLink> citations) => ChatMessage(
           id: 'msg-photos',
           role: 'assistant',
           content: 'Here are the photos.',
@@ -154,8 +154,8 @@ void main() {
           citations: citations,
         );
 
-    ChatCitation photo(String path, {String providerId = 'space-a'}) =>
-        ChatCitation(
+    ChatLink photo(String path, {String providerId = 'space-a'}) =>
+        ChatLink(
           providerId: providerId,
           path: path,
           label: path,
@@ -248,7 +248,7 @@ void main() {
 
       final message = photoMessage([
         photo('/Photos/photo-0.jpg'),
-        const ChatCitation(path: 'RFC-101', label: 'RFC-101'),
+        const ChatLink(path: 'RFC-101', label: 'RFC-101'),
         photo('/Photos/photo-1.jpg'),
       ]);
 
@@ -343,7 +343,7 @@ void main() {
       await setUpGallery();
 
       final message = photoMessage(const [
-        ChatCitation(path: 'RFC-101', label: 'RFC-101'),
+        ChatLink(path: 'RFC-101', label: 'RFC-101'),
       ]);
 
       await tester.pumpWidget(wrap(message));
