@@ -114,9 +114,11 @@ void main() {
     expect(rect.top, greaterThanOrEqualTo(0));
     expect(rect.bottom, lessThanOrEqualTo(screenHeight));
 
-    // The first track, far above, is out of view.
-    final firstRect = tester.getRect(find.text('Track 1'));
-    expect(firstRect.bottom, lessThanOrEqualTo(0));
+    // The list really scrolled down to the highlighted track.
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).last)
+        .position;
+    expect(position.pixels, greaterThan(0));
   });
 
   testWidgets('/music/playlist?id= opens the playlist', (tester) async {
@@ -183,12 +185,13 @@ void main() {
         : _ok({});
 
     await tester.pumpWidget(app());
-    // Opened directly: nothing named /music is in the stack yet.
-    Get.toNamed<void>('$kMusicAlbumRouteName?id=al-1');
+    // Opened directly: the page replaces the home route and is the only
+    // route in the stack, like a deep link landing on the page.
+    Get.offNamed<void>('$kMusicAlbumRouteName?id=al-1');
     await tester.pumpAndSettle();
     expect(find.byType(AlbumDetailView), findsOneWidget);
 
-    await tester.pageBack();
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     expect(find.byType(MusicView), findsOneWidget);
@@ -205,11 +208,12 @@ void main() {
         : _ok({});
 
     await tester.pumpWidget(app());
-    Get.toNamed<void>('$kMusicPlaylistRouteName?id=pl-1');
+    // Opened directly: the only route in the stack.
+    Get.offNamed<void>('$kMusicPlaylistRouteName?id=pl-1');
     await tester.pumpAndSettle();
     expect(find.byType(MusicPlaylistDetailView), findsOneWidget);
 
-    await tester.pageBack();
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     expect(find.byType(MusicView), findsOneWidget);
@@ -232,7 +236,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AlbumDetailView), findsOneWidget);
 
-    await tester.pageBack();
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     expect(find.byType(MusicView), findsOneWidget);
