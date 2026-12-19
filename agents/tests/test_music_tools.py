@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Sequence
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
@@ -72,7 +72,7 @@ def _factory(script: FunctionModel, music: FakeMusicClient, with_files: bool = F
         model=script,
         retrieval_service=StubRetrieval(),
         spaces_client=StubSpaces(),
-        file_access_factory=(lambda: object()) if with_files else None,
+        file_access_factory=cast(Any, lambda: object()) if with_files else None,
         music=music,
     )
 
@@ -302,5 +302,5 @@ async def test_the_tool_list_contains_no_playback_or_edit_tool() -> None:
 
 
 def test_prompt_says_the_agent_cannot_control_playback_and_links_the_item_instead() -> None:
-    assert "You cannot control playback" in DOCUMENT_CHAT_PROMPT
+    assert "you cannot control playback" in DOCUMENT_CHAT_PROMPT
     assert "link the item instead" in DOCUMENT_CHAT_PROMPT

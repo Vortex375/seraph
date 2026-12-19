@@ -21,10 +21,12 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from chat.file_access import AgentFileAccessService
+from chat.music_tools import MUSIC_TOOLS
 from chat.photo_query import PhotoQueryParser, PhotoQueryResolver, PhotoSearchDirectory
 from chat.prompts import DOCUMENT_CHAT_PROMPT, TITLE_PROMPT, current_datetime
 from chat.tools import BASE_TOOLS, FILE_TOOLS, ChatDeps
 from knowledge.seraph_knowledge import Retriever, ScopeProvider, SeraphKnowledgeBase
+from music.client import MusicClient
 
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
@@ -86,6 +88,7 @@ class AgentFactory:
         spaces_client: ScopeProvider,
         file_access_factory: Callable[[], AgentFileAccessService] | None = None,
         gallery: PhotoSearchDirectory | None = None,
+        music: MusicClient | None = None,
     ) -> None:
         self._model = model
         self._retrieval_service = retrieval_service
@@ -94,6 +97,7 @@ class AgentFactory:
         # so every turn gets a fresh one (its cache must not outlive the turn).
         self._file_access_factory = file_access_factory
         self._gallery = gallery
+        self._music = music
         self._title_agent = Agent(model, name="seraph-titles", instructions=TITLE_PROMPT)
         # Built once, like the title agent; None when no gallery client is configured.
         self._photo_query_parser: PhotoQueryParser | None = None
@@ -116,7 +120,11 @@ class AgentFactory:
             name="seraph-documents",
             instructions=DOCUMENT_CHAT_PROMPT,
             deps_type=ChatDeps,
-            tools=[*BASE_TOOLS, *(FILE_TOOLS if file_access is not None else [])],
+            tools=[
+                *BASE_TOOLS,
+                *(FILE_TOOLS if file_access is not None else []),
+                *(MUSIC_TOOLS if self._music is not None else []),
+            ],
         )
         # Appended to history when it changes, so the time stays current without invalidating the cached prefix.
         agent.instructions(name="current_datetime", on_change="append")(current_datetime)
@@ -126,6 +134,7 @@ class AgentFactory:
             knowledge=knowledge,
             file_access=file_access,
             gallery=self._gallery,
+            music=self._music,
             utc_offset=_server_utc_offset(),
         )
         return ChatAgent(agent=agent, deps=deps, history=history)

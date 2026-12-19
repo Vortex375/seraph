@@ -14,6 +14,7 @@ from chat.gallery_client import GalleryAiUnavailable
 from chat.links import AgentLink, LinkCollector
 from chat.photo_query import PhotoQueryDraft, PhotoQueryResolver, PhotoSearchDirectory
 from knowledge.seraph_knowledge import SeraphKnowledgeBase, SeraphKnowledgeDocument
+from music.client import MusicClient
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ class ChatDeps:
     knowledge: SeraphKnowledgeBase
     file_access: AgentFileAccessService | None = None
     gallery: PhotoSearchDirectory | None = None
+    music: MusicClient | None = None
     utc_offset: int = 0
     links: LinkCollector = field(default_factory=LinkCollector)
 
@@ -42,6 +44,11 @@ class ChatDeps:
         if self.gallery is None:
             raise RuntimeError("photo search is not configured")
         return self.gallery
+
+    def music_library(self) -> MusicClient:
+        if self.music is None:
+            raise RuntimeError("music tools are not configured")
+        return self.music
 
 
 def _hit_value(hit: Any, name: str) -> Any:

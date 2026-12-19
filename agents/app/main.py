@@ -24,6 +24,7 @@ from documents.models import Base
 from fileprovider.client import FileProviderClient
 from fileprovider.nats_client import connect_nats_from_env
 from ingestion.file_changed_consumer import create_ingestion_service
+from music.client import MusicClient
 from retrieval.repository import PgVectorRetrievalRepository, RetrievalResult
 from retrieval.service import RetrievalService
 from spaces.access import SpaceScope
@@ -88,6 +89,7 @@ def build_agent_factory(settings: Settings, nc: NatsClient) -> AgentFactory:
         spaces_client=spaces,
         file_access_factory=new_file_access,
         gallery=GalleryClient(nc),
+        music=MusicClient(nc),
     )
 
 
