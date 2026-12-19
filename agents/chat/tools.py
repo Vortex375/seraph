@@ -272,7 +272,7 @@ async def search_photos(
 
     Args:
         text: Visual description in English; no person names, place names or dates.
-        people: Person names; every named person must appear in the photo.
+        people: Person names; every named person must appear; a name matching several Persons searches all of them and lists them in "ambiguous".
         place: Place name, like "Lisbon" or "Paris, France".
         captured_from: First capture day, YYYY-MM-DD, inclusive.
         captured_to: Last capture day, YYYY-MM-DD, inclusive.
@@ -319,6 +319,10 @@ async def search_photos(
             {"provider_id": hit.provider_id, "path": hit.path, "ref": ref} for hit, ref in zip(shown, refs)
         ],
         "unresolved": resolved.unresolved.model_dump(),
+        "ambiguous": [
+            {"name": entry.name, "matched": [person.name for person in entry.persons]}
+            for entry in resolved.ambiguous
+        ],
     }
 
 
