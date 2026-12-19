@@ -533,7 +533,10 @@ void main() {
       tester,
     ) async {
       final client = _FakeSubsonicClient((method, params) {
-        throw const SubsonicException(70, "Couldn't find album");
+        // Not code 70: that one is the deep link's "No longer available"
+        // state (see test/music/music_routes_test.dart); any other failure
+        // keeps the server message plus retry.
+        throw const SubsonicException(2, "Couldn't find album");
       });
 
       await tester.pumpWidget(

@@ -11,6 +11,10 @@ const subsonicApiVersion = '1.16.1';
 /// The client name recorded by the server for now playing / play queue.
 const subsonicClientName = 'seraph-app';
 
+/// The Subsonic error code for "the requested data was not found": the id
+/// a deep link points at no longer exists (contract: "No longer available").
+const subsonicDataNotFoundCode = 70;
+
 /// A `status: failed` reply from the Subsonic API.
 ///
 /// The server always answers with HTTP 200 (see contracts/subsonic-api.md),

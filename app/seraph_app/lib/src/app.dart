@@ -14,6 +14,7 @@ import 'package:seraph_app/src/localization/app_localizations.dart';
 import 'package:seraph_app/src/media_player/audio_player_view.dart';
 import 'package:seraph_app/src/music/api_keys_view.dart';
 import 'package:seraph_app/src/music/music_folders_view.dart';
+import 'package:seraph_app/src/music/music_routes.dart';
 import 'package:seraph_app/src/music/music_view.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 import 'package:seraph_app/src/media_player/history_view.dart';
@@ -40,6 +41,7 @@ List<GetPage<dynamic>> musicPages() => [
         name: kMusicFoldersRouteName,
         page: () => const MusicFoldersView(),
       ),
+      ...musicDeepLinkPages(),
     ];
 
 /// The Widget that configures your application.
