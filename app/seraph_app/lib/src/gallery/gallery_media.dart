@@ -16,6 +16,35 @@
 ///   not what "download the image" means here.)
 library;
 
+/// The image file extensions the gallery shows as photos - the ONE list, the
+/// single source of truth for "is this path a photo the gallery shows".
+/// Code that classifies a path (chat photo citations, see
+/// [isGalleryPhotoPath] and `ChatCitation.isPhoto`) references this instead
+/// of copying the list.
+const Set<String> galleryPhotoExtensions = {
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.heic',
+  '.heif',
+  '.webp',
+  '.gif',
+  '.avif',
+  '.dng',
+};
+
+/// Whether [path] - a Space path like `/Photos/IMG_0001.JPG` - ends in an
+/// extension the gallery shows as a photo. Case-insensitive; a path without
+/// a dot in its last segment is not a photo.
+bool isGalleryPhotoPath(String path) {
+  final name = path.split('/').last;
+  final dot = name.lastIndexOf('.');
+  if (dot < 0 || dot == name.length - 1) {
+    return false;
+  }
+  return galleryPhotoExtensions.contains(name.substring(dot).toLowerCase());
+}
+
 /// Builds the media URLs for one Seraph server.
 class GalleryMediaUrls {
   const GalleryMediaUrls(this.serverUrl);
