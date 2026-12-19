@@ -31,6 +31,33 @@ _MIGRATIONS: list[tuple[str, str]] = [
         ADD COLUMN IF NOT EXISTS system_prompt TEXT;
         """,
     ),
+    (
+        # Agent Link columns and the widened per-message unique constraint (data-model.md "Agent").
+        # Strictly additive: existing rows keep NULLs and read back as file links (FR-011). The old
+        # constraint cannot survive because music links share the empty provider_id and path.
+        "0003_add_chat_turn_source_link_columns",
+        """
+        ALTER TABLE chat_turn_sources ADD COLUMN IF NOT EXISTS kind VARCHAR(16);
+        ALTER TABLE chat_turn_sources ADD COLUMN IF NOT EXISTS target_id VARCHAR(255);
+        ALTER TABLE chat_turn_sources ADD COLUMN IF NOT EXISTS context_id VARCHAR(255);
+        ALTER TABLE chat_turn_sources ADD COLUMN IF NOT EXISTS label TEXT;
+        ALTER TABLE chat_turn_sources ADD COLUMN IF NOT EXISTS ref VARCHAR(16);
+        ALTER TABLE chat_turn_sources DROP CONSTRAINT IF EXISTS uq_chat_turn_sources_message_provider_path;
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conrelid = 'chat_turn_sources'::regclass
+                  AND conname = 'uq_chat_turn_sources_message_link'
+            ) THEN
+                ALTER TABLE chat_turn_sources
+                ADD CONSTRAINT uq_chat_turn_sources_message_link
+                UNIQUE (session_id, assistant_message_id, kind, provider_id, path, target_id);
+            END IF;
+        END
+        $$;
+        """,
+    ),
 ]
 
 
