@@ -60,21 +60,44 @@ class SubsonicClient {
   /// Calls one Subsonic REST method and returns the unwrapped
   /// `subsonic-response` contents.
   ///
+  /// With [post], the parameters travel as a form-encoded request body
+  /// instead of the query string (research.md R3: long parameter lists,
+  /// such as 500 song ids, exceed the query-string limit common reverse
+  /// proxies apply); list values repeat their key once per item, which is
+  /// how the server reads them.
+  ///
   /// Throws [SubsonicException] when the envelope reports
   /// `status: failed`, since the server signals errors in the body while
   /// still answering HTTP 200.
-  Future<Map<String, dynamic>> call(String method,
-      [Map<String, dynamic>? params]) async {
-    final response = await dio.get<dynamic>(
-      '/subsonic/rest/$method',
-      queryParameters: <String, dynamic>{
-        'f': 'json',
-        'v': subsonicApiVersion,
-        'c': subsonicClientName,
-        ...?params,
-      },
-      options: Options(headers: await _getRequestHeaders()),
-    );
+  Future<Map<String, dynamic>> call(
+    String method, {
+    Map<String, dynamic>? params,
+    bool post = false,
+  }) async {
+    final queryParams = <String, dynamic>{
+      'f': 'json',
+      'v': subsonicApiVersion,
+      'c': subsonicClientName,
+    };
+    final Response<dynamic> response;
+    if (post) {
+      response = await dio.post<dynamic>(
+        '/subsonic/rest/$method',
+        data: <String, dynamic>{...queryParams, ...?params},
+        options: Options(
+          headers: {
+            'content-type': Headers.formUrlEncodedContentType,
+            ...await _getRequestHeaders(),
+          },
+        ),
+      );
+    } else {
+      response = await dio.get<dynamic>(
+        '/subsonic/rest/$method',
+        queryParameters: {...queryParams, ...?params},
+        options: Options(headers: await _getRequestHeaders()),
+      );
+    }
 
     Object? data = response.data;
     if (data is String && data.isNotEmpty) {
@@ -111,7 +134,7 @@ class SubsonicClient {
   /// One playlist with its entries (`getPlaylist`); null when the server
   /// sent no `playlist` object.
   Future<Playlist?> getPlaylist(String id) async {
-    final result = await call('getPlaylist', {'id': id});
+    final result = await call('getPlaylist', params: {'id': id});
     return SubsonicEnvelope.fromJson(result).playlist;
   }
 
@@ -121,7 +144,7 @@ class SubsonicClient {
   /// Throws a [StateError] when a successful response carries no `playlist`,
   /// since callers need the new playlist's id to add entries to it.
   Future<Playlist> createPlaylist(String name) async {
-    final result = await call('createPlaylist', {'name': name});
+    final result = await call('createPlaylist', params: {'name': name});
     final playlist = SubsonicEnvelope.fromJson(result).playlist;
     if (playlist == null) {
       throw StateError('createPlaylist returned no playlist');
@@ -131,22 +154,54 @@ class SubsonicClient {
 
   /// Updates a playlist (`updatePlaylist`): appends [songIdsToAdd] and/or
   /// removes the entry at [songIndexToRemove], counted in the list
-  /// `getPlaylist` returned.
+  /// `getPlaylist` returned. Sent as a form-encoded POST so a long
+  /// `songIdToAdd` list stays under the proxy's query-string limit.
   Future<void> updatePlaylist({
     required String id,
     List<String> songIdsToAdd = const [],
     int? songIndexToRemove,
   }) async {
-    await call('updatePlaylist', {
-      'playlistId': id,
-      if (songIdsToAdd.isNotEmpty) 'songIdToAdd': songIdsToAdd,
-      if (songIndexToRemove != null) 'songIndexToRemove': songIndexToRemove,
-    });
+    await call(
+      'updatePlaylist',
+      params: {
+        'playlistId': id,
+        if (songIdsToAdd.isNotEmpty) 'songIdToAdd': songIdsToAdd,
+        if (songIndexToRemove != null) 'songIndexToRemove': songIndexToRemove,
+      },
+      post: true,
+    );
+  }
+
+  /// Resolves Space paths to library song ids (`getSongsByPath`): returns
+  /// a map from each matched path (`<spaceProviderId>/<path in space>`,
+  /// the same string `TrackChild.path` returns) to its song id. Paths that
+  /// are unknown, foreign, tombstoned or outside the caller's folders are
+  /// absent from the map; duplicate requested paths yield one entry.
+  Future<Map<String, String>> getSongsByPath(List<String> paths) async {
+    final result = await call(
+      'getSongsByPath',
+      params: {'path': paths},
+      post: true,
+    );
+    final songsByPath = result['songsByPath'];
+    final songs = songsByPath is Map ? songsByPath['song'] : null;
+    final ids = <String, String>{};
+    if (songs is List) {
+      for (final song in songs) {
+        if (song is! Map) continue;
+        final id = song['id'];
+        final path = song['path'];
+        if (id is String && path is String) {
+          ids[path] = id;
+        }
+      }
+    }
+    return ids;
   }
 
   /// Deletes the playlist [id] (`deletePlaylist`).
   Future<void> deletePlaylist(String id) async {
-    await call('deletePlaylist', {'id': id});
+    await call('deletePlaylist', params: {'id': id});
   }
 
   /// URL of a cover-art image for [id], to be fetched with a header-carrying
