@@ -148,8 +148,8 @@ opens Gallery Mode on that reply's photos; a restricted user never sees another 
 **Independent Test**: quickstart §5 step 5. "Zoe in Paris" applies Paris and says no person called Zoe was
 found.
 
-- [ ] T038 [P] [US4] Extend `app/seraph_app/test/gallery/gallery_view_test.dart`: a parse result with `unresolved.people = ["Zoe"]` and a resolved Place applies the Place pill and shows "No person called "Zoe""; an unresolved place shows "No photos taken in a place called "Atlantis""; both together show one combined message
-- [ ] T039 [US4] In `app/seraph_app/lib/src/gallery/gallery_view.dart`, show the `unresolved` names returned by `search.ask` (data-model.md `ResolvedPhotoQuery.unresolved.people`, `ResolvedPhotoQuery.unresolved.place`) as one snackbar after the pills are applied. Makes T038 pass
+- [x] T038 [P] [US4] Extend `app/seraph_app/test/gallery/gallery_view_test.dart`: a parse result with `unresolved.people = ["Zoe"]` and a resolved Place applies the Place pill and shows "No person called "Zoe""; an unresolved place shows "No photos taken in a place called "Atlantis""; both together show one combined message
+- [x] T039 [US4] In `app/seraph_app/lib/src/gallery/gallery_view.dart`, show the `unresolved` names returned by `search.ask` (data-model.md `ResolvedPhotoQuery.unresolved.people`, `ResolvedPhotoQuery.unresolved.place`) as one snackbar after the pills are applied. Makes T038 pass
 
 **Checkpoint**: all user stories are complete.
 

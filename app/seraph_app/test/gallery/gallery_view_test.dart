@@ -1443,6 +1443,88 @@ void main() {
     expect(service.lastSearch.q, 'dog in the snow');
   });
 
+  // US4 (FR-002): the rest of the search still applies while the unknown
+  // names are told back - never dropped in silence.
+  testWidgets('an unresolved person is reported while the resolved Place '
+      'pill still applies', (tester) async {
+    await setUpGallery(
+      itemCount: 5,
+      placeCountryCode: 'PT',
+      placeAdmin1Code: '14',
+      placeLocalityId: 2267057,
+      placeLocality: 'Lisbon',
+    );
+    final service = putAskSearch();
+    service.parseAnswer = GalleryParsedQuery(
+      place: GalleryPlaceFilter.locality(2267057, label: 'Lisbon, Portugal'),
+      unresolvedPeople: const ['Zoe'],
+    );
+    service.hits = ['/Photos/photo-0.jpg'];
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await searchFor(tester, 'Zoe in Lisbon');
+
+    // US4 scenario 1: the Paris/Lisbon pill is applied even though the
+    // person could not be resolved...
+    expect(find.widgetWithText(Chip, 'Lisbon, Portugal'), findsOneWidget);
+    expect(controller.filter.value.place, isNotNull);
+    // ...and the user is told which name was not found, by the name typed.
+    expect(find.text('No person called "Zoe"'), findsOneWidget);
+    expect(find.byType(SnackBar), findsOneWidget);
+  });
+
+  testWidgets('an unresolved place is reported by name', (tester) async {
+    await setUpGallery(itemCount: 3);
+    final service = putAskSearch();
+    service.parseAnswer = GalleryParsedQuery(
+      text: 'beach',
+      unresolvedPlace: 'Atlantis',
+    );
+    service.hits = ['/Photos/photo-0.jpg'];
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await searchFor(tester, 'beach in Atlantis');
+
+    // US4 scenario 2: the text pill is applied and the place is named back.
+    expect(find.widgetWithText(InputChip, 'beach'), findsOneWidget);
+    expect(find.text('No photos taken in a place called "Atlantis"'),
+        findsOneWidget);
+    expect(find.byType(SnackBar), findsOneWidget);
+  });
+
+  testWidgets('an unresolved person and place together are told in one '
+      'combined message', (tester) async {
+    await setUpGallery(
+      itemCount: 5,
+      placeCountryCode: 'PT',
+      placeAdmin1Code: '14',
+      placeLocalityId: 2267057,
+      placeLocality: 'Lisbon',
+    );
+    final service = putAskSearch();
+    service.parseAnswer = GalleryParsedQuery(
+      place: GalleryPlaceFilter.locality(2267057, label: 'Lisbon, Portugal'),
+      unresolvedPeople: const ['Zoe'],
+      unresolvedPlace: 'Atlantis',
+    );
+    service.hits = ['/Photos/photo-0.jpg'];
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await searchFor(tester, 'Zoe in Atlantis in Lisbon');
+
+    // The resolved Place still applies, and BOTH unknowns arrive in ONE
+    // snackbar - not two, and not dropped.
+    expect(find.widgetWithText(Chip, 'Lisbon, Portugal'), findsOneWidget);
+    expect(
+        find.text(
+            'No person called "Zoe" and no photos taken in a place called "Atlantis"'),
+        findsOneWidget);
+    expect(find.byType(SnackBar), findsOneWidget);
+  });
+
   testWidgets('removing the Place pill searches again without it',
       (tester) async {
     await setUpGallery(
