@@ -26,6 +26,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"umbasa.net/seraph/events"
+	"umbasa.net/seraph/gallery/geo"
 	"umbasa.net/seraph/messaging"
 )
 
@@ -33,18 +34,48 @@ import (
 // document in the gallerySequenceCounters collection (see
 // dotfileSweepMarkerId). Fields: lastId (ObjectID of the last galleryPhotos
 // document published, the resume point) and done (bool).
-//
-// To re-run the replay (e.g. after wiping the gallery_ai database), delete
-// the marker document and restart gallery with ai.enabled set:
-//
-//	db.gallerySequenceCounters.deleteOne({_id: "photoReplay"})
 const photoReplayMarkerId = "photoReplay"
 
+// photoMetadataReplayMarkerId is the _id of the one-off METADATA replay's
+// marker document - the same shape and the same replay code, publishing
+// metadata events instead of upserted ones (research R3).
+const photoMetadataReplayMarkerId = "photoMetadataReplay"
+
+// Both replays are one-offs, but re-running one must never re-run the
+// other: to re-run them, delete the respective marker document(s) and
+// restart gallery with ai.enabled set, e.g.
+//
+//	// re-run the upserted replay only
+//	db.gallerySequenceCounters.deleteOne({_id: "photoReplay"})
+//	// re-run the metadata replay only
+//	db.gallerySequenceCounters.deleteOne({_id: "photoMetadataReplay"})
+//	// or both
+//	db.gallerySequenceCounters.deleteMany({_id: {$in: ["photoReplay", "photoMetadataReplay"]}})
+//
+// Re-running the upserted replay after wiping the gallery_ai database
+// re-sends every photo with its analysis; re-running the metadata replay
+// re-sends only Capture Date and Place. Both are idempotent: gallery-ai
+// drops events whose seq it has already processed.
 const photoReplayBatchSize = 500
 
-// startPhotoReplay runs the one-off replay in the background (tracked on
-// g.wg like the dotfile sweep). A failure is logged and retried from the
-// persisted lastId on the next restart. A no-op unless ai.enabled is set.
+// replayPhoto is the projection of one galleryPhotos document the replay
+// walks: the physical key, the seq to stamp on the event, and the metadata
+// fields the event carries (see photoMetaFor).
+type replayPhoto struct {
+	Id               bson.ObjectID `bson:"_id"`
+	ProviderId       string        `bson:"providerId"`
+	Path             string        `bson:"path"`
+	Seq              int64         `bson:"seq"`
+	CapturedAt       int64         `bson:"capturedAt"`
+	CapturedAtOffset *int          `bson:"capturedAtOffset"`
+	Place            *geo.Place    `bson:"place"`
+}
+
+// startPhotoReplay runs both one-off replays - upserted, then metadata -
+// sequentially in the background (tracked on g.wg like the dotfile sweep).
+// A failure is logged and retried from the persisted lastId on the next
+// restart; each replay's marker is independent of the other's. A no-op
+// unless ai.enabled is set.
 func (g *GalleryProvider) startPhotoReplay(ctx context.Context) {
 	if g.js == nil || !g.aiEnabled {
 		return
@@ -55,27 +86,84 @@ func (g *GalleryProvider) startPhotoReplay(ctx context.Context) {
 		if err := g.runPhotoReplay(ctx); err != nil {
 			g.log.Error("failed to replay existing gallery photos to gallery-ai; will resume on next restart",
 				"error", err)
+			return
+		}
+		if err := g.runPhotoMetadataReplay(ctx); err != nil {
+			g.log.Error("failed to replay photo metadata to gallery-ai; will resume on next restart",
+				"error", err)
 		}
 	}()
 }
 
+// photoReplaySpec parameterises runPhotoReplay: one replay pass per (change
+// kind, marker), everything else shared. buildEvent turns a walked document
+// into the event's change kind and meta.
+type photoReplaySpec struct {
+	// markerId is this replay's marker document _id in
+	// gallerySequenceCounters.
+	markerId string
+	// jobName/jobLabel are the progress-job identity ("gallery.replay",
+	// "Replaying gallery photos to gallery-ai" and its metadata sibling).
+	jobName  string
+	jobLabel string
+	// buildEvent produces the event kind and the meta for one document.
+	buildEvent func(d replayPhoto) (change string, meta *events.GalleryPhotoMeta)
+}
+
+// upsertReplaySpec: the original replay - every non-deleted photo gets an
+// upserted event with its current seq, now carrying meta too.
+func (g *GalleryProvider) upsertReplaySpec() photoReplaySpec {
+	return photoReplaySpec{
+		markerId: photoReplayMarkerId,
+		jobName:  "gallery.replay",
+		jobLabel: "Replaying gallery photos to gallery-ai",
+		buildEvent: func(d replayPhoto) (string, *events.GalleryPhotoMeta) {
+			return events.GalleryPhotoUpserted, photoMetaFor(d.CapturedAt, d.CapturedAtOffset, d.Place)
+		},
+	}
+}
+
 // runPhotoReplay publishes an upserted GalleryPhotoChangedEvent (with the
-// document's current seq) for every non-deleted galleryPhotos document,
-// ordered by _id, in batches. After each batch the last published _id is
-// persisted in the marker so a restart resumes after it; the marker is set
-// done at the end. Republishing is harmless: gallery-ai drops events whose
-// seq it has already processed.
-func (g *GalleryProvider) runPhotoReplay(ctx context.Context) (err error) {
+// document's current seq and meta) for every non-deleted galleryPhotos
+// document, ordered by _id, in batches. After each batch the last published
+// _id is persisted in the marker so a restart resumes after it; the marker
+// is set done at the end. Republishing is harmless: gallery-ai drops events
+// whose seq it has already processed.
+func (g *GalleryProvider) runPhotoReplay(ctx context.Context) error {
+	return g.runPhotoReplaySpec(ctx, g.upsertReplaySpec())
+}
+
+// runPhotoMetadataReplay is the one-off metadata replay (research R3): the
+// same batching/resume code under the photoMetadataReplay marker,
+// publishing a metadata event with the document's meta and current seq for
+// every non-deleted photo, so gallery-ai learns every photo's Capture Date
+// and Place without any ML call. Equal-seq metadata is idempotent, so this
+// is safe on already-analysed photos and safe to repeat.
+func (g *GalleryProvider) runPhotoMetadataReplay(ctx context.Context) error {
+	return g.runPhotoReplaySpec(ctx, photoReplaySpec{
+		markerId: photoMetadataReplayMarkerId,
+		jobName:  "gallery.metadata-replay",
+		jobLabel: "Updating photo dates and places in gallery-ai",
+		buildEvent: func(d replayPhoto) (string, *events.GalleryPhotoMeta) {
+			return events.GalleryPhotoMetadata, photoMetaFor(d.CapturedAt, d.CapturedAtOffset, d.Place)
+		},
+	})
+}
+
+// runPhotoReplaySpec is the replay loop shared by both replays: see
+// runPhotoReplay's docs - marker, job and event kind differ, the
+// batching/resume mechanics do not.
+func (g *GalleryProvider) runPhotoReplaySpec(ctx context.Context, spec photoReplaySpec) (err error) {
 	var marker struct {
 		LastId bson.ObjectID `bson:"lastId"`
 		Done   bool          `bson:"done"`
 	}
-	err = g.sequences.counters.FindOne(ctx, bson.M{"_id": photoReplayMarkerId}).Decode(&marker)
+	err = g.sequences.counters.FindOne(ctx, bson.M{"_id": spec.markerId}).Decode(&marker)
 	if err != nil && err != mongo.ErrNoDocuments {
 		return fmt.Errorf("reading photo replay marker: %w", err)
 	}
 	if marker.Done {
-		g.log.Debug("photo replay already done; skipping")
+		g.log.Debug("photo replay already done; skipping", "marker", spec.markerId)
 		return nil
 	}
 
@@ -90,7 +178,7 @@ func (g *GalleryProvider) runPhotoReplay(ctx context.Context) (err error) {
 	if countErr != nil {
 		return fmt.Errorf("counting gallery photos to replay: %w", countErr)
 	}
-	job := messaging.NewJob(g.nc, "gallery.replay", "Replaying gallery photos to gallery-ai")
+	job := messaging.NewJob(g.nc, spec.jobName, spec.jobLabel)
 	defer job.Close()
 	job.Progress(0, total, "")
 	defer func() {
@@ -109,17 +197,13 @@ func (g *GalleryProvider) runPhotoReplay(ctx context.Context) (err error) {
 		findOpts := options.Find().
 			SetSort(bson.M{"_id": 1}).
 			SetLimit(photoReplayBatchSize).
-			SetProjection(bson.M{"providerId": 1, "path": 1, "seq": 1})
+			SetProjection(bson.M{"providerId": 1, "path": 1, "seq": 1,
+				"capturedAt": 1, "capturedAtOffset": 1, "place": 1})
 		cur, err := g.photos.Find(ctx, filter, findOpts)
 		if err != nil {
 			return fmt.Errorf("finding gallery photos to replay: %w", err)
 		}
-		var docs []struct {
-			Id         bson.ObjectID `bson:"_id"`
-			ProviderId string        `bson:"providerId"`
-			Path       string        `bson:"path"`
-			Seq        int64         `bson:"seq"`
-		}
+		var docs []replayPhoto
 		err = cur.All(ctx, &docs)
 		if err != nil {
 			return fmt.Errorf("finding gallery photos to replay: %w", err)
@@ -133,7 +217,8 @@ func (g *GalleryProvider) runPhotoReplay(ctx context.Context) (err error) {
 			if pubErr = ctx.Err(); pubErr != nil {
 				break
 			}
-			if pubErr = g.publishPhotoChanged(ctx, d.ProviderId, d.Path, events.GalleryPhotoUpserted, d.Seq); pubErr != nil {
+			change, meta := spec.buildEvent(d)
+			if pubErr = g.publishPhotoChanged(ctx, d.ProviderId, d.Path, change, d.Seq, meta); pubErr != nil {
 				pubErr = fmt.Errorf("replaying %s/%s: %w", d.ProviderId, d.Path, pubErr)
 				break
 			}
@@ -149,7 +234,7 @@ func (g *GalleryProvider) runPhotoReplay(ctx context.Context) (err error) {
 			if pubErr != nil {
 				saveCtx = context.WithoutCancel(ctx)
 			}
-			_, err = g.sequences.counters.UpdateOne(saveCtx, bson.M{"_id": photoReplayMarkerId},
+			_, err = g.sequences.counters.UpdateOne(saveCtx, bson.M{"_id": spec.markerId},
 				bson.M{"$set": bson.M{"lastId": lastId}}, options.UpdateOne().SetUpsert(true))
 			if err != nil {
 				return fmt.Errorf("saving photo replay progress: %w", err)
@@ -160,11 +245,11 @@ func (g *GalleryProvider) runPhotoReplay(ctx context.Context) (err error) {
 		}
 	}
 
-	_, err = g.sequences.counters.UpdateOne(ctx, bson.M{"_id": photoReplayMarkerId},
+	_, err = g.sequences.counters.UpdateOne(ctx, bson.M{"_id": spec.markerId},
 		bson.M{"$set": bson.M{"done": true}}, options.UpdateOne().SetUpsert(true))
 	if err != nil {
 		return fmt.Errorf("marking photo replay done: %w", err)
 	}
-	g.log.Info("photo replay complete", "published", published)
+	g.log.Info("photo replay complete", "marker", spec.markerId, "published", published)
 	return nil
 }

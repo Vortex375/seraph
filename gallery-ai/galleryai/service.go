@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -281,6 +282,8 @@ func (s *Service) handle(ctx context.Context, ev events.GalleryPhotoChangedEvent
 		return s.upserted(ctx, ev)
 	case events.GalleryPhotoDeleted:
 		return s.store(ctx, ev, true, false, nil, "")
+	case events.GalleryPhotoMetadata:
+		return s.metadataOnly(ctx, ev)
 	default:
 		s.log.Error("unknown change in GalleryPhotoChangedEvent", "change", ev.Change)
 		return nil
@@ -298,6 +301,56 @@ func (s *Service) upserted(ctx context.Context, ev events.GalleryPhotoChangedEve
 		return fmt.Errorf("read photo: %w", err)
 	}
 	return s.analyseAndStore(ctx, ev, false)
+}
+
+// metadataOnly applies the metadata columns of a metadata event alone: no
+// thumbnail, no ML call and no other write. An unknown photo matches no row,
+// so the event is acked and nothing is inserted.
+func (s *Service) metadataOnly(ctx context.Context, ev events.GalleryPhotoChangedEvent) error {
+	if ev.Meta == nil {
+		s.log.Error("metadata event without meta", "provider", ev.ProviderID, "path", ev.Path)
+		return nil
+	}
+	if err := updatePhotoMeta(ctx, s.pool, ev); err != nil {
+		return fmt.Errorf("store photo meta: %w", err)
+	}
+	return nil
+}
+
+// metaWriter runs the metadata UPDATE; both *pgxpool.Pool and pgx.Tx satisfy it.
+type metaWriter interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// updatePhotoMeta writes ev.Meta to the photos row, guarded by meta_seq: it
+// applies only when no newer metadata is stored (meta_seq IS NULL OR
+// meta_seq <= the event's seq) and never touches seq, model or the analysis.
+// A nil ev.Meta is a no-op; a nil Place clears the Place columns.
+func updatePhotoMeta(ctx context.Context, tx metaWriter, ev events.GalleryPhotoChangedEvent) error {
+	if ev.Meta == nil {
+		return nil
+	}
+	var countryCode, country, admin1Code, admin1, locality *string
+	var localityId *int64
+	if p := ev.Meta.Place; p != nil {
+		countryCode, country = &p.CountryCode, &p.Country
+		admin1Code, admin1 = &p.Admin1Code, &p.Admin1
+		localityId, locality = &p.LocalityId, &p.Locality
+	}
+	_, err := tx.Exec(ctx, `
+		UPDATE photos SET
+			captured_at = $4, captured_at_offset = $5,
+			country_code = $6, country = $7, admin1_code = $8, admin1 = $9,
+			locality_id = $10, locality = $11,
+			meta_seq = $3
+		WHERE provider_id = $1 AND path = $2
+			AND (meta_seq IS NULL OR meta_seq <= $3)`,
+		ev.ProviderID, ev.Path, ev.Seq, ev.Meta.CapturedAt, ev.Meta.CapturedAtOffset,
+		countryCode, country, admin1Code, admin1, localityId, locality)
+	if err != nil {
+		return fmt.Errorf("update photo meta: %w", err)
+	}
+	return nil
 }
 
 // analyseAndStore runs the ML analysis for ev and stores the outcome. rescan
@@ -319,8 +372,9 @@ func (s *Service) analyseAndStore(ctx context.Context, ev events.GalleryPhotoCha
 }
 
 // store applies one event in a single transaction: it upserts the photos row
-// unless a newer (or, for upserts, equal) seq is already stored, then replaces
-// the photo's embedding, tags (when the tag embeddings are ready) and faces. A nil analysis leaves the photo with
+// unless a newer (or, for upserts, equal) seq is already stored, writes the
+// event's metadata under its own meta_seq guard, then replaces the photo's
+// embedding, tags (when the tag embeddings are ready) and faces. A nil analysis leaves the photo with
 // none of them (tombstone, or recorded error). rescan additionally accepts an
 // equal seq for a live photo stored under a different model, so the sweep can
 // re-analyse at the stored seq; a newer stored seq (or a tombstone) still wins.
@@ -356,8 +410,17 @@ func (s *Service) store(ctx context.Context, ev events.GalleryPhotoChangedEvent,
 	if err != nil {
 		return fmt.Errorf("upsert photo: %w", err)
 	}
+	// the metadata write carries its own meta_seq guard and runs even when the
+	// analysis above was stale, so the guard holds either way
+	if err := updatePhotoMeta(ctx, tx, ev); err != nil {
+		return err
+	}
 	if tag.RowsAffected() == 0 {
-		return nil // stale
+		// stale analysis: commit whatever the metadata guard accepted
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit: %w", err)
+		}
+		return nil
 	}
 
 	for _, table := range []string{"photo_embeddings", "photo_tags"} {

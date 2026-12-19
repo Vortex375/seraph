@@ -453,7 +453,8 @@ func (g *GalleryProvider) markDeleted(ctx context.Context, providerId string, fi
 
 	// nothing to tell consumers about a photo that was never in the read model
 	if matched {
-		g.dispatchPhotoChanged(ctx, providerId, filePath, events.GalleryPhotoDeleted, stampedSeq)
+		// deleted events never carry meta
+		g.dispatchPhotoChanged(ctx, providerId, filePath, events.GalleryPhotoDeleted, stampedSeq, nil)
 	}
 	return nil
 }
@@ -522,7 +523,9 @@ func (g *GalleryProvider) upsertPhoto(ctx context.Context, ev *events.FileChange
 		return err
 	}
 
-	g.dispatchPhotoChanged(ctx, ev.ProviderID, ev.Path, events.GalleryPhotoUpserted, stampedSeq)
+	// the event carries the metadata just written, so gallery-ai stores it
+	// with the analysis instead of waiting for the next metadata event
+	g.dispatchPhotoChanged(ctx, ev.ProviderID, ev.Path, events.GalleryPhotoUpserted, stampedSeq, photoMetaFor(capturedAt, capturedAtOffset, place))
 
 	// dispatch background Thumbnail pre-generation now that this photo is in
 	// the read model - fire-and-forget onto the durable warm work queue, not

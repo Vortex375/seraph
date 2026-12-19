@@ -461,7 +461,10 @@ func (g *GalleryProvider) backfillUpsert(ctx context.Context, entry events.FileI
 	// events.ThumbnailWarmRequest's docs) but is needless amplification
 	// across thousands of backfilled entries with nothing to gain.
 	if inserted {
-		g.dispatchPhotoChanged(ctx, entry.ProviderId, entry.Path, events.GalleryPhotoUpserted, stampedSeq)
+		// backfill writes only the capture-date placeholder (no offset,
+		// no coordinates, metadataPending): that is all the meta it can
+		// carry. The sweep's re-extraction later publishes the full meta.
+		g.dispatchPhotoChanged(ctx, entry.ProviderId, entry.Path, events.GalleryPhotoUpserted, stampedSeq, photoMetaFor(capturedAt, nil, nil))
 		g.dispatchThumbnailWarm(ctx, entry.ProviderId, entry.Path)
 	}
 
