@@ -182,6 +182,10 @@ Notes:
 - `test_ingestion_integration.py` and `test_fileprovider_client_integration.py` start the Go
   `file-provider/cmd/fileprovider-testserver` via `go run`, so a Go toolchain must be on `PATH`.
 - `test_retrieval_repository.py` skips itself when Postgres is unreachable.
+- Postgres-backed tests (`test_retrieval_repository.py`, `test_links.py`'s migration test) run
+  against the same dev `agents-db` a running `agents-api` container serves, and drop/recreate tables;
+  a test that leaves a table dropped makes the live container 500. Recreate the schema
+  (`Base.metadata.create_all` against the dev DB) after such a run, and restore in test cleanup.
 - The DB credentials above match the defaults defined in
   `docker-compose.dev.yml` under the `agents-db` service.
 

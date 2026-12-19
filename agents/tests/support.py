@@ -11,7 +11,15 @@ from retrieval.repository import RetrievalResult
 from spaces.access import SpaceScope
 
 
-SPEC_CITATION = {"provider_id": "space-a", "path": "/team/spec.md", "label": "/team/spec.md"}
+SPEC_CITATION = {
+    "provider_id": "space-a",
+    "path": "/team/spec.md",
+    "label": "/team/spec.md",
+    "kind": "file",
+    "target_id": None,
+    "context_id": None,
+    "ref": "L1",
+}
 
 
 async def search_then_answer(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:

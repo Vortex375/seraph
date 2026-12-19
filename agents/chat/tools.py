@@ -11,6 +11,7 @@ from pydantic_ai import ModelRetry, RunContext, ToolFailed
 
 from chat.file_access import AgentFileAccessService
 from chat.gallery_client import GalleryAiUnavailable
+from chat.links import AgentLink, LinkCollector
 from chat.photo_query import PhotoQueryDraft, PhotoQueryResolver, PhotoSearchDirectory
 from knowledge.seraph_knowledge import SeraphKnowledgeBase, SeraphKnowledgeDocument
 
@@ -23,14 +24,14 @@ MAX_PHOTO_CITATIONS = 50
 
 @dataclass
 class ChatDeps:
-    """Per-turn dependencies shared by the chat tools; tools append the files they surface to ``citations``."""
+    """Per-turn dependencies shared by the chat tools; tools add the Agent Links they surface to ``links``."""
 
     user_id: str
     knowledge: SeraphKnowledgeBase
     file_access: AgentFileAccessService | None = None
     gallery: PhotoSearchDirectory | None = None
     utc_offset: int = 0
-    citations: list[dict[str, str]] = field(default_factory=list)
+    links: LinkCollector = field(default_factory=LinkCollector)
 
     def files(self) -> AgentFileAccessService:
         if self.file_access is None:
@@ -43,30 +44,33 @@ class ChatDeps:
         return self.gallery
 
 
-def _citation_from_hit(hit: dict[str, Any]) -> dict[str, str]:
-    provider_id = hit.get("provider_id") if isinstance(hit, dict) else getattr(hit, "provider_id", None)
-    path = hit.get("path") if isinstance(hit, dict) else getattr(hit, "path", None)
-    label = hit.get("label") if isinstance(hit, dict) else getattr(hit, "label", None)
+def _hit_value(hit: Any, name: str) -> Any:
+    return hit.get(name) if isinstance(hit, dict) else getattr(hit, name, None)
+
+
+def _link_from_hit(hit: Any) -> AgentLink | None:
+    """The file link a tool hit points to, or ``None`` when the hit carries no usable location."""
+    provider_id = _hit_value(hit, "provider_id")
+    path = _hit_value(hit, "path")
+    label = _hit_value(hit, "label")
     if not isinstance(provider_id, str) or not provider_id:
-        return {}
+        return None
     if not isinstance(path, str) or not path:
-        return {}
-    return {"provider_id": provider_id, "path": path, "label": label if isinstance(label, str) and label else path}
+        return None
+    return AgentLink(
+        kind="file",
+        provider_id=provider_id,
+        path=path,
+        label=label if isinstance(label, str) and label else path,
+    )
 
 
-def _citations_from_hits(hits: list[Any]) -> list[dict[str, str]]:
-    seen: set[tuple[str, str]] = set()
-    citations: list[dict[str, str]] = []
+def _add_links_from_hits(collector: LinkCollector, hits: list[Any]) -> None:
+    """Add the file links of the tool's own hits; the collector de-duplicates them."""
     for hit in hits:
-        citation = _citation_from_hit(hit)
-        if not citation:
-            continue
-        key = (citation["provider_id"], citation["path"])
-        if key in seen:
-            continue
-        seen.add(key)
-        citations.append(citation)
-    return citations
+        link = _link_from_hit(hit)
+        if link is not None:
+            collector.add(link)
 
 
 async def search_files(ctx: RunContext[ChatDeps], query: str) -> Any:
@@ -79,7 +83,7 @@ async def search_files(ctx: RunContext[ChatDeps], query: str) -> Any:
         query: Words from the file or folder name.
     """
     hits = await ctx.deps.files().search_files(user_id=ctx.deps.user_id, query=query)
-    ctx.deps.citations.extend(_citations_from_hits(hits))
+    _add_links_from_hits(ctx.deps.links, hits)
     return hits
 
 
@@ -107,7 +111,7 @@ async def stat_file(ctx: RunContext[ChatDeps], provider_id: str, path: str) -> A
         path: File or directory path to inspect.
     """
     info = await ctx.deps.files().stat_file(user_id=ctx.deps.user_id, provider_id=provider_id, path=path)
-    ctx.deps.citations.extend(_citations_from_hits([info]))
+    _add_links_from_hits(ctx.deps.links, [info])
     return info
 
 
@@ -139,7 +143,7 @@ async def read_file_excerpt(
         max_lines=max_lines,
         max_chars=max_chars,
     )
-    ctx.deps.citations.extend(_citations_from_hits([excerpt.get("reference", {})]))
+    _add_links_from_hits(ctx.deps.links, [excerpt.get("reference", {})])
     return excerpt
 
 
@@ -158,7 +162,7 @@ async def search_knowledge_base(
     """
     documents = await ctx.deps.knowledge.search(query=query, limit=limit, min_score=min_score)
     hits = [_document_to_hit(doc) for doc in documents]
-    ctx.deps.citations.extend(_citations_from_hits(hits))
+    _add_links_from_hits(ctx.deps.links, hits)
     return hits
 
 
@@ -229,7 +233,7 @@ async def search_photos(
     except GalleryAiUnavailable:
         raise ToolFailed("photo search is not available") from None
     shown = hits[:MAX_PHOTO_CITATIONS]
-    ctx.deps.citations.extend(_citations_from_hits(shown))
+    _add_links_from_hits(ctx.deps.links, shown)
     return {
         "count": len(hits),
         "shown": len(shown),
