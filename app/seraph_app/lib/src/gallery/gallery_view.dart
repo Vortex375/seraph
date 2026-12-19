@@ -67,6 +67,10 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
   bool _searching = false;
   final TextEditingController _searchText = TextEditingController();
 
+  /// True while a submitted query is being understood (FR-016): the app bar
+  /// shows it, so the wait is not a frozen search button.
+  bool _understanding = false;
+
   int _crossAxisCount = 3;
   double _rowExtent = 1;
 
@@ -137,13 +141,31 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
           name: 'Gallery',
           routeName: GalleryView.routeName,
           title: _searching
-              ? TextField(
-                  controller: _searchText,
-                  autofocus: true,
-                  textInputAction: TextInputAction.search,
-                  decoration: const InputDecoration(
-                      hintText: 'Search photos', border: InputBorder.none),
-                  onSubmitted: _submitSearch,
+              ? Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _searchText,
+                        autofocus: true,
+                        textInputAction: TextInputAction.search,
+                        decoration: const InputDecoration(
+                            hintText: 'Search photos',
+                            border: InputBorder.none),
+                        onSubmitted: _submitSearch,
+                      ),
+                    ),
+                    // FR-016: understanding a query takes a moment, and the
+                    // user has to be able to see that it is working.
+                    if (_understanding)
+                      const Padding(
+                        padding: EdgeInsets.only(left: 12),
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                  ],
                 )
               : null,
           actions: [
@@ -244,7 +266,8 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
               controller: controller,
               search: _search,
               loader: loader,
-              onEditText: _openSearch),
+              onEditText: _openSearch,
+              onDropFilter: _dropFilterAndReSearch),
           Expanded(
             child: Obx(() {
               if (controller.isLoading.value) {
@@ -455,20 +478,20 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
       context: context,
       builder: (_) => _PeopleDialog(search: search, loader: loader),
     );
-    if (picked != null &&
-        !await search.applyAi(controller,
-            text: controller.filter.value.ai?.text,
-            tag: controller.filter.value.ai?.tag,
-            person: picked)) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not load that person')));
-      }
+    if (picked == null) {
+      return;
+    }
+    final ai = controller.filter.value.ai;
+    final ok = await search.applyAi(controller,
+        text: ai?.text, tag: ai?.tag, persons: [picked], query: ai?.query);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not load that person')));
     }
   }
 
   /// The tag action: pick a tag in the dialog, then the grid is restricted
-  /// to it together with the current text and person.
+  /// to it together with the current text and people.
   Future<void> _pickTag() async {
     final search = _search;
     if (search == null) {
@@ -479,41 +502,83 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
       builder: (_) => _TagDialog(search: search),
     );
     final ai = controller.filter.value.ai;
-    if (picked != null &&
-        !await search.applyAi(controller,
-            text: ai?.text, tag: picked, person: ai?.person)) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not load that tag')));
-      }
+    if (picked == null) {
+      return;
+    }
+    final ok = await search.applyAi(
+        controller,
+        text: ai?.text,
+        tag: picked,
+        persons: ai?.persons,
+        query: ai?.query);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not load that tag')));
     }
   }
 
-  /// Shows the search field in the app bar, prefilled with the current query.
+  /// Shows the search field in the app bar, prefilled with the query as it
+  /// was typed (FR-014) - not with the visual description the parse left over.
   void _openSearch() {
-    _searchText.text = controller.filter.value.ai?.text ?? '';
+    final ai = controller.filter.value.ai;
+    _searchText.text = ai?.query ?? ai?.text ?? '';
     setState(() => _searching = true);
   }
 
-  /// Applies the submitted text next to the current tag and person.
+  /// Sends the typed query to be understood and applies what comes back as
+  /// pills, or - when it cannot be understood - the whole query as one text
+  /// pill (FR-015).
   Future<void> _submitSearch(String value) async {
     final search = _search;
-    final text = value.trim();
-    if (search == null || text.isEmpty) {
+    final query = value.trim();
+    if (search == null || query.isEmpty) {
       return;
     }
-    final ai = controller.filter.value.ai;
-    final ok = await search.applyAi(controller,
-        text: text, tag: ai?.tag, person: ai?.person);
+    setState(() => _understanding = true);
+    final result = await search.ask(controller, query);
     if (!mounted) {
       return;
     }
-    if (ok) {
-      setState(() => _searching = false);
-    } else {
+    setState(() => _understanding = false);
+    if (result.superseded) {
+      // A newer query has taken over; this one is not what is on screen.
+      return;
+    }
+    if (!result.succeeded) {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not search photos')));
+      return;
     }
+    setState(() => _searching = false);
+    if (result.searchedAsPlainText) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Searched as plain text')));
+    }
+  }
+
+  /// Drops one of the plain filters and searches again with what is left, so
+  /// the server's hit list stops including what the removed pill excluded
+  /// (FR-013: the results follow the pills without retyping anything).
+  ///
+  /// The filter goes first: [GallerySearchController.applyAi] sends whatever
+  /// the filter holds, so searching before the pill is gone would send the
+  /// very part the user just removed.
+  Future<void> _dropFilterAndReSearch({required bool place}) async {
+    final ai = controller.filter.value.ai;
+    if (place) {
+      await controller.clearPlace();
+    } else {
+      await controller.clearDateRange();
+    }
+    final search = _search;
+    if (ai == null || search == null) {
+      return;
+    }
+    await search.applyAi(controller,
+        text: ai.text,
+        tag: ai.tag,
+        persons: ai.persons,
+        query: ai.query);
   }
 
   /// The place-search action (ticket 06): opens the suggestion dialog over
@@ -1128,7 +1193,8 @@ class _FilterChipsBar extends StatelessWidget {
       {required this.controller,
       required this.search,
       required this.loader,
-      required this.onEditText});
+      required this.onEditText,
+      required this.onDropFilter});
 
   final GalleryGridController controller;
   final GallerySearchController? search;
@@ -1136,6 +1202,11 @@ class _FilterChipsBar extends StatelessWidget {
 
   /// Tapping the text pill: reopens the search field.
   final VoidCallback onEditText;
+
+  /// Removing the Place or the date-range pill: the search runs again without
+  /// it, while an AI part exists (see
+  /// _GalleryViewState._dropFilterAndReSearch).
+  final void Function({required bool place}) onDropFilter;
 
   @override
   Widget build(BuildContext context) {
@@ -1159,7 +1230,7 @@ class _FilterChipsBar extends StatelessWidget {
       if (filter.capturedFrom != null || filter.capturedTo != null) {
         chips.add(_chip(
           _dateRangeLabel(context, filter),
-          onDeleted: controller.clearDateRange,
+          onDeleted: () => onDropFilter(place: false),
         ));
       }
       final place = filter.place;
@@ -1171,7 +1242,7 @@ class _FilterChipsBar extends StatelessWidget {
                 GalleryPlaceLevel.admin1 => place.admin1Code ?? 'Region',
                 GalleryPlaceLevel.locality => 'Place #${place.localityId}',
               };
-        chips.add(_chip(label, onDeleted: controller.clearPlace));
+        chips.add(_chip(label, onDeleted: () => onDropFilter(place: true)));
       }
       final ai = filter.ai;
       final text = ai?.text;
@@ -1180,8 +1251,8 @@ class _FilterChipsBar extends StatelessWidget {
           avatar: const Icon(Icons.search, size: 18),
           label: Text(text),
           onPressed: onEditText,
-          onDeleted: () =>
-              search?.applyAi(controller, tag: ai!.tag, person: ai.person),
+          onDeleted: () => search?.applyAi(controller,
+              tag: ai!.tag, persons: ai.persons, query: ai.query),
         ));
         // The sort-order pill: only with text, toggled by tapping; the hits
         // are already in score order, so no new search is needed.
@@ -1198,15 +1269,23 @@ class _FilterChipsBar extends StatelessWidget {
       if (tag != null) {
         chips.add(_chip(tag,
             onDeleted: () => search?.applyAi(controller,
-                text: ai!.text, person: ai.person)));
+                text: ai!.text, persons: ai.persons, query: ai.query)));
       }
-      final person = ai?.person;
-      if (person != null) {
+      // One pill per person, all of them required; removing one leaves the
+      // rest (US2 scenario 2).
+      for (final person in ai?.persons ?? const <GalleryPerson>[]) {
         chips.add(Chip(
           avatar: ClipOval(child: FaceAvatar(person: person, loader: loader)),
           label: Text(person.name.isEmpty ? 'Unnamed' : person.name),
-          onDeleted: () =>
-              search?.applyAi(controller, text: ai!.text, tag: ai.tag),
+          onDeleted: () => search?.applyAi(
+              controller,
+              text: ai!.text,
+              tag: ai.tag,
+              query: ai.query,
+              persons: [
+                for (final other in ai.persons)
+                  if (other.id != person.id) other
+              ]),
         ));
       }
       final pending = search?.status.value.pending ?? 0;

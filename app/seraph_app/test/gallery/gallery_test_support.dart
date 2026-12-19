@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart' hide Value;
 import 'package:oidc/oidc.dart';
+import 'package:seraph_app/src/gallery/gallery_models.dart';
+import 'package:seraph_app/src/gallery/gallery_service.dart';
 import 'package:seraph_app/src/gallery/local/local_source.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror_database.dart';
@@ -477,11 +480,18 @@ int? _placeId(int v) => v <= 0 ? null : v;
 
 /// Fills the mirror with [count] items, one per day going back from
 /// [newestCapturedAt] (epoch seconds), newest first.
+/// Every item carries the same Place when [placeCountryCode] and friends are
+/// given, so a test can put a Place filter over a filled mirror (photos with
+/// no Place never match one).
 Future<void> populateMirror(
   GalleryMirrorDatabase db, {
   required int count,
   int newestCapturedAt = 1770000000,
   String providerId = 'space-a',
+  String placeCountryCode = '',
+  String placeAdmin1Code = '',
+  int placeLocalityId = 0,
+  String placeLocality = '',
 }) async {
   const secondsPerDay = 24 * 60 * 60;
   for (var i = 0; i < count; i++) {
@@ -490,6 +500,10 @@ Future<void> populateMirror(
       providerId: providerId,
       path: '/Photos/photo-$i.jpg',
       capturedAt: newestCapturedAt - i * secondsPerDay,
+      placeCountryCode: placeCountryCode,
+      placeAdmin1Code: placeAdmin1Code,
+      placeLocalityId: placeLocalityId,
+      placeLocality: placeLocality,
     );
   }
 }
@@ -616,4 +630,115 @@ class FakeShareController extends GetxController implements ShareController {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// One [GalleryService.search] call exactly as the controller made it - what
+/// a test asserts against to check which parts (Person, Place, Capture Date)
+/// went to the server, and which did not.
+typedef GallerySearchCall = ({
+  String q,
+  String? tag,
+  List<String> personIds,
+  DateTime? from,
+  DateTime? to,
+  int? utcOffset,
+  String? country,
+  String? admin1,
+  int? locality,
+  int? limit,
+});
+
+/// A [GalleryService] the test drives directly: [parseQuery] answers whatever
+/// [parseAnswer] holds, [search] records every call and answers with [hits].
+///
+/// The point of the fake is the *seam*, not the wire: a test can answer with a
+/// parsed query, with a failure, or with a future that never completes (the
+/// "the server never answered" case FR-015 is about), and can read back
+/// exactly which parameters the controller sent - things a Dio interceptor
+/// can only do by re-implementing the response shape.
+class FakeGalleryService extends GalleryService {
+  FakeGalleryService()
+      : super(FakeSettingsController(), FakeLoginController(), dio: Dio());
+
+  /// What the next [parseQuery] answers: a [GalleryParsedQuery], a `Future`
+  /// of one (completed by the test, to keep the call in flight), or an
+  /// exception to throw - which is how a timeout, a 502 and an
+  /// ai-unavailable all reach the controller.
+  Object? parseAnswer;
+
+  /// Every [parseQuery] argument, in order.
+  final List<String> parsedQueries = [];
+
+  /// What every [search] answers instead of [hits]: a `List<String>` of
+  /// paths, a `Future` of one, or an exception to throw.
+  Object? searchAnswer;
+
+  /// Every [search] call, in order, with the parameters it carried.
+  final List<GallerySearchCall> searches = [];
+
+  /// The paths [search] answers with when [searchAnswer] does not override
+  /// it - Space keys into the pre-populated mirror.
+  List<String> hits = const [];
+
+  GallerySearchCall get lastSearch => searches.last;
+
+  @override
+  Future<GalleryParsedQuery> parseQuery(String q) async {
+    parsedQueries.add(q);
+    final answer = parseAnswer;
+    if (answer is Future<GalleryParsedQuery>) {
+      return await answer;
+    }
+    if (answer is GalleryParsedQuery) {
+      return answer;
+    }
+    if (answer == null) {
+      return const GalleryParsedQuery();
+    }
+    if (answer is Exception) {
+      throw answer;
+    }
+    throw StateError('FakeGalleryService.parseAnswer takes a query, a '
+        'future of one, or an exception');
+  }
+
+  @override
+  Future<List<GallerySearchHit>> search({
+    String q = '',
+    String? tag,
+    List<String>? personIds,
+    DateTime? from,
+    DateTime? to,
+    int? utcOffset,
+    String? country,
+    String? admin1,
+    int? locality,
+    int? limit,
+  }) async {
+    searches.add((
+      q: q,
+      tag: tag,
+      personIds: personIds ?? const [],
+      from: from,
+      to: to,
+      utcOffset: utcOffset,
+      country: country,
+      admin1: admin1,
+      locality: locality,
+      limit: limit,
+    ));
+    var paths = hits;
+    final answer = searchAnswer;
+    if (answer is Future<List<String>>) {
+      paths = await answer;
+    } else if (answer is List<String>) {
+      paths = answer;
+    } else if (answer is Exception) {
+      throw answer;
+    }
+    return [
+      for (final path in paths)
+        GallerySearchHit(providerId: 'space-a', path: path, score: 1),
+    ];
+  }
 }
