@@ -29,6 +29,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"umbasa.net/seraph/gallery-ai/galleryai"
 	"umbasa.net/seraph/gallery/gallery"
 )
 
@@ -65,16 +66,64 @@ func TestSearchPassesParametersAndUser(t *testing.T) {
 	defer srv.Close()
 	received := stubTopic(t, nc, gallery.GallerySearchTopic, gallery.GallerySearchResponse{})
 
-	code, _ := do(t, "GET", srv.URL+"/api/gallery/search?q=beach&tag=sea&person=p1&limit=7", "")
+	code, _ := do(t, "GET", srv.URL+"/api/gallery/search?q=beach&tag=sea&person=p1&person=p2&limit=7", "")
 	assert.Equal(t, http.StatusOK, code)
 	require.Len(t, *received, 1)
 	req := gallery.GallerySearchRequest{}
 	require.NoError(t, json.Unmarshal((*received)[0], &req))
-	assert.Equal(t, gallery.GallerySearchRequest{UserId: "anonymous", Text: "beach", Tag: "sea", PersonId: "p1", Limit: 7}, req)
+	assert.Equal(t, gallery.GallerySearchRequest{UserId: "anonymous", Text: "beach", Tag: "sea", PersonIDs: []string{"p1", "p2"}, Limit: 7}, req)
 
-	code, _ = do(t, "GET", srv.URL+"/api/gallery/search?limit=x", "")
-	assert.Equal(t, http.StatusBadRequest, code)
-	assert.Len(t, *received, 1)
+	// every new parameter in one request
+	code, _ = do(t, "GET", srv.URL+"/api/gallery/search?q=beach&tag=sea&person=p1&person=p2&from=2026-06-01&to=2026-08-31&utcOffset=3600&country=PT&admin1=14&locality=2267057", "")
+	assert.Equal(t, http.StatusOK, code)
+	require.Len(t, *received, 2)
+	req = gallery.GallerySearchRequest{}
+	require.NoError(t, json.Unmarshal((*received)[1], &req))
+	assert.Equal(t, gallery.GallerySearchRequest{
+		UserId: "anonymous", Text: "beach", Tag: "sea", PersonIDs: []string{"p1", "p2"},
+		CapturedFrom: "2026-06-01", CapturedTo: "2026-08-31", UTCOffset: 3600,
+		Place: &galleryai.PlaceFilter{Level: galleryai.PlaceLevelLocality, CountryCode: "PT", Admin1Code: "14", LocalityID: 2267057},
+	}, req)
+
+	// each Place parameter combination sets its level
+	for _, c := range []struct {
+		query string
+		place *galleryai.PlaceFilter
+	}{
+		{"country=PT", &galleryai.PlaceFilter{Level: galleryai.PlaceLevelCountry, CountryCode: "PT"}},
+		{"country=PT&admin1=14", &galleryai.PlaceFilter{Level: galleryai.PlaceLevelAdmin1, CountryCode: "PT", Admin1Code: "14"}},
+	} {
+		before := len(*received)
+		code, _ = do(t, "GET", srv.URL+"/api/gallery/search?"+c.query, "")
+		assert.Equal(t, http.StatusOK, code, c.query)
+		require.Len(t, *received, before+1, c.query)
+		req = gallery.GallerySearchRequest{}
+		require.NoError(t, json.Unmarshal((*received)[before], &req))
+		assert.Equal(t, gallery.GallerySearchRequest{UserId: "anonymous", Place: c.place}, req, c.query)
+	}
+
+	// negative utcOffset is valid
+	code, _ = do(t, "GET", srv.URL+"/api/gallery/search?utcOffset=-7200", "")
+	assert.Equal(t, http.StatusOK, code)
+
+	// malformed dates and offsets are a 400 and never reach gallery-ai
+	sent := len(*received)
+	for _, q := range []string{
+		"limit=x",
+		"from=15.06.2026",
+		"to=2026-06-15x",
+		"from=2026-2-3",
+		"utcOffset=x",
+		"locality=abc",
+		"locality=0",
+		"admin1=14",                   // without its parent country
+		"locality=2267057",            // without its parents
+		"country=PT&locality=2267057", // without admin1
+	} {
+		code, _ = do(t, "GET", srv.URL+"/api/gallery/search?"+q, "")
+		assert.Equal(t, http.StatusBadRequest, code, q)
+	}
+	assert.Equal(t, sent, len(*received))
 }
 
 func TestAIStatusMapping(t *testing.T) {
