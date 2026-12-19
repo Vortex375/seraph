@@ -61,7 +61,9 @@ BEN = GalleryPerson(id="a90e", name="Ben", photo_count=12)
 ANNETTE = GalleryPerson(id="c3d4", name="Annette", photo_count=2)
 
 
-def make_resolver(people: list[GalleryPerson], places: list[GalleryPlace]) -> tuple[PhotoQueryResolver, FakeGalleryClient]:
+def make_resolver(
+    people: list[GalleryPerson], places: list[GalleryPlace]
+) -> tuple[PhotoQueryResolver, FakeGalleryClient]:
     client = FakeGalleryClient(people=people, places=places)
     return PhotoQueryResolver(client), client
 
@@ -204,7 +206,13 @@ def test_resolved_query_serializes_with_camel_case_aliases() -> None:
     resolved = ResolvedPhotoQuery(
         text="beach",
         persons=[{"id": "6f1c", "name": "Anna"}],
-        place={"level": "locality", "countryCode": "PT", "admin1Code": "14", "localityId": 2267057, "label": "Lisbon, Portugal"},
+        place={
+            "level": "locality",
+            "countryCode": "PT",
+            "admin1Code": "14",
+            "localityId": 2267057,
+            "label": "Lisbon, Portugal",
+        },
         captured_from=date(2026, 6, 1),
         captured_to=date(2026, 8, 31),
     )
