@@ -57,11 +57,30 @@ carried every conversation below.
   this environment (Devices hub), so no emulator/device could be opened. Everything above
   was verified on web in Chrome only; the Android half of SC-003 (and the "reopen on
   another device" variant of FR-009/FR-010) remains for a manual run on a real device.
+
+The following quickstart sub-checks were **not run** in this attempt — listed so the
+record above is not mistaken for full §2–§5 coverage:
+
+- §2 item 1's "exactly the two Space names" comparison against the file browser — the
+  prerequisite fixtures are absent (the test user has a single Space), so only the
+  listing itself was checked, not a two-Space comparison.
+- §2 item 3 (the R1 mount check) — the prerequisite second Space with a
+  `spaceProviderId`-differing mount is not part of this environment's test user.
 - §2.2's 10-folder SC-001 sample, the second-user SC-005 check, the >200-entry folder
-  case and the search-paradox comparison were not re-run in this attempt; the quickstart
-  test user (one Space, one music folder) does not carry the prerequisite fixtures
-  (second Space, second user) they need. The link/decline/layout checks above are the
-  scope recorded for this run.
+  case and the search-paradox comparison — same missing prerequisite fixtures
+  (second Space, second user); the 10× sample was also not worth re-running given the
+  single successful depth-3 probe above.
+- §3's folder link (folder → file browser) and the album / track / playlist link
+  destinations: the music answers returned the expected links, but tapping those link
+  types to their destination pages was not verified in this run (only the file and
+  photo destinations were).
+- §3's FR-011 old-chat check — no chat predating the feature exists on this stack to
+  reopen.
+- §4 item 3 ("Which playlists do I have?" / "Show me my road trip playlist" listing)
+  — not asked; the SC-004 declines above referenced the "Road trip" playlist but the
+  playlist-listing turn was not run.
+- §5's "system back" variant — an Android gesture; on web only the browser-back and
+  in-app-back variants were exercised (recorded above).
 
 ## Cleanup
 
