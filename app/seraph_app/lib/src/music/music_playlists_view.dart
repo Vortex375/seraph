@@ -533,7 +533,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   Future<List<String>> _songIds() async {
     final songId = widget.songId;
     if (songId != null) return [songId];
-    final result = await widget.client.call('getAlbum', {'id': widget.albumId});
+    final result = await widget.client.call('getAlbum', params: {'id': widget.albumId});
     return [
       for (final song in SubsonicEnvelope.fromJson(result).album?.songs ??
           const <TrackChild>[])

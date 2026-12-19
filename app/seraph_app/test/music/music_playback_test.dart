@@ -130,9 +130,10 @@ class _RecordingClient implements SubsonicClient {
 
   @override
   Future<Map<String, dynamic>> call(
-    String method, [
+    String method, {
     Map<String, dynamic>? params,
-  ]) async {
+    bool post = false,
+  }) async {
     calls.add((method, params));
     if (fail) {
       throw const SubsonicException(70, 'server is down');

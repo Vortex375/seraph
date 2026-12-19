@@ -137,7 +137,7 @@ class _MusicViewState extends State<MusicView> {
   Future<void> _playAlbum(Album album) async {
     if (album.id == null) return;
     try {
-      final result = await widget.client.call('getAlbum', {'id': album.id});
+      final result = await widget.client.call('getAlbum', params: {'id': album.id});
       if (!mounted) return;
       _playAll(SubsonicEnvelope.fromJson(result).album?.songs ?? const []);
     } on Exception {
@@ -368,7 +368,7 @@ class MusicActions {
       playAlbum: (album) async {
         if (album.id == null) return;
         try {
-          final result = await client.call('getAlbum', {'id': album.id});
+          final result = await client.call('getAlbum', params: {'id': album.id});
           playback.playAll(
             SubsonicEnvelope.fromJson(result).album?.songs ?? const [],
           );
@@ -474,7 +474,7 @@ class _StarredTab extends StatelessWidget {
   Future<_StarredData> _load() async {
     final results = await Future.wait([
       actions.client.call('getStarred2'),
-      actions.client.call('getAlbumList2', {'type': 'recent', 'size': 20}),
+      actions.client.call('getAlbumList2', params: {'type': 'recent', 'size': 20}),
     ]);
     return _StarredData(
       starred: SubsonicEnvelope.fromJson(results[0]).starredTwo ??
@@ -603,7 +603,7 @@ class _PagedAlbumListState extends State<_PagedAlbumList>
       _error = null;
     });
     try {
-      final result = await widget.actions.client.call('getAlbumList2', {
+      final result = await widget.actions.client.call('getAlbumList2', params: {
         'type': widget.type,
         'size': _pageSize,
         'offset': _albums.length,
@@ -814,7 +814,7 @@ class _SearchResultsState extends State<_SearchResults> {
   }
 
   Future<SearchResultThree> _load() async {
-    final result = await widget.actions.client.call('search3', {
+    final result = await widget.actions.client.call('search3', params: {
       'query': widget.query,
       'artistCount': 20,
       'albumCount': 20,

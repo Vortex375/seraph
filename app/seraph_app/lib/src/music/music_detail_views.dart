@@ -90,7 +90,7 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
       _error = null;
     });
     try {
-      final result = await _client.call('getArtist', {'id': widget.artistId});
+      final result = await _client.call('getArtist', params: {'id': widget.artistId});
       final envelope = SubsonicEnvelope.fromJson(result);
       if (!mounted) return;
       setState(() => _artist = envelope.artist);
@@ -104,7 +104,7 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
   /// come from `getAlbum`.
   Future<List<TrackChild>> _songsOf(Album album) async {
     if (album.songs.isNotEmpty || album.id == null) return album.songs;
-    final result = await _client.call('getAlbum', {'id': album.id});
+    final result = await _client.call('getAlbum', params: {'id': album.id});
     return SubsonicEnvelope.fromJson(result).album?.songs ?? const [];
   }
 
@@ -302,7 +302,7 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
       _notFound = false;
     });
     try {
-      final result = await _client.call('getAlbum', {'id': widget.albumId});
+      final result = await _client.call('getAlbum', params: {'id': widget.albumId});
       final envelope = SubsonicEnvelope.fromJson(result);
       final album = envelope.album;
       if (!mounted) return;
@@ -358,9 +358,9 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       if (_starred) {
-        await _client.call('unstar', {'id': id});
+        await _client.call('unstar', params: {'id': id});
       } else {
-        await _client.call('star', {'id': id});
+        await _client.call('star', params: {'id': id});
       }
       if (!mounted) return;
       setState(() {
@@ -578,7 +578,7 @@ class _FolderDetailViewState extends State<FolderDetailView> {
       _error = null;
     });
     try {
-      final result = await _client.call('getMusicDirectory', {'id': id});
+      final result = await _client.call('getMusicDirectory', params: {'id': id});
       final envelope = SubsonicEnvelope.fromJson(result);
       if (!mounted) return;
       setState(() {
@@ -731,7 +731,7 @@ class _TrackStarButtonState extends State<_TrackStarButton> {
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await widget.client.call(_starred ? 'unstar' : 'star', {'id': id});
+      await widget.client.call(_starred ? 'unstar' : 'star', params: {'id': id});
       if (!mounted) return;
       setState(() {
         _starred = !_starred;

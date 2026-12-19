@@ -368,7 +368,7 @@ void main() {
           if (client.calls[i] == 'updatePlaylist') client.callParams[i],
       ];
       expect(updates, hasLength(1));
-      return (updates.single?['songIdToAdd'] as List<String>)!;
+      return (updates.single['songIdToAdd'] as List<String>)!;
     }
 
     testWidgets('appends the ids in source order, duplicates kept', (
@@ -585,9 +585,8 @@ class _FakeSubsonicClient extends SubsonicClient {
 
   @override
   Future<Map<String, dynamic>> call(
-    String method, [
+    String method, {
     Map<String, dynamic>? params,
-  ], {
     bool post = false,
   }) async {
     calls.add(method);

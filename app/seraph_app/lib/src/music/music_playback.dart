@@ -189,7 +189,7 @@ class MusicPlayback extends GetxService {
 
   Future<void> _scrobble(String id, bool submission) async {
     try {
-      await client.call('scrobble', <String, dynamic>{
+      await client.call('scrobble', params: <String, dynamic>{
         'id': id,
         'submission': submission ? 'true' : 'false',
       });

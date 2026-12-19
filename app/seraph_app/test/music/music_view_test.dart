@@ -675,9 +675,10 @@ class _FakeSubsonicClient extends SubsonicClient {
 
   @override
   Future<Map<String, dynamic>> call(
-    String method, [
+    String method, {
     Map<String, dynamic>? params,
-  ]) async {
+    bool post = false,
+  }) async {
     calls.add(method);
     callParams.add(params);
     return _responder(method, params);
