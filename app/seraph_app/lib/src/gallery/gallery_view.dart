@@ -467,8 +467,13 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
     }
   }
 
-  /// The people action: pick a face in the dialog, then the grid is
-  /// restricted to that person's photos (see [GallerySearchController.applyAi]).
+  /// The people action: pick a face in the dialog and ADD it to the people
+  /// the search already requires - "Anna and Ben" means both, so picking a
+  /// second person while one is chosen narrows the search further rather
+  /// than swapping who is searched for (US2 scenario 3). Picking an
+  /// already-required person changes nothing: no duplicate pill, no re-search.
+  /// (The People screen's own tile keeps its single-person behaviour: it sets
+  /// exactly that one person.)
   Future<void> _pickPerson() async {
     final search = _search;
     if (search == null) {
@@ -482,8 +487,18 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
       return;
     }
     final ai = controller.filter.value.ai;
+    final required = ai?.persons ?? const <GalleryPerson>[];
+    if (required.any((p) => p.id == picked.id)) {
+      return; // already required: picking changes nothing
+    }
     final ok = await search.applyAi(controller,
-        text: ai?.text, tag: ai?.tag, persons: [picked], query: ai?.query);
+        text: ai?.text,
+        tag: ai?.tag,
+        persons: [
+          ...required,
+          picked,
+        ],
+        query: ai?.query);
     if (!ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not load that person')));

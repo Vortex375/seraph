@@ -392,3 +392,8 @@ Default canonical label vocabulary (`needs-triage`, `needs-info`, `ready-for-age
 ### Domain docs
 
 Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Environment notes
+
+- `flutter` is not on `PATH` in agent sessions here; the SDK lives at
+  `/home/vortex/Development/flutter/flutter/bin` (add it to `PATH`).
