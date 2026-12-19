@@ -311,21 +311,35 @@ class GalleryPlaceFilter {
   int get hashCode => Object.hash(level, countryCode, admin1Code, localityId);
 }
 
-/// The AI half of [GalleryFilter]: the free text, tag and person the server
+/// The AI half of [GalleryFilter]: the free text, tag and people the server
 /// answered together in ONE search call (it combines them), plus the Space
 /// keys (providerId, path) of the hits in the server's score order.
-/// [person] is kept for the pill's avatar.
 class GalleryAiFilter {
   const GalleryAiFilter(
       {this.text,
       this.tag,
-      this.person,
+      this.persons = const [],
+      this.query,
+      this.label,
       this.keys = const [],
       this.byRelevance = false});
 
   final String? text;
   final String? tag;
-  final GalleryPerson? person;
+
+  /// Every person the search requires - all of them must appear in a photo
+  /// (FR-006, FR-017). One pill each, so removing one leaves the rest.
+  final List<GalleryPerson> persons;
+
+  /// The query exactly as the user typed it, kept so reopening the search
+  /// field shows it again ready to edit (FR-014). Distinct from [text], which
+  /// is only the visual description the parse left over.
+  final String? query;
+
+  /// What to call this result set when it has no text, tag or people of its
+  /// own to show: "From chat" for a set the chat agent found.
+  final String? label;
+
   final List<(String, String)> keys;
 
   /// The sort-order pill: with [text], order by [keys] (best match first)
@@ -333,20 +347,167 @@ class GalleryAiFilter {
   final bool byRelevance;
 
   GalleryAiFilter withRelevance(bool value) => GalleryAiFilter(
-      text: text, tag: tag, person: person, keys: keys, byRelevance: value);
+      text: text,
+      tag: tag,
+      persons: persons,
+      query: query,
+      label: label,
+      keys: keys,
+      byRelevance: value);
 
   @override
   bool operator ==(Object other) =>
       other is GalleryAiFilter &&
       other.text == text &&
       other.tag == tag &&
-      other.person?.id == person?.id &&
+      _sameIds(other.persons, persons) &&
+      other.query == query &&
+      other.label == label &&
       other.byRelevance == byRelevance &&
       listEquals(other.keys, keys);
 
   @override
-  int get hashCode =>
-      Object.hash(text, tag, person?.id, byRelevance, keys.length);
+  int get hashCode => Object.hashAll([
+        text,
+        tag,
+        query,
+        label,
+        byRelevance,
+        for (final p in persons) p.id,
+        keys.length,
+      ]);
+}
+
+/// Whether two people lists name the same people in the same order - by id,
+/// since that is what identifies a Person everywhere else and what the search
+/// sends. [GalleryPerson] has no value equality of its own.
+bool _sameIds(List<GalleryPerson> a, List<GalleryPerson> b) =>
+    a.length == b.length &&
+    [for (final p in a) p.id].join('\u001f') ==
+        [for (final p in b) p.id].join('\u001f');
+
+/// What the server made of one typed query (`POST /api/v1/photos/query`, see
+/// contracts/http.md), already in the app's own filter vocabulary.
+///
+/// It lives here rather than beside the other wire models in
+/// `gallery_models.dart` because every field lands on [GalleryFilter]
+/// unchanged - [place] is a [GalleryPlaceFilter] - and that file cannot see
+/// this one.
+class GalleryParsedQuery {
+  const GalleryParsedQuery({
+    this.text,
+    this.tag,
+    this.persons = const [],
+    this.place,
+    this.capturedFrom,
+    this.capturedTo,
+    this.unresolvedPeople = const [],
+    this.unresolvedPlace,
+  });
+
+  /// The visual description only: people, places and dates are removed, so
+  /// those words cannot distort the match (FR-004).
+  final String? text;
+  final String? tag;
+
+  /// The named people, resolved against the user's own Persons.
+  final List<GalleryPerson> persons;
+
+  final GalleryPlaceFilter? place;
+
+  /// Inclusive whole capture WALL days (ADR 0003), the same shape
+  /// [GalleryFilter.capturedFrom]/`To` take.
+  final DateTime? capturedFrom;
+  final DateTime? capturedTo;
+
+  /// What could not be resolved, by the name the user typed (FR-002, US4):
+  /// people with no matching Person, and a place with no matching Place.
+  /// Reported to the user, never dropped in silence.
+  final List<String> unresolvedPeople;
+  final String? unresolvedPlace;
+
+  /// True when nothing usable came back - no text, people, Place or dates.
+  /// That is the "search the whole query as plain text" case (FR-015); an
+  /// answer that only reports unresolved names is equally empty, since there
+  /// is still nothing to filter by and the user is told about them either way.
+  bool get isEmpty =>
+      text == null &&
+      tag == null &&
+      persons.isEmpty &&
+      place == null &&
+      capturedFrom == null &&
+      capturedTo == null;
+
+  factory GalleryParsedQuery.fromJson(Map<String, dynamic>? json) {
+    final unresolved = json?['unresolved'];
+    final rawPersons = json?['persons'];
+    return GalleryParsedQuery(
+      text: _jsonText(json?['text']),
+      tag: _jsonText(json?['tag']),
+      persons: rawPersons is List
+          ? [
+              for (final p in rawPersons.whereType<Map<String, dynamic>>())
+                // A resolved person carries no photo count or cover: the
+                // server sends {id, name} only.
+                GalleryPerson(
+                  id: p['id'] as String? ?? '',
+                  name: p['name'] as String? ?? '',
+                  photoCount: 0,
+                ),
+            ]
+          : const [],
+      place: json?['place'] is Map<String, dynamic>
+          ? _jsonPlace(json?['place'] as Map<String, dynamic>)
+          : null,
+      capturedFrom: _jsonWallDay(json?['capturedFrom']),
+      capturedTo: _jsonWallDay(json?['capturedTo']),
+      unresolvedPeople: unresolved is Map
+          ? [
+              for (final name
+                  in (unresolved['people'] as List?)?.whereType<String>() ??
+                      const <String>[])
+                name,
+            ]
+          : const [],
+      unresolvedPlace: _jsonText(unresolved is Map ? unresolved['place'] : null),
+    );
+  }
+}
+
+String? _jsonText(Object? value) =>
+    value is String && value.isNotEmpty ? value : null;
+
+/// A `YYYY-MM-DD` capture wall day, as whole UTC days - only the year, month
+/// and day of it are ever read ([GalleryFilter]'s date range compares those).
+DateTime? _jsonWallDay(Object? value) {
+  final parsed = value is String ? DateTime.tryParse(value) : null;
+  return parsed == null
+      ? null
+      : DateTime.utc(parsed.year, parsed.month, parsed.day);
+}
+
+/// The most specific level the answer actually carries, and no Place at all
+/// when there is not even a country code. The country code is kept at every
+/// level, as the contract promises, so a country filter over the answer is
+/// possible without re-reading it.
+GalleryPlaceFilter? _jsonPlace(Map<String, dynamic> json) {
+  final country = json['countryCode'] as String?;
+  if (country == null) {
+    return null;
+  }
+  final admin1 = json['admin1Code'] as String?;
+  final locality = json['localityId'];
+  return GalleryPlaceFilter(
+    level: switch (json['level']) {
+      'locality' when locality is int => GalleryPlaceLevel.locality,
+      'admin1' when admin1 != null => GalleryPlaceLevel.admin1,
+      _ => GalleryPlaceLevel.country,
+    },
+    label: json['label'] as String? ?? '',
+    countryCode: country,
+    admin1Code: admin1,
+    localityId: locality is int ? locality : null,
+  );
 }
 
 /// `lhs IN (SELECT value FROM json_each(?))`: membership in a JSON array
@@ -427,7 +588,7 @@ class GalleryFilter {
   /// True while a free-text search is sorted by relevance
   /// ([GalleryAiFilter.byRelevance]): the grid is then ordered by the
   /// server's score ([GalleryAiFilter.keys]) instead of Capture Date, and
-  /// has no month boundaries. Tag and person are plain membership.
+  /// has no month boundaries. Tag and people are plain membership.
   bool get ranked => ai?.text != null && ai!.byRelevance;
 
   /// True when anything at all is being filtered - what the UI uses to
@@ -460,14 +621,14 @@ class GalleryFilter {
       );
 
   /// How many of the filters are on (Availability, date range, Place, and
-  /// the AI text, tag and person each) - the filter menu's badge.
+  /// the AI text, tag and each person) - the filter menu's badge.
   int get activeCount =>
       (availability != GalleryAvailabilityFilter.all ? 1 : 0) +
       (capturedFrom != null || capturedTo != null ? 1 : 0) +
       (place != null ? 1 : 0) +
       (ai?.text != null ? 1 : 0) +
       (ai?.tag != null ? 1 : 0) +
-      (ai?.person != null ? 1 : 0);
+      (ai?.persons.length ?? 0);
 
   @override
   bool operator ==(Object other) =>

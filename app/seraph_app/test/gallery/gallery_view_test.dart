@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -40,14 +42,26 @@ void main() {
   late GalleryGridController controller;
 
   Future<void> setUpGallery(
-      {int itemCount = 0, FakeLocalSource? localSource}) async {
+      {int itemCount = 0,
+      FakeLocalSource? localSource,
+      String placeCountryCode = '',
+      String placeAdmin1Code = '',
+      int placeLocalityId = 0,
+      String placeLocality = ''}) async {
     Get.testMode = true;
     Get.reset();
 
     db = openTestMirrorDatabase();
     mirror = GalleryMirror(db);
     if (itemCount > 0) {
-      await populateMirror(db, count: itemCount);
+      await populateMirror(
+        db,
+        count: itemCount,
+        placeCountryCode: placeCountryCode,
+        placeAdmin1Code: placeAdmin1Code,
+        placeLocalityId: placeLocalityId,
+        placeLocality: placeLocality,
+      );
     }
 
     final dio = Dio();
@@ -1157,7 +1171,7 @@ void main() {
     await tester.tap(find.text('Anna'));
     await tester.pumpAndSettle();
 
-    expect(controller.filter.value.ai?.person?.id, 'p1');
+    expect(controller.filter.value.ai?.persons.map((p) => p.id), ['p1']);
     expect(controller.totalCount.value, 2);
     expect(find.widgetWithText(Chip, 'Anna'), findsOneWidget);
 
@@ -1292,7 +1306,7 @@ void main() {
     await tester.pumpAndSettle();
     await controller.setFilter(const GalleryFilter(
         ai: GalleryAiFilter(
-            person: GalleryPerson(id: 'p1', name: 'Anna', photoCount: 2),
+            persons: [GalleryPerson(id: 'p1', name: 'Anna', photoCount: 2)],
             keys: [('space-a', '/Photos/photo-0.jpg')])));
     expect(controller.totalCount.value, 1);
 
@@ -1321,8 +1335,143 @@ void main() {
 
     expect(find.byType(GalleryPeopleView), findsNothing);
     expect(find.byType(GalleryView), findsOneWidget);
-    expect(controller.filter.value.ai?.person?.id, 'p1');
+    expect(controller.filter.value.ai?.persons.map((p) => p.id), ['p1']);
     expect(controller.totalCount.value, 2);
+  });
+
+  /// A search controller on a [FakeGalleryService]: the test answers the
+  /// parse and the search itself, so these tests are about what the search
+  /// bar does with the answer (US1) rather than about the wire.
+  FakeGalleryService putAskSearch() {
+    final service = FakeGalleryService();
+    Get.put(GallerySearchController(service, mirror)..available.value = true);
+    return service;
+  }
+
+  testWidgets('a typed query becomes its pills, and the field shows the query '
+      'again', (tester) async {
+    await setUpGallery(
+      itemCount: 5,
+      placeCountryCode: 'PT',
+      placeAdmin1Code: '14',
+      placeLocalityId: 2267057,
+      placeLocality: 'Lisbon',
+    );
+    final service = putAskSearch();
+    service.parseAnswer = GalleryParsedQuery(
+      text: 'beach',
+      persons: [GalleryPerson(id: 'p1', name: 'Anna', photoCount: 2)],
+      place: GalleryPlaceFilter.locality(2267057, label: 'Lisbon, Portugal'),
+      // The whole year the mirror's photos fall in, so the range narrows
+      // nothing here and the count is about the Place and the hits.
+      capturedFrom: DateTime.utc(2026, 1, 1),
+      capturedTo: DateTime.utc(2026, 12, 31),
+    );
+    service.hits = ['/Photos/photo-0.jpg', '/Photos/photo-2.jpg'];
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await searchFor(tester, 'Anna at the beach in Lisbon');
+
+    expect(find.widgetWithText(InputChip, 'beach'), findsOneWidget);
+    expect(find.widgetWithText(Chip, 'Lisbon, Portugal'), findsOneWidget);
+    expect(find.text('Searched as plain text'), findsNothing);
+    expect(controller.filter.value.ai!.persons.map((p) => p.id), ['p1']);
+    expect(controller.totalCount.value, 2);
+
+    // The pill bar scrolls, and on a phone-width surface the person pill is
+    // past the fold: scroll it into view rather than assume it is laid out.
+    expect(find.widgetWithText(Chip, 'Anna'), findsNothing);
+    await tester.drag(find.byType(ListView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(Chip, 'Anna'), findsOneWidget);
+
+    // FR-014: tapping the text pill reopens the field on the typed query.
+    await tester.tap(find.widgetWithText(InputChip, 'beach'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Anna at the beach in Lisbon');
+  });
+
+  testWidgets('a query that cannot be understood is searched as plain text, '
+      'and the user is told so', (tester) async {
+    await setUpGallery(itemCount: 3);
+    final service = putAskSearch();
+    service.parseAnswer = TimeoutException('no answer in time');
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await searchFor(tester, 'dog in the snow');
+
+    expect(find.text('Searched as plain text'), findsOneWidget);
+    expect(find.widgetWithText(InputChip, 'dog in the snow'), findsOneWidget);
+    expect(controller.filter.value.ai!.text, 'dog in the snow');
+    expect(controller.filter.value.ai!.persons, isEmpty);
+    expect(service.lastSearch.q, 'dog in the snow');
+  });
+
+  testWidgets('removing the Place pill searches again without it',
+      (tester) async {
+    await setUpGallery(
+      itemCount: 5,
+      placeCountryCode: 'PT',
+      placeAdmin1Code: '14',
+      placeLocalityId: 2267057,
+      placeLocality: 'Lisbon',
+    );
+    final service = putAskSearch();
+    service.parseAnswer = GalleryParsedQuery(
+      text: 'beach',
+      place: GalleryPlaceFilter.locality(2267057, label: 'Lisbon, Portugal'),
+    );
+    service.hits = ['/Photos/photo-0.jpg', '/Photos/photo-2.jpg'];
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+    await searchFor(tester, 'beach in Lisbon');
+    expect(controller.filter.value.place, isNotNull);
+    service.searches.clear();
+
+    await tester.tap(find.descendant(
+        of: find.widgetWithText(Chip, 'Lisbon, Portugal'),
+        matching: find.byTooltip('Delete')));
+    await tester.pumpAndSettle();
+
+    expect(controller.filter.value.place, isNull);
+    // The server is asked again with the parts that are left, and without
+    // the Place, so the hit list is the intersection of those alone.
+    expect(service.lastSearch.q, 'beach');
+    expect(service.lastSearch.locality, isNull);
+    expect(controller.totalCount.value, 2);
+  });
+
+  testWidgets('removing the date pill searches again without the range',
+      (tester) async {
+    await setUpGallery(itemCount: 5);
+    final service = putAskSearch();
+    service.parseAnswer = GalleryParsedQuery(
+      text: 'sunset',
+      capturedFrom: DateTime.utc(2026, 6, 1),
+      capturedTo: DateTime.utc(2026, 8, 31),
+    );
+    service.hits = ['/Photos/photo-0.jpg'];
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+    await searchFor(tester, 'sunset over the sea in 2026');
+    expect(controller.filter.value.capturedFrom, isNotNull);
+    service.searches.clear();
+
+    // The chips run Availability, date range, Place, text, sort, tag, people:
+    // with none of the first three set, the date range is the first Chip.
+    await tester.tap(find.descendant(
+        of: find.byType(Chip).first, matching: find.byTooltip('Delete')));
+    await tester.pumpAndSettle();
+
+    expect(controller.filter.value.capturedFrom, isNull);
+    expect(controller.filter.value.capturedTo, isNull);
+    expect(service.lastSearch.from, isNull);
+    expect(service.lastSearch.to, isNull);
+    expect(service.lastSearch.q, 'sunset');
   });
 }
 
