@@ -28,6 +28,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"umbasa.net/seraph/events"
+	"umbasa.net/seraph/gallery/geo"
 )
 
 // dispatchThumbnailWarm publishes a ThumbnailWarmRequest fire-and-forget
@@ -261,17 +262,42 @@ func (g *GalleryProvider) recordUnsupported(ctx context.Context, providerId stri
 	})
 }
 
+// photoMetaFor builds the events.GalleryPhotoMeta carried by upserted and
+// metadata events from the values a write just stored: the photo's true
+// instant, its UTC offset (nil when unknown), and the GPS-resolved Place -
+// a nil Place gives a nil place, mirroring the stored document. deleted
+// events never carry meta and pass nil instead.
+func photoMetaFor(capturedAt int64, capturedAtOffset *int, place *geo.Place) *events.GalleryPhotoMeta {
+	meta := &events.GalleryPhotoMeta{
+		CapturedAt:       capturedAt,
+		CapturedAtOffset: capturedAtOffset,
+	}
+	if place != nil {
+		meta.Place = &events.GalleryPhotoPlace{
+			CountryCode: place.CountryCode,
+			Country:     place.Country,
+			Admin1Code:  place.Admin1Code,
+			Admin1:      place.Admin1,
+			LocalityId:  place.LocalityId,
+			Locality:    place.Locality,
+		}
+	}
+	return meta
+}
+
 // dispatchPhotoChanged publishes a GalleryPhotoChangedEvent fire-and-forget
 // onto the durable work queue gallery-ai consumes, with the same failure
 // policy as dispatchThumbnailWarm: a failed publish is logged and never
 // fails the write it follows. seq is the photo's seq as stamped by that
-// write. A no-op unless ai.enabled is set (nothing would consume the queue).
-func (g *GalleryProvider) dispatchPhotoChanged(ctx context.Context, providerId string, filePath string, change string, seq int64) {
+// write. meta carries the photo's metadata on upserted and metadata events
+// and is nil on deleted (see events.GalleryPhotoChangedEvent). A no-op
+// unless ai.enabled is set (nothing would consume the queue).
+func (g *GalleryProvider) dispatchPhotoChanged(ctx context.Context, providerId string, filePath string, change string, seq int64, meta *events.GalleryPhotoMeta) {
 	if g.js == nil || !g.aiEnabled {
 		return
 	}
 
-	if err := g.publishPhotoChanged(ctx, providerId, filePath, change, seq); err != nil {
+	if err := g.publishPhotoChanged(ctx, providerId, filePath, change, seq, meta); err != nil {
 		g.log.Error("failed to publish GalleryPhotoChangedEvent; gallery-ai will not see this change until the photo is touched again",
 			"providerId", providerId, "path", filePath, "change", change, "error", err)
 	}
@@ -279,12 +305,13 @@ func (g *GalleryProvider) dispatchPhotoChanged(ctx context.Context, providerId s
 
 // publishPhotoChanged publishes one GalleryPhotoChangedEvent and returns the
 // error; callers guard on g.js/g.aiEnabled.
-func (g *GalleryProvider) publishPhotoChanged(ctx context.Context, providerId string, filePath string, change string, seq int64) error {
+func (g *GalleryProvider) publishPhotoChanged(ctx context.Context, providerId string, filePath string, change string, seq int64, meta *events.GalleryPhotoMeta) error {
 	data, err := json.Marshal(events.GalleryPhotoChangedEvent{
 		ProviderID: providerId,
 		Path:       filePath,
 		Change:     change,
 		Seq:        seq,
+		Meta:       meta,
 	})
 	if err != nil {
 		return fmt.Errorf("marshal GalleryPhotoChangedEvent: %w", err)

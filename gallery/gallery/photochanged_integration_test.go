@@ -81,6 +81,38 @@ func (w *changeWatcher) forPath(path string) []events.GalleryPhotoChangedEvent {
 	return out
 }
 
+// ofType returns the events observed with one change kind.
+func (w *changeWatcher) ofType(change string) []events.GalleryPhotoChangedEvent {
+	var out []events.GalleryPhotoChangedEvent
+	for _, ev := range w.snapshot() {
+		if ev.Change == change {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// expectedPhotoMeta projects a stored GalleryPhoto onto the
+// events.GalleryPhotoMeta shape the changed-event contract carries: nil
+// Place gives a nil place, everything else is copied verbatim.
+func expectedPhotoMeta(p *gallery.GalleryPhoto) *events.GalleryPhotoMeta {
+	meta := &events.GalleryPhotoMeta{
+		CapturedAt:       p.CapturedAt,
+		CapturedAtOffset: p.CapturedAtOffset,
+	}
+	if p.Place != nil {
+		meta.Place = &events.GalleryPhotoPlace{
+			CountryCode: p.Place.CountryCode,
+			Country:     p.Place.Country,
+			Admin1Code:  p.Place.Admin1Code,
+			Admin1:      p.Place.Admin1,
+			LocalityId:  p.Place.LocalityId,
+			Locality:    p.Place.Locality,
+		}
+	}
+	return meta
+}
+
 func (w *changeWatcher) waitForPath(t *testing.T, path string, n int) []events.GalleryPhotoChangedEvent {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -129,6 +161,7 @@ func TestPhotoChangedUpsertedOnCreateCarriesStoredSeq(t *testing.T) {
 		Path:       physicalPath,
 		Change:     events.GalleryPhotoUpserted,
 		Seq:        photo.Seq,
+		Meta:       expectedPhotoMeta(photo),
 	}}, got)
 	assert.Greater(t, photo.Seq, int64(0))
 
@@ -193,6 +226,7 @@ func TestPhotoChangedDeletedCarriesNewSeq(t *testing.T) {
 	assert.Equal(t, events.GalleryPhotoDeleted, got[1].Change)
 	assert.Equal(t, "physical-photos", got[1].ProviderID)
 	assert.Greater(t, got[1].Seq, first.Seq)
+	assert.Nil(t, got[1].Meta, "a deleted event never carries meta")
 	photo := waitForPhotoState(t, db, "physical-photos", physicalPath,
 		func(p *gallery.GalleryPhoto) bool { return p.Deleted }, "tombstoned")
 	assert.Equal(t, photo.Seq, got[1].Seq)
@@ -264,29 +298,45 @@ func TestPhotoChangedBackfillPublishesOnlyForInsertedRows(t *testing.T) {
 	assert.Len(t, w.forPath(physicalPath), 1)
 }
 
-func TestPhotoChangedMetadataSweepPublishesNothing(t *testing.T) {
+// TestPhotoChangedUpsertedCarriesMetaMatchingStoredDocument covers the
+// ingestion half of the metadata contract: ingesting a photo whose EXIF
+// carries a date, an offset and GPS coordinates publishes an upserted
+// event whose meta matches the stored document exactly - true instant,
+// offset, and the GPS-resolved Place.
+func TestPhotoChangedUpsertedCarriesMetaMatchingStoredDocument(t *testing.T) {
 	requireIntegration(t)
 	enableAI(t)
 
-	provider, nc, db := getGalleryProvider(t)
-	dir := startFileProvider(t, "physical-photos")
-	subscribeSpaceResolve(t, nc, map[string][]string{"pino": {"photos"}})
-	w := watchPhotoChanged(t, nc)
+	nc, db := startGalleryProvider(t, map[string][]string{"pino": {"photos"}})
+	clearSourceFolders(t, db)
 	clearPhotos(t, db)
-	writeFixture(t, dir, "/holidays/sweep-me.jpg", exifLisbonJPEG(t))
-	insertStalePhoto(t, db, "physical-photos", "/holidays/sweep-me.jpg", nil)
-	require.NoError(t, provider.Start())
-	t.Cleanup(func() {
-		provider.Stop()
-		nc.Close()
-	})
+	w := watchPhotoChanged(t, nc)
+	dir := startFileProvider(t, "physical-photos")
+	addHolidaysFolder(t, nc)
 
-	// the sweep really ran (and bumped seq)...
-	waitForPhotoState(t, db, "physical-photos", "/holidays/sweep-me.jpg",
-		func(p *gallery.GalleryPhoto) bool { return p.MetadataVersion == 3 && p.Seq > 0 }, "swept")
-	// ...yet published nothing
-	time.Sleep(300 * time.Millisecond)
-	assert.Empty(t, w.snapshot())
+	physicalPath := "/mounted/photos/holidays/lisbon.jpg"
+	data := exifLisbonJPEG(t)
+	writeFixture(t, dir, physicalPath, data)
+	publishFileChanged(t, nc, "physical-photos", physicalPath, events.FileChangedEventCreated, int64(len(data)), time.Now().Unix(), "image/jpeg")
+
+	photo := waitForPhoto(t, db, "physical-photos", physicalPath)
+	got := w.waitForPath(t, physicalPath, 1)[0]
+
+	assert.Equal(t, events.GalleryPhotoUpserted, got.Change)
+	require.NotNil(t, got.Meta, "an upserted event carries meta")
+	assert.Equal(t, expectedPhotoMeta(photo), got.Meta, "event meta matches the stored document")
+
+	// explicit shape checks on top of the comparison: EXIF wall clock minus
+	// the offset, and the GPS-resolved Place.
+	wall := time.Date(2021, 7, 5, 14, 30, 0, 0, time.UTC)
+	assert.Equal(t, wall.Add(-2*time.Hour).Unix(), photo.CapturedAt)
+	require.NotNil(t, photo.CapturedAtOffset)
+	assert.Equal(t, 7200, *photo.CapturedAtOffset)
+	require.NotNil(t, got.Meta.Place)
+	assert.Equal(t, "PT", got.Meta.Place.CountryCode)
+	assert.Equal(t, "Portugal", got.Meta.Place.Country)
+	assert.Equal(t, "Lisbon", got.Meta.Place.Locality)
+	assert.Equal(t, int64(2267057), got.Meta.Place.LocalityId)
 }
 
 func TestPhotoChangedNothingPublishedWhenAIDisabled(t *testing.T) {
