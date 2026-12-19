@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -323,7 +324,11 @@ func startWith(t *testing.T, o startOpts) *env {
 }
 
 func (e *env) publish(t *testing.T, change string, seq int64) {
-	data, _ := json.Marshal(events.GalleryPhotoChangedEvent{ProviderID: "p", Path: "/a.jpg", Change: change, Seq: seq})
+	e.publishEvent(t, events.GalleryPhotoChangedEvent{ProviderID: "p", Path: "/a.jpg", Change: change, Seq: seq})
+}
+
+func (e *env) publishEvent(t *testing.T, ev events.GalleryPhotoChangedEvent) {
+	data, _ := json.Marshal(ev)
 	_, err := e.js.Publish(context.Background(), events.GalleryPhotoChangedTopic, data)
 	require.NoError(t, err)
 }
@@ -663,4 +668,258 @@ func TestEnsureDatabaseCreatesMissingDatabaseIdempotently(t *testing.T) {
 	require.NoError(t, galleryai.EnsureDatabase(context.Background(), url))
 	require.NoError(t, galleryai.EnsureDatabase(context.Background(), url))
 	require.NoError(t, galleryai.ApplyMigrations(url))
+}
+
+// --- photo metadata (Capture Date and Place) storage -------------------------
+
+// photoMeta holds the metadata columns of one photos row; nil fields are SQL NULL.
+type photoMeta struct {
+	capturedAt       *int64
+	capturedAtOffset *int
+	countryCode      *string
+	country          *string
+	admin1Code       *string
+	admin1           *string
+	localityId       *int64
+	locality         *string
+	metaSeq          *int64
+}
+
+func (e *env) photoMeta(t *testing.T, path string) photoMeta {
+	t.Helper()
+	var m photoMeta
+	require.NoError(t, e.pool.QueryRow(context.Background(), `
+		SELECT captured_at, captured_at_offset, country_code, country, admin1_code, admin1, locality_id, locality, meta_seq
+		FROM photos WHERE provider_id = 'p' AND path = $1`, path).Scan(
+		&m.capturedAt, &m.capturedAtOffset, &m.countryCode, &m.country, &m.admin1Code, &m.admin1, &m.localityId, &m.locality, &m.metaSeq))
+	return m
+}
+
+func lisbonPlace() *events.GalleryPhotoPlace {
+	return &events.GalleryPhotoPlace{
+		CountryCode: "PT", Country: "Portugal",
+		Admin1Code: "14", Admin1: "Lisbon",
+		LocalityId: 2267057, Locality: "Lisbon",
+	}
+}
+
+func testMeta(capturedAt int64, offset *int, place *events.GalleryPhotoPlace) *events.GalleryPhotoMeta {
+	return &events.GalleryPhotoMeta{CapturedAt: capturedAt, CapturedAtOffset: offset, Place: place}
+}
+
+// faces lists a photo's faces in a stable order, as strings including the manual flag.
+func (e *env) faces(t *testing.T) []string {
+	t.Helper()
+	rows, err := e.pool.Query(context.Background(), `
+		SELECT box_x1::text, box_y1::text, box_x2::text, box_y2::text, score::text, manual, deferred, clustered, embedding::text
+		FROM faces WHERE provider_id = 'p' AND path = '/a.jpg'`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var x1, y1, x2, y2, score, emb string
+		var manual, deferred, clustered bool
+		require.NoError(t, rows.Scan(&x1, &y1, &x2, &y2, &score, &manual, &deferred, &clustered, &emb))
+		out = append(out, fmt.Sprintf("%s %s %s %s %s %v %v %v %s", x1, y1, x2, y2, score, manual, deferred, clustered, emb))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// row dumps every photos column of /a.jpg as one comparable string.
+func (e *env) row(t *testing.T) string {
+	t.Helper()
+	var seq int64
+	var deleted bool
+	var model, errText *string
+	var analysedAt *time.Time
+	var capAt, capOff, lid, mseq *int64
+	var cc, country, ac, a1, loc *string
+	require.NoError(t, e.pool.QueryRow(context.Background(), `
+		SELECT seq, deleted, model, error, analysed_at, captured_at, captured_at_offset,
+		       country_code, country, admin1_code, admin1, locality_id, locality, meta_seq
+		FROM photos WHERE provider_id = 'p' AND path = '/a.jpg'`).Scan(
+		&seq, &deleted, &model, &errText, &analysedAt, &capAt, &capOff, &cc, &country, &ac, &a1, &lid, &loc, &mseq))
+	return strings.Join([]string{
+		fmt.Sprintf("%d", seq), fmt.Sprintf("%v", deleted), derefPtr(model), derefPtr(errText), derefPtr(analysedAt),
+		derefPtr(capAt), derefPtr(capOff), derefPtr(cc), derefPtr(country), derefPtr(ac), derefPtr(a1), derefPtr(lid), derefPtr(loc), derefPtr(mseq),
+	}, " ")
+}
+
+func derefPtr[T any](p *T) string {
+	if p == nil {
+		return "NULL"
+	}
+	return fmt.Sprintf("%v", *p)
+}
+
+// (a) an upserted event with meta stores the metadata columns with meta_seq = seq
+func TestUpsertedWithMetaStoresMetadataColumns(t *testing.T) {
+	e := start(t)
+	offset := 7200
+	e.publishEvent(t, events.GalleryPhotoChangedEvent{ProviderID: "p", Path: "/a.jpg", Change: events.GalleryPhotoUpserted, Seq: 5,
+		Meta: testMeta(1719835200, &offset, lisbonPlace())})
+	e.publishEvent(t, events.GalleryPhotoChangedEvent{ProviderID: "p", Path: "/b.jpg", Change: events.GalleryPhotoUpserted, Seq: 6})
+	e.waitAcked(t)
+
+	m := e.photoMeta(t, "/a.jpg")
+	require.NotNil(t, m.capturedAt)
+	assert.EqualValues(t, 1719835200, *m.capturedAt)
+	require.NotNil(t, m.capturedAtOffset)
+	assert.Equal(t, 7200, *m.capturedAtOffset)
+	require.NotNil(t, m.countryCode)
+	assert.Equal(t, "PT", *m.countryCode)
+	require.NotNil(t, m.country)
+	assert.Equal(t, "Portugal", *m.country)
+	require.NotNil(t, m.admin1Code)
+	assert.Equal(t, "14", *m.admin1Code)
+	require.NotNil(t, m.admin1)
+	assert.Equal(t, "Lisbon", *m.admin1)
+	require.NotNil(t, m.localityId)
+	assert.EqualValues(t, 2267057, *m.localityId)
+	require.NotNil(t, m.locality)
+	assert.Equal(t, "Lisbon", *m.locality)
+	require.NotNil(t, m.metaSeq)
+	assert.EqualValues(t, 5, *m.metaSeq)
+
+	// an upserted without meta stores no metadata at all
+	assert.Equal(t, photoMeta{}, e.photoMeta(t, "/b.jpg"))
+}
+
+// (b) a metadata event updates only the metadata columns; analysis, embeddings
+// and faces (including a manual face) are untouched, and no ML call is made
+func TestMetadataEventUpdatesOnlyMetadata(t *testing.T) {
+	e := start(t)
+	offset := 3600
+	e.publishEvent(t, events.GalleryPhotoChangedEvent{ProviderID: "p", Path: "/a.jpg", Change: events.GalleryPhotoUpserted, Seq: 5,
+		Meta: testMeta(1719835200, &offset, lisbonPlace())})
+	e.waitAcked(t)
+	require.EqualValues(t, 1, e.ml.calls.Load())
+
+	// a manually assigned face must survive untouched
+	_, err := e.pool.Exec(context.Background(), `
+		INSERT INTO faces (provider_id, path, box_x1, box_y1, box_x2, box_y2, score, manual, embedding)
+		VALUES ('p', '/a.jpg', 0, 0, 1, 1, 1, true, ('[1,' || repeat('0,', 510) || '0]')::vector)`)
+	require.NoError(t, err)
+
+	var seqBefore int64
+	var modelBefore string
+	var analysedAtBefore time.Time
+	var embeddingBefore string
+	require.NoError(t, e.pool.QueryRow(context.Background(),
+		`SELECT seq, model, analysed_at FROM photos WHERE provider_id = 'p' AND path = '/a.jpg'`).Scan(&seqBefore, &modelBefore, &analysedAtBefore))
+	require.NoError(t, e.pool.QueryRow(context.Background(),
+		`SELECT embedding::text FROM photo_embeddings WHERE provider_id = 'p' AND path = '/a.jpg'`).Scan(&embeddingBefore))
+	facesBefore := e.faces(t)
+	require.Len(t, facesBefore, 2, "the ML face plus the manual face")
+	mlCalls, thumbsCalls := e.ml.calls.Load(), e.thumbs.calls.Load()
+
+	newOffset := -18000
+	e.publishEvent(t, events.GalleryPhotoChangedEvent{ProviderID: "p", Path: "/a.jpg", Change: events.GalleryPhotoMetadata, Seq: 6,
+		Meta: testMeta(1751328000, &newOffset, nil)})
+	e.waitAcked(t)
+
+	// the metadata columns now carry the new values; a nil place clears the old ones
+	m := e.photoMeta(t, "/a.jpg")
+	require.NotNil(t, m.capturedAt)
+	assert.EqualValues(t, 1751328000, *m.capturedAt)
+	require.NotNil(t, m.capturedAtOffset)
+	assert.Equal(t, -18000, *m.capturedAtOffset)
+	assert.Nil(t, m.countryCode)
+	assert.Nil(t, m.country)
+	assert.Nil(t, m.admin1Code)
+	assert.Nil(t, m.admin1)
+	assert.Nil(t, m.localityId)
+	assert.Nil(t, m.locality)
+	require.NotNil(t, m.metaSeq)
+	assert.EqualValues(t, 6, *m.metaSeq)
+
+	// seq, model, analysed_at, embeddings and faces are unchanged
+	var seqAfter int64
+	var modelAfter string
+	var analysedAtAfter time.Time
+	var embeddingAfter string
+	require.NoError(t, e.pool.QueryRow(context.Background(),
+		`SELECT seq, model, analysed_at FROM photos WHERE provider_id = 'p' AND path = '/a.jpg'`).Scan(&seqAfter, &modelAfter, &analysedAtAfter))
+	require.NoError(t, e.pool.QueryRow(context.Background(),
+		`SELECT embedding::text FROM photo_embeddings WHERE provider_id = 'p' AND path = '/a.jpg'`).Scan(&embeddingAfter))
+	assert.Equal(t, seqBefore, seqAfter)
+	assert.Equal(t, modelBefore, modelAfter)
+	assert.Equal(t, analysedAtBefore, analysedAtAfter)
+	assert.Equal(t, embeddingBefore, embeddingAfter)
+	assert.Equal(t, facesBefore, e.faces(t))
+	assert.Equal(t, mlCalls, e.ml.calls.Load(), "a metadata event must not call the ML server")
+	assert.Equal(t, thumbsCalls, e.thumbs.calls.Load(), "a metadata event must not fetch a thumbnail")
+}
+
+// (c) metadata at seq N+1, then a late upserted at seq N: the N+1 metadata
+// stays and N's analysis remains stored
+func TestLateUpsertedKeepsNewerMetadata(t *testing.T) {
+	e := start(t)
+	e.publish(t, events.GalleryPhotoUpserted, 5) // analysed at seq 5, no metadata yet
+	e.waitAcked(t)
+
+	offset := 3600
+	e.publishEvent(t, events.GalleryPhotoChangedEvent{ProviderID: "p", Path: "/a.jpg", Change: events.GalleryPhotoMetadata, Seq: 6,
+		Meta: testMeta(1719835200, &offset, lisbonPlace())})
+	e.waitAcked(t)
+
+	// the seq-5 upserted is redelivered late, carrying the metadata it had then
+	e.publishEvent(t, events.GalleryPhotoChangedEvent{ProviderID: "p", Path: "/a.jpg", Change: events.GalleryPhotoUpserted, Seq: 5,
+		Meta: testMeta(1600000000, nil, nil)})
+	e.waitAcked(t)
+
+	// the late upserted is stale: no analysis and no thumbnail, and the newer metadata stays
+	assert.EqualValues(t, 1, e.ml.calls.Load())
+	assert.EqualValues(t, 1, e.thumbs.calls.Load())
+	m := e.photoMeta(t, "/a.jpg")
+	require.NotNil(t, m.capturedAt)
+	assert.EqualValues(t, 1719835200, *m.capturedAt)
+	require.NotNil(t, m.capturedAtOffset)
+	assert.Equal(t, 3600, *m.capturedAtOffset)
+	require.NotNil(t, m.countryCode)
+	assert.Equal(t, "PT", *m.countryCode)
+	require.NotNil(t, m.metaSeq)
+	assert.EqualValues(t, 6, *m.metaSeq)
+
+	// seq 5's analysis is still stored
+	seq, deleted, errText := e.photo(t)
+	assert.EqualValues(t, 5, seq)
+	assert.False(t, deleted)
+	assert.Nil(t, errText)
+	assert.Equal(t, 1, e.count(t, "photo_embeddings"))
+	assert.Equal(t, 1, e.count(t, "faces"))
+}
+
+// (d) metadata for an unknown photo is acked and inserts nothing
+func TestMetadataForUnknownPhotoIsAckedAndInsertsNothing(t *testing.T) {
+	e := start(t)
+	offset := 3600
+	e.publishEvent(t, events.GalleryPhotoChangedEvent{ProviderID: "p", Path: "/ghost.jpg", Change: events.GalleryPhotoMetadata, Seq: 3,
+		Meta: testMeta(1719835200, &offset, lisbonPlace())})
+	e.waitAcked(t)
+
+	assert.Equal(t, 0, e.count(t, "photos"))
+	assert.Equal(t, 0, e.count(t, "faces"))
+	assert.EqualValues(t, 0, e.ml.calls.Load())
+	assert.EqualValues(t, 0, e.thumbs.calls.Load())
+}
+
+// (e) replaying the same metadata event twice gives the same row
+func TestMetadataReplayIsIdempotent(t *testing.T) {
+	e := start(t)
+	e.publish(t, events.GalleryPhotoUpserted, 5)
+	e.waitAcked(t)
+
+	offset := 3600
+	ev := events.GalleryPhotoChangedEvent{ProviderID: "p", Path: "/a.jpg", Change: events.GalleryPhotoMetadata, Seq: 7,
+		Meta: testMeta(1719835200, &offset, lisbonPlace())}
+	e.publishEvent(t, ev)
+	e.waitAcked(t)
+	afterFirst := e.row(t)
+	require.Contains(t, afterFirst, "Lisbon", "metadata was stored")
+
+	e.publishEvent(t, ev) // replay
+	e.waitAcked(t)
+	assert.Equal(t, afterFirst, e.row(t))
 }
