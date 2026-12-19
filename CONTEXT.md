@@ -77,6 +77,12 @@ coordinates against an embedded GeoNames/Natural Earth dataset — never a
 raw coordinate, never an address, never looked up online.
 _Avoid_: location, address, geotag
 
+**Photo Query**:
+What a user is looking for in their photos, in structured form: an optional
+visual description, required people, an optional Place, an optional Capture Date
+range and an optional content tag.
+_Avoid_: search query, filter
+
 **Sync Pair**:
 A configured mapping from one Local Source on a device to one folder in Seraph.
 Photos found in the source are uploaded to the matching location under the

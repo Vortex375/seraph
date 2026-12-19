@@ -31,8 +31,8 @@ the chat (US3) is in Phase 2.
 
 **Purpose**: Vocabulary and the shared event contract.
 
-- [ ] T001 Add **Photo Query** to `CONTEXT.md` under Gallery Mode, in the same format as Place: "What a user is looking for in their photos, in structured form: an optional visual description, required people, an optional Place, an optional Capture Date range and an optional content tag." _Avoid_: search query, filter. Must land before any code names it (constitution, Technology & Security Constraints)
-- [ ] T002 Extend `events/gallery_photo_changed.go`: add the `GalleryPhotoMetadata = "metadata"` change kind and an optional `Meta *GalleryPhotoMeta` field (`capturedAt int64`, `capturedAtOffset *int`, `place *GalleryPhotoPlace` with the six `geo.Place` fields), per data-model.md `GalleryPhotoChangedEvent.meta` and contracts/nats.md. Define the place struct in `events` (do not import `gallery/geo`). Update the doc comment: `meta` is set on `upserted` and `metadata`, never on `deleted`
+- [x] T001 Add **Photo Query** to `CONTEXT.md` under Gallery Mode, in the same format as Place: "What a user is looking for in their photos, in structured form: an optional visual description, required people, an optional Place, an optional Capture Date range and an optional content tag." _Avoid_: search query, filter. Must land before any code names it (constitution, Technology & Security Constraints)
+- [x] T002 Extend `events/gallery_photo_changed.go`: add the `GalleryPhotoMetadata = "metadata"` change kind and an optional `Meta *GalleryPhotoMeta` field (`capturedAt int64`, `capturedAtOffset *int`, `place *GalleryPhotoPlace` with the six `geo.Place` fields), per data-model.md `GalleryPhotoChangedEvent.meta` and contracts/nats.md. Define the place struct in `events` (do not import `gallery/geo`). Update the doc comment: `meta` is set on `upserted` and `metadata`, never on `deleted`
 
 ---
 
