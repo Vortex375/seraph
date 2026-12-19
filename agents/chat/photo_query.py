@@ -17,8 +17,11 @@ from datetime import date
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic_ai import Agent, RunContext
+from pydantic_ai.models import Model
 
 from chat.gallery_client import GalleryPlace, GalleryPerson
+from chat.prompts import PHOTO_QUERY_PROMPT
 
 PlaceLevel = Literal["country", "admin1", "locality"]
 
@@ -111,11 +114,17 @@ class ResolvedPhotoQuery(BaseModel):
 
 
 class GalleryDirectory(Protocol):
-    """The part of :class:`chat.gallery_client.GalleryClient` the resolver needs."""
+    """The part of :class:`chat.gallery_client.GalleryClient` the photo query pipeline needs.
+
+    The resolver uses ``people`` and ``places``; the parser's instruction uses
+    ``tags`` (the server's content tags from ``seraph.gallery.analysis.status``).
+    """
 
     async def people(self, user_id: str) -> list[GalleryPerson]: ...
 
     async def places(self, user_id: str) -> list[GalleryPlace]: ...
+
+    async def tags(self, user_id: str) -> list[str]: ...
 
 
 @dataclass(frozen=True)
@@ -188,6 +197,11 @@ class PhotoQueryResolver:
     def __init__(self, gallery_client: GalleryDirectory) -> None:
         self._gallery = gallery_client
 
+    @property
+    def gallery(self) -> GalleryDirectory:
+        """The directory behind the resolver; the parser reads the tag list through it."""
+        return self._gallery
+
     async def resolve(
         self, user_id: str, draft: PhotoQueryDraft, tags: Sequence[str] | None = None
     ) -> ResolvedPhotoQuery:
@@ -240,3 +254,57 @@ class PhotoQueryResolver:
             if candidate.casefold() == folded:
                 return candidate
         return None
+
+
+@dataclass(frozen=True)
+class _QueryContext:
+    """The per-call facts the model needs: the device's today and the server's tags."""
+
+    today: date
+    tags: list[str]
+
+
+def _photo_query_context(ctx: RunContext[_QueryContext]) -> str:
+    tags = ", ".join(ctx.deps.tags) if ctx.deps.tags else "(none)"
+    return f"Today is {ctx.deps.today.isoformat()}; resolve every relative date against it. Allowed tags: {tags}."
+
+
+class PhotoQueryParser:
+    """Turns one typed English query into a resolved Photo Query (research R1).
+
+    A small Pydantic AI agent produces a :class:`PhotoQueryDraft` under
+    ``PHOTO_QUERY_PROMPT``; a dynamic instruction carries today and the server's
+    tag list, and the deterministic resolver turns the names into ids.
+    """
+
+    def __init__(self, model: Model, resolver: PhotoQueryResolver) -> None:
+        self._resolver = resolver
+        self._agent = Agent(
+            model,
+            name="seraph-photo-query",
+            deps_type=_QueryContext,
+            output_type=PhotoQueryDraft,
+            instructions=PHOTO_QUERY_PROMPT,
+        )
+        self._agent.instructions(_photo_query_context)
+
+    async def parse(self, user_id: str, q: str, today: date, utc_offset: int = 0) -> ResolvedPhotoQuery:
+        """Parse one typed query and resolve it against the user's own People and Places.
+
+        ``utc_offset`` is the device's offset in seconds; a draft carries no
+        offset (capture wall days are applied server-side at search time), so
+        it is accepted for symmetry with the search call and stays unused.
+        """
+        del utc_offset
+        tags = await self._resolver.gallery.tags(user_id)
+        draft = await self._run(q, today, tags)
+        return await self._resolver.resolve(user_id, draft, tags=tags)
+
+    async def draft(self, user_id: str, q: str, today: date) -> PhotoQueryDraft:
+        """The model's draft before resolution; the offline eval (T029) compares drafts."""
+        tags = await self._resolver.gallery.tags(user_id)
+        return await self._run(q, today, tags)
+
+    async def _run(self, q: str, today: date, tags: list[str]) -> PhotoQueryDraft:
+        result = await self._agent.run(q, deps=_QueryContext(today=today, tags=tags))
+        return result.output
