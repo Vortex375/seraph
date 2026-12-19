@@ -2,9 +2,15 @@
 
 A :class:`PhotoQueryDraft` holds the names a model (or the chat tool) parsed
 out of a typed query; :class:`PhotoQueryResolver` turns them into the ids the
-gallery search understands, matching case-insensitively and exactly against
-what the user's own folders contain — people from ``seraph.gallery.people``
-and places from ``seraph.gallery.places``. Unmatched names land in
+gallery search understands, matching case-insensitively (casefolded, with
+collapsed whitespace) against what the user's own folders contain — people
+from ``seraph.gallery.people`` and places from ``seraph.gallery.places``.
+People match by full name or by whole words (research R5, 2026-12-19): an
+exact full-name match wins, otherwise every typed word must equal a whole
+word of the Person's name, in any order. Matches are grouped by full name
+(the Person with the most photos represents the group); a name matching
+more than one group adds every group as a required person and is listed in
+``ResolvedPhotoQuery.ambiguous`` (FR-002). Unmatched names land in
 ``ResolvedPhotoQuery.unresolved``; a tag is kept only when the server knows
 it. Wire formats: ``specs/002-ask-your-photos/contracts/http.md``.
 """
@@ -99,6 +105,19 @@ class UnresolvedNames(BaseModel):
     place: str | None = None
 
 
+class AmbiguousName(BaseModel):
+    """A typed name that matched more than one Person (FR-002, data-model.md).
+
+    ``persons`` holds every matched group (each also in
+    :attr:`ResolvedPhotoQuery.persons`), so the app can warn and the agent
+    can say so. A name matching exactly one Person, partially or exactly,
+    is never listed.
+    """
+
+    name: str
+    persons: list[ResolvedPerson]
+
+
 class ResolvedPhotoQuery(BaseModel):
     """What the app searches with: ids and filters instead of names."""
 
@@ -111,6 +130,7 @@ class ResolvedPhotoQuery(BaseModel):
     captured_from: date | None = Field(default=None, alias="capturedFrom")
     captured_to: date | None = Field(default=None, alias="capturedTo")
     unresolved: UnresolvedNames = Field(default_factory=UnresolvedNames)
+    ambiguous: list[AmbiguousName] = Field(default_factory=list)
 
 
 class GalleryDirectory(Protocol):
@@ -152,6 +172,11 @@ class _PlaceCandidate:
     # Deterministic tie-break: photo count first, then level specificity,
     # then names and codes, so equal candidates always resolve the same way.
     key: tuple[int, int, str, str, str, int]
+
+
+def _normalize_name(name: str) -> str:
+    """Casefolded with collapsed whitespace; a hyphenated name stays one word."""
+    return " ".join(name.casefold().split())
 
 
 def _split_place(raw: str) -> tuple[str, str | None]:
@@ -225,7 +250,7 @@ class PhotoQueryResolver:
     ) -> ResolvedPhotoQuery:
         people = await self._gallery.people(user_id)
         places = await self._gallery.places(user_id)
-        persons, unresolved_people = self._match_people(people, draft.people)
+        persons, ambiguous, unresolved_people = self._match_people(people, draft.people)
         place, unresolved_place = self._match_place(places, draft.place)
         return ResolvedPhotoQuery(
             text=draft.text,
@@ -235,22 +260,49 @@ class PhotoQueryResolver:
             captured_from=draft.captured_from,
             captured_to=draft.captured_to,
             unresolved=UnresolvedNames(people=unresolved_people, place=unresolved_place),
+            ambiguous=ambiguous,
         )
 
     @staticmethod
-    def _match_people(people: Sequence[GalleryPerson], names: Sequence[str]) -> tuple[list[ResolvedPerson], list[str]]:
-        persons: list[ResolvedPerson] = []
+    def _match_people(
+        people: Sequence[GalleryPerson], names: Sequence[str]
+    ) -> tuple[list[ResolvedPerson], list[AmbiguousName], list[str]]:
+        # Dedupe by id: a Person reached by two typed names appears once.
+        persons: dict[str, ResolvedPerson] = {}
+        ambiguous: list[AmbiguousName] = []
         unresolved: list[str] = []
         for name in names:
-            folded = name.casefold()
-            matches = [person for person in people if person.name.casefold() == folded]
+            typed_words = _normalize_name(name).split()
+            # Exact full-name matches win; otherwise a Person matches when
+            # every typed word equals a whole word of its name (R5).
+            matches = [person for person in people if _normalize_name(person.name) == " ".join(typed_words)]
+            if not matches:
+                matches = [
+                    person
+                    for person in people
+                    if all(word in _normalize_name(person.name).split() for word in typed_words)
+                ]
             if not matches:
                 unresolved.append(name)
                 continue
-            # Same-name Persons are one person; the best-known one represents them.
-            best = max(matches, key=lambda person: (person.photo_count, person.id))
-            persons.append(ResolvedPerson(id=best.id, name=best.name))
-        return persons, unresolved
+            # Matches group by full name; the Person with the most photos
+            # represents the group (same-name Persons are one person, R4).
+            groups: dict[str, GalleryPerson] = {}
+            for person in matches:
+                key = _normalize_name(person.name)
+                current = groups.get(key)
+                if current is None or (person.photo_count, person.id) > (current.photo_count, current.id):
+                    groups[key] = person
+            for person in groups.values():
+                persons.setdefault(person.id, ResolvedPerson(id=person.id, name=person.name))
+            if len(groups) > 1:
+                ambiguous.append(
+                    AmbiguousName(
+                        name=name,
+                        persons=[ResolvedPerson(id=p.id, name=p.name) for p in groups.values()],
+                    )
+                )
+        return list(persons.values()), ambiguous, unresolved
 
     @staticmethod
     def _match_place(places: Sequence[GalleryPlace], raw: str | None) -> tuple[PlaceFilter | None, str | None]:

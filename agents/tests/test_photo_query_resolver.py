@@ -6,7 +6,12 @@ import pytest
 from pydantic import ValidationError
 
 from chat.gallery_client import GalleryAiUnavailable, GalleryPerson, GalleryPlace
-from chat.photo_query import PhotoQueryDraft, PhotoQueryResolver, ResolvedPhotoQuery
+from chat.photo_query import (
+    AmbiguousName,
+    PhotoQueryDraft,
+    PhotoQueryResolver,
+    ResolvedPhotoQuery,
+)
 from tests.support import FakeGalleryClient
 
 
@@ -59,6 +64,8 @@ PARIS_US = GalleryPlace(
 ANNA = GalleryPerson(id="6f1c", name="Anna", photo_count=40)
 BEN = GalleryPerson(id="a90e", name="Ben", photo_count=12)
 ANNETTE = GalleryPerson(id="c3d4", name="Annette", photo_count=2)
+ANNA_SMITH = GalleryPerson(id="6f1c", name="Anna Smith", photo_count=40)
+ANNA_JONES = GalleryPerson(id="c3d2", name="Anna Jones", photo_count=10)
 
 
 def make_resolver(
@@ -192,6 +199,93 @@ async def test_ai_unavailable_propagates() -> None:
         await resolver.resolve("u1", PhotoQueryDraft(text="beach"), tags=[])
 
 
+@pytest.mark.asyncio
+async def test_whole_word_partial_names_match_case_insensitively() -> None:
+    # R5 (2026-12-19): every typed word must equal a whole word of the name,
+    # in any order; comparisons are casefolded with collapsed whitespace.
+    resolver, _ = make_resolver([ANNA_SMITH, ANNETTE], [])
+    resolved = await resolver.resolve(
+        "u1", PhotoQueryDraft(people=["anna", "smith anna", "  ANNA   SMITH "]), tags=[]
+    )
+
+    assert [(person.id, person.name) for person in resolved.persons] == [("6f1c", "Anna Smith")]
+    assert resolved.unresolved.people == []
+    # A single matching group is never ambiguous.
+    assert resolved.ambiguous == []
+
+
+@pytest.mark.asyncio
+async def test_partial_word_is_not_a_whole_word_match() -> None:
+    # "an" is not a whole word of "Anna Smith".
+    resolver, _ = make_resolver([ANNA_SMITH], [])
+    resolved = await resolver.resolve("u1", PhotoQueryDraft(people=["an"]), tags=[])
+
+    assert resolved.persons == []
+    assert resolved.unresolved.people == ["an"]
+    assert resolved.ambiguous == []
+
+
+@pytest.mark.asyncio
+async def test_exact_full_name_beats_whole_word_matches() -> None:
+    resolver, _ = make_resolver([ANNA, ANNA_SMITH], [])
+    resolved = await resolver.resolve("u1", PhotoQueryDraft(people=["Anna"]), tags=[])
+
+    assert [(person.id, person.name) for person in resolved.persons] == [("6f1c", "Anna")]
+    assert resolved.ambiguous == []
+
+
+@pytest.mark.asyncio
+async def test_name_matching_several_groups_reports_ambiguous() -> None:
+    resolver, _ = make_resolver([ANNA_SMITH, ANNA_JONES], [])
+    resolved = await resolver.resolve("u1", PhotoQueryDraft(people=["Anna"]), tags=[])
+
+    assert {person.id for person in resolved.persons} == {"6f1c", "c3d2"}
+    # Every ambiguous person is also in persons; one entry per typed name.
+    assert resolved.ambiguous == [
+        AmbiguousName(
+            name="Anna",
+            persons=[
+                {"id": "6f1c", "name": "Anna Smith"},
+                {"id": "c3d2", "name": "Anna Jones"},
+            ],
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_same_name_groups_collapse_without_ambiguity() -> None:
+    # Two same-name Persons are one person even when reached by a partial name;
+    # the one with the most photos represents the group.
+    twin = GalleryPerson(id="twin", name="Anna Smith", photo_count=5)
+    resolver, _ = make_resolver([ANNA_SMITH, twin], [])
+    resolved = await resolver.resolve("u1", PhotoQueryDraft(people=["anna"]), tags=[])
+
+    assert [(person.id, person.name) for person in resolved.persons] == [("6f1c", "Anna Smith")]
+    assert resolved.ambiguous == []
+
+
+@pytest.mark.asyncio
+async def test_person_reached_by_two_typed_names_appears_once() -> None:
+    resolver, _ = make_resolver([ANNA_SMITH], [])
+    resolved = await resolver.resolve("u1", PhotoQueryDraft(people=["Anna Smith", "smith anna"]), tags=[])
+
+    assert [(person.id, person.name) for person in resolved.persons] == [("6f1c", "Anna Smith")]
+    assert resolved.ambiguous == []
+
+
+@pytest.mark.asyncio
+async def test_hyphenated_name_is_one_word() -> None:
+    anna_maria = GalleryPerson(id="am1", name="Anna-Maria Silva", photo_count=3)
+    resolver, _ = make_resolver([anna_maria], [])
+
+    matched = await resolver.resolve("u1", PhotoQueryDraft(people=["anna-maria"]), tags=[])
+    assert [(person.id, person.name) for person in matched.persons] == [("am1", "Anna-Maria Silva")]
+
+    split = await resolver.resolve("u1", PhotoQueryDraft(people=["anna maria"]), tags=[])
+    assert split.persons == []
+    assert split.unresolved.people == ["anna maria"]
+
+
 def test_draft_validators() -> None:
     draft = PhotoQueryDraft(text="   ", people=["Anna", "anna ", "", "Ben"], place="  ")
     assert draft.text is None
@@ -224,3 +318,31 @@ def test_resolved_query_serializes_with_camel_case_aliases() -> None:
     assert payload["place"]["admin1Code"] == "14"
     assert payload["place"]["localityId"] == 2267057
     assert payload["unresolved"] == {"people": [], "place": None}
+
+
+def test_ambiguous_serializes_per_contracts_http_md() -> None:
+    resolved = ResolvedPhotoQuery(
+        persons=[{"id": "6f1c", "name": "Anna Smith"}, {"id": "c3d2", "name": "Anna Jones"}],
+        ambiguous=[
+            {
+                "name": "Anna",
+                "persons": [
+                    {"id": "6f1c", "name": "Anna Smith"},
+                    {"id": "c3d2", "name": "Anna Jones"},
+                ],
+            }
+        ],
+    )
+    payload = resolved.model_dump(by_alias=True, mode="json")
+
+    assert payload["ambiguous"] == [
+        {
+            "name": "Anna",
+            "persons": [
+                {"id": "6f1c", "name": "Anna Smith"},
+                {"id": "c3d2", "name": "Anna Jones"},
+            ],
+        }
+    ]
+    # Absent and [] mean the same; the default serializes as [].
+    assert ResolvedPhotoQuery().model_dump(by_alias=True, mode="json")["ambiguous"] == []

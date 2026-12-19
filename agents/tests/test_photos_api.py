@@ -25,6 +25,8 @@ QUERY_URL = "/api/v1/photos/query"
 
 ANNA = GalleryPerson(id="6f1c", name="Anna", photo_count=40)
 BEN = GalleryPerson(id="a90e", name="Ben", photo_count=12)
+ANNA_SMITH = GalleryPerson(id="6f1c", name="Anna Smith", photo_count=40)
+ANNA_JONES = GalleryPerson(id="c3d2", name="Anna Jones", photo_count=10)
 LISBON = GalleryPlace(
     country_code="PT",
     country="Portugal",
@@ -101,10 +103,37 @@ def test_query_returns_the_resolved_shape(app: FastAPI, client: TestClient) -> N
         "capturedFrom": "2026-06-01",
         "capturedTo": "2026-08-31",
         "unresolved": {"people": [], "place": None},
+        "ambiguous": [],
     }
     # Resolution is scoped to the authenticated user's own folders.
     assert gallery.people_calls == ["alice"]
     assert gallery.places_calls == ["alice"]
+
+
+def test_query_reports_ambiguous_names(app: FastAPI, client: TestClient) -> None:
+    # FR-002: a typed name matching more than one Person adds all of them and
+    # is listed in `ambiguous` in the contracts/http.md shape (Constitution IV).
+    gallery = FakeGalleryClient(people=[ANNA_SMITH, ANNA_JONES], places=[LISBON], tags=TAGS)
+    use_parser(app, PhotoQueryParser(draft_model({"people": ["Anna"]}), PhotoQueryResolver(gallery)))
+
+    response = client.post(QUERY_URL, json={"q": "photos of Anna", "today": TODAY})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["persons"] == [
+        {"id": "6f1c", "name": "Anna Smith"},
+        {"id": "c3d2", "name": "Anna Jones"},
+    ]
+    assert body["ambiguous"] == [
+        {
+            "name": "Anna",
+            "persons": [
+                {"id": "6f1c", "name": "Anna Smith"},
+                {"id": "c3d2", "name": "Anna Jones"},
+            ],
+        }
+    ]
+    assert body["unresolved"] == {"people": [], "place": None}
 
 
 def test_empty_q_gives_400(app: FastAPI, client: TestClient) -> None:
