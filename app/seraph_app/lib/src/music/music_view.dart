@@ -137,7 +137,8 @@ class _MusicViewState extends State<MusicView> {
   Future<void> _playAlbum(Album album) async {
     if (album.id == null) return;
     try {
-      final result = await widget.client.call('getAlbum', params: {'id': album.id});
+      final result =
+          await widget.client.call('getAlbum', params: {'id': album.id});
       if (!mounted) return;
       _playAll(SubsonicEnvelope.fromJson(result).album?.songs ?? const []);
     } on Exception {
@@ -368,7 +369,8 @@ class MusicActions {
       playAlbum: (album) async {
         if (album.id == null) return;
         try {
-          final result = await client.call('getAlbum', params: {'id': album.id});
+          final result =
+              await client.call('getAlbum', params: {'id': album.id});
           playback.playAll(
             SubsonicEnvelope.fromJson(result).album?.songs ?? const [],
           );
@@ -474,7 +476,8 @@ class _StarredTab extends StatelessWidget {
   Future<_StarredData> _load() async {
     final results = await Future.wait([
       actions.client.call('getStarred2'),
-      actions.client.call('getAlbumList2', params: {'type': 'recent', 'size': 20}),
+      actions.client
+          .call('getAlbumList2', params: {'type': 'recent', 'size': 20}),
     ]);
     return _StarredData(
       starred: SubsonicEnvelope.fromJson(results[0]).starredTwo ??

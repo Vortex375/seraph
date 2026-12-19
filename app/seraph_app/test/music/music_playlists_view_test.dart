@@ -26,6 +26,13 @@ Map<String, dynamic> _playlistJson({
 }) =>
     {'id': id, 'name': name, 'songCount': songCount, 'duration': duration};
 
+/// The `getPlaylists` reply the add-to-playlist sheets list: one playlist.
+Map<String, dynamic> _okOnePlaylist() => _ok({
+      'playlists': {
+        'playlist': [_playlistJson(id: 'pl-1', name: 'Road Trip')],
+      },
+    });
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -340,6 +347,7 @@ void main() {
       WidgetTester tester, {
       required _FakeSubsonicClient client,
       List<String>? paths,
+      String initialName = '',
     }) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -351,6 +359,7 @@ void main() {
                   context,
                   client: client,
                   paths: paths,
+                  initialName: initialName,
                 ),
               ),
             ),
@@ -368,14 +377,15 @@ void main() {
           if (client.calls[i] == 'updatePlaylist') client.callParams[i],
       ];
       expect(updates, hasLength(1));
-      return (updates.single['songIdToAdd'] as List<String>)!;
+      return (updates.single?['songIdToAdd'] as List<String>?)!;
     }
 
     testWidgets('appends the ids in source order, duplicates kept', (
       tester,
     ) async {
       final client = _FakeSubsonicClient(
-        (method, params) => _ok({}),
+        (method, params) =>
+            method == 'getPlaylists' ? _okOnePlaylist() : _ok({}),
         songsByPath: {
           'sp1/Music/A.flac': 's1',
           'sp1/Music/B.mp3': 's2',
@@ -387,12 +397,13 @@ void main() {
         client: client,
         paths: ['sp1/Music/B.mp3', 'sp1/Music/A.flac', 'sp1/Music/B.mp3'],
       );
-      expect(client.pathCalls, [
-        ['sp1/Music/B.mp3', 'sp1/Music/A.flac', 'sp1/Music/B.mp3'],
-      ]);
 
       await tester.tap(find.text('Road Trip'));
       await tester.pumpAndSettle();
+
+      expect(client.pathCalls, [
+        ['sp1/Music/B.mp3', 'sp1/Music/A.flac', 'sp1/Music/B.mp3'],
+      ]);
 
       expect(
         idsOfUpdate(client),
@@ -406,7 +417,8 @@ void main() {
       tester,
     ) async {
       final client = _FakeSubsonicClient(
-        (method, params) => _ok({}),
+        (method, params) =>
+            method == 'getPlaylists' ? _okOnePlaylist() : _ok({}),
         songsByPath: {'sp1/Music/A.flac': 's1'},
       );
 
@@ -433,7 +445,8 @@ void main() {
       tester,
     ) async {
       final client = _FakeSubsonicClient(
-        (method, params) => _ok({}),
+        (method, params) =>
+            method == 'getPlaylists' ? _okOnePlaylist() : _ok({}),
         songsByPath: const {},
       );
 
@@ -460,6 +473,7 @@ void main() {
       var created = false;
       final client = _FakeSubsonicClient(
         (method, params) {
+          if (method == 'getPlaylists') return _okOnePlaylist();
           if (method == 'createPlaylist') {
             created = true;
             expect(params, {'name': 'Road Trip'});
@@ -476,6 +490,7 @@ void main() {
         tester,
         client: client,
         paths: ['sp1/Music/A.flac'],
+        initialName: 'Road Trip',
       );
 
       await tester.tap(find.text('New playlist…'));
@@ -494,7 +509,8 @@ void main() {
 
     testWidgets('cancelling the name dialog creates nothing', (tester) async {
       final client = _FakeSubsonicClient(
-        (method, params) => _ok({}),
+        (method, params) =>
+            method == 'getPlaylists' ? _okOnePlaylist() : _ok({}),
         songsByPath: {'sp1/Music/A.flac': 's1'},
       );
 
@@ -517,7 +533,8 @@ void main() {
       tester,
     ) async {
       final client = _FakeSubsonicClient(
-        (method, params) => _ok({}),
+        (method, params) =>
+            method == 'getPlaylists' ? _okOnePlaylist() : _ok({}),
         pathError: const SubsonicException(70, 'not supported'),
       );
 

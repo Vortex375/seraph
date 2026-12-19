@@ -90,7 +90,8 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
       _error = null;
     });
     try {
-      final result = await _client.call('getArtist', params: {'id': widget.artistId});
+      final result =
+          await _client.call('getArtist', params: {'id': widget.artistId});
       final envelope = SubsonicEnvelope.fromJson(result);
       if (!mounted) return;
       setState(() => _artist = envelope.artist);
@@ -302,7 +303,8 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
       _notFound = false;
     });
     try {
-      final result = await _client.call('getAlbum', params: {'id': widget.albumId});
+      final result =
+          await _client.call('getAlbum', params: {'id': widget.albumId});
       final envelope = SubsonicEnvelope.fromJson(result);
       final album = envelope.album;
       if (!mounted) return;
@@ -472,8 +474,8 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
       if (track.artist.isNotEmpty) track.artist,
       if (track.duration > 0) formatSubsonicDuration(track.duration),
     ].join(' · ');
-    final highlighted = widget.highlightTrackId != null &&
-        track.id == widget.highlightTrackId;
+    final highlighted =
+        widget.highlightTrackId != null && track.id == widget.highlightTrackId;
     return ListTile(
       key: highlighted ? _highlightKey : null,
       selected: highlighted,
@@ -578,7 +580,8 @@ class _FolderDetailViewState extends State<FolderDetailView> {
       _error = null;
     });
     try {
-      final result = await _client.call('getMusicDirectory', params: {'id': id});
+      final result =
+          await _client.call('getMusicDirectory', params: {'id': id});
       final envelope = SubsonicEnvelope.fromJson(result);
       if (!mounted) return;
       setState(() {
@@ -731,7 +734,8 @@ class _TrackStarButtonState extends State<_TrackStarButton> {
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await widget.client.call(_starred ? 'unstar' : 'star', params: {'id': id});
+      await widget.client
+          .call(_starred ? 'unstar' : 'star', params: {'id': id});
       if (!mounted) return;
       setState(() {
         _starred = !_starred;

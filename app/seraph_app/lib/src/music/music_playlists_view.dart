@@ -416,12 +416,14 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
 /// Asks the user for a playlist name in a dialog.
 ///
 /// Returns the trimmed name, or null when the dialog was cancelled. The
-/// caller decides whether an empty result is an error.
+/// caller decides whether an empty result is an error. [initialName]
+/// prefills the field (the recent playlist's label, contracts/app-ui.md).
 Future<String?> showPlaylistNameDialog(
   BuildContext context, {
   String title = 'New playlist',
+  String initialName = '',
 }) {
-  final controller = TextEditingController();
+  final controller = TextEditingController(text: initialName);
   return showDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
@@ -476,32 +478,51 @@ Future<bool> showPlaylistConfirmDialog(
   return confirmed ?? false;
 }
 
-/// Offers the user's playlists for adding [songId] (one track) or [albumId]
-/// (a whole album) to, via a bottom sheet.
+/// Offers the user's playlists for adding [songId] (one track), [albumId]
+/// (a whole album) or [paths] (a recent playlist's or queue's Space paths,
+/// resolved via `getSongsByPath`) to, via a bottom sheet.
 ///
 /// The sheet lists the playlists from `getPlaylists` with a "New playlist…"
 /// option first; picking a playlist calls `updatePlaylist` with the chosen
-/// playlist id and `songId`/`albumId`. "New playlist…" first asks for a name
-/// (`createPlaylist`) and then adds to the freshly created playlist.
+/// playlist id and `songId`/`albumId`/the resolved song ids. "New playlist…"
+/// first asks for a name ([initialName] prefills it, `createPlaylist`) and
+/// then adds to the freshly created playlist. With [paths], tracks that do
+/// not match the music library are skipped and counted in the success snack
+/// bar; when none match, nothing is created or changed (FR-009).
 Future<void> showAddToPlaylistSheet(
   BuildContext context, {
   required SubsonicClient client,
   String? songId,
   String? albumId,
+  List<String>? paths,
+  String initialName = '',
 }) {
   return showModalBottomSheet<void>(
     context: context,
-    builder: (context) =>
-        _AddToPlaylistSheet(client: client, songId: songId, albumId: albumId),
+    builder: (context) => _AddToPlaylistSheet(
+      client: client,
+      songId: songId,
+      albumId: albumId,
+      paths: paths,
+      initialName: initialName,
+    ),
   );
 }
 
 class _AddToPlaylistSheet extends StatefulWidget {
-  const _AddToPlaylistSheet({required this.client, this.songId, this.albumId});
+  const _AddToPlaylistSheet({
+    required this.client,
+    this.songId,
+    this.albumId,
+    this.paths,
+    this.initialName = '',
+  });
 
   final SubsonicClient client;
   final String? songId;
   final String? albumId;
+  final List<String>? paths;
+  final String initialName;
 
   @override
   State<_AddToPlaylistSheet> createState() => _AddToPlaylistSheetState();
@@ -533,7 +554,10 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   Future<List<String>> _songIds() async {
     final songId = widget.songId;
     if (songId != null) return [songId];
-    final result = await widget.client.call('getAlbum', params: {'id': widget.albumId});
+    final result = await widget.client.call(
+      'getAlbum',
+      params: {'id': widget.albumId},
+    );
     return [
       for (final song in SubsonicEnvelope.fromJson(result).album?.songs ??
           const <TrackChild>[])
@@ -541,18 +565,57 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     ];
   }
 
+  /// The ids of [widget.paths] in source order (duplicates kept, FR-008),
+  /// plus how many source positions matched nothing (`skipped`, FR-009).
+  Future<({List<String> songIds, int skipped})> _resolvedPaths() async {
+    final paths = widget.paths ?? const <String>[];
+    final matches = await widget.client.getSongsByPath(paths);
+    final songIds = <String>[];
+    var skipped = 0;
+    for (final path in paths) {
+      final id = matches[path];
+      if (id == null) {
+        skipped++;
+      } else {
+        songIds.add(id);
+      }
+    }
+    return (songIds: songIds, skipped: skipped);
+  }
+
+  /// The success snack bar text, with the skipped-track note when the
+  /// paths source skipped any (contracts/app-ui.md).
+  String _addedText(String name, int skipped) => skipped == 0
+      ? 'Added to "$name"'
+      : 'Added to "$name"'
+          ' ($skipped track${skipped == 1 ? '' : 's'}'
+          ' not in your music library ${skipped == 1 ? 'was' : 'were'}'
+          ' skipped)';
+
   Future<void> _addTo(Playlist playlist) async {
     final name = playlist.name;
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     try {
+      final resolved = widget.paths != null ? await _resolvedPaths() : null;
+      final songIds = resolved?.songIds ?? await _songIds();
+      if (songIds.isEmpty) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('None of these tracks are in your music library'),
+          ),
+        );
+        return;
+      }
       await widget.client.updatePlaylist(
         id: playlist.id,
-        songIdsToAdd: await _songIds(),
+        songIdsToAdd: songIds,
       );
       if (!mounted) return;
       navigator.pop();
-      messenger.showSnackBar(SnackBar(content: Text('Added to "$name"')));
+      messenger.showSnackBar(
+        SnackBar(content: Text(_addedText(name, resolved?.skipped ?? 0))),
+      );
     } on Exception catch (e) {
       if (!mounted) return;
       messenger.showSnackBar(
@@ -566,19 +629,37 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   }
 
   Future<void> _createAndAdd() async {
-    final name = await showPlaylistNameDialog(context);
-    if (name == null || name.isEmpty || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     try {
+      // Resolve before asking for a name and creating, so a source whose
+      // tracks match nothing creates no playlist (FR-009).
+      final resolved = widget.paths != null ? await _resolvedPaths() : null;
+      if (resolved != null && resolved.songIds.isEmpty) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('None of these tracks are in your music library'),
+          ),
+        );
+        return;
+      }
+      if (!mounted) return;
+      final name = await showPlaylistNameDialog(
+        context,
+        initialName: widget.initialName,
+      );
+      if (name == null || name.isEmpty || !mounted) return;
+      final songIds = resolved?.songIds ?? await _songIds();
       final playlist = await widget.client.createPlaylist(name);
       await widget.client.updatePlaylist(
         id: playlist.id,
-        songIdsToAdd: await _songIds(),
+        songIdsToAdd: songIds,
       );
       if (!mounted) return;
       navigator.pop();
-      messenger.showSnackBar(SnackBar(content: Text('Added to "$name"')));
+      messenger.showSnackBar(
+        SnackBar(content: Text(_addedText(name, resolved?.skipped ?? 0))),
+      );
     } on Exception catch (e) {
       if (!mounted) return;
       messenger.showSnackBar(

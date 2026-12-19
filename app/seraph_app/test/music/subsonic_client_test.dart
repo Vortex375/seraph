@@ -89,8 +89,7 @@ void main() {
     );
   });
 
-  test('updatePlaylist sends its parameters as a form-encoded POST',
-      () async {
+  test('updatePlaylist sends its parameters as a form-encoded POST', () async {
     final adapter = _FakeAdapter({
       'subsonic-response': {'status': 'ok', 'v': '1.16.1'},
     });
@@ -135,11 +134,14 @@ void main() {
     expect(request.method, 'POST');
     expect(request.uri.path, '/subsonic/rest/getSongsByPath');
     final form = _parseForm(adapter.lastBody!);
-    expect(form['path'], [
-      'sp1/Music/A.flac',
-      'sp1/Music/B.mp3',
-      'sp1/Music/A.flac',
-    ], reason: 'one repeated path field per requested path');
+    expect(
+        form['path'],
+        [
+          'sp1/Music/A.flac',
+          'sp1/Music/B.mp3',
+          'sp1/Music/A.flac',
+        ],
+        reason: 'one repeated path field per requested path');
   });
 
   test('getSongsByPath ignores song entries missing id or path', () async {

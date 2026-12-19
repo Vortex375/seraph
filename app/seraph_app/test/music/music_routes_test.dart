@@ -84,8 +84,7 @@ void main() {
             'id': 'al-1',
             'name': 'Greatest',
             'song': [
-              for (var i = 1; i <= 30; i++)
-                {'id': 't$i', 'title': 'Track $i'},
+              for (var i = 1; i <= 30; i++) {'id': 't$i', 'title': 'Track $i'},
             ],
           },
         });
@@ -108,16 +107,15 @@ void main() {
     );
 
     // ...and it is scrolled into the visible viewport.
-    final screenHeight = tester.view.physicalSize.height /
-        tester.view.devicePixelRatio;
+    final screenHeight =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
     final rect = tester.getRect(find.text('Track 25'));
     expect(rect.top, greaterThanOrEqualTo(0));
     expect(rect.bottom, lessThanOrEqualTo(screenHeight));
 
     // The list really scrolled down to the highlighted track.
-    final position = tester
-        .state<ScrollableState>(find.byType(Scrollable).last)
-        .position;
+    final position =
+        tester.state<ScrollableState>(find.byType(Scrollable).last).position;
     expect(position.pixels, greaterThan(0));
   });
 
@@ -147,11 +145,11 @@ void main() {
     expect(client.idsOf('getPlaylist'), ['pl-1']);
   });
 
-  testWidgets('an album id the server no longer knows shows '
+  testWidgets(
+      'an album id the server no longer knows shows '
       '"No longer available"', (tester) async {
-    client.responder = (method, params) => method == 'getAlbum'
-        ? _notFound()
-        : _ok({});
+    client.responder =
+        (method, params) => method == 'getAlbum' ? _notFound() : _ok({});
 
     await tester.pumpWidget(app());
     Get.toNamed<void>('$kMusicAlbumRouteName?id=al-gone');
@@ -161,11 +159,11 @@ void main() {
     expect(find.text('No longer available'), findsOneWidget);
   });
 
-  testWidgets('a playlist id the server no longer knows shows '
+  testWidgets(
+      'a playlist id the server no longer knows shows '
       '"No longer available"', (tester) async {
-    client.responder = (method, params) => method == 'getPlaylist'
-        ? _notFound()
-        : _ok({});
+    client.responder =
+        (method, params) => method == 'getPlaylist' ? _notFound() : _ok({});
 
     await tester.pumpWidget(app());
     Get.toNamed<void>('$kMusicPlaylistRouteName?id=pl-gone');
