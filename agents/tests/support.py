@@ -233,7 +233,7 @@ class FakeGalleryClient:
         )
         if self.error is not None:
             raise self.error
-        return self.search_result
+        return self.search_result[:limit]
 
 
 class FakeMusicClient(MusicClient):

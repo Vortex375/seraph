@@ -241,3 +241,27 @@ async def test_custom_titles_are_never_replaced(
 
     assert await _title(session_factory) == "Roadmap Review"
     assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_knowledge_hits_carry_the_ref_of_their_persisted_link(
+    session_factory: async_sessionmaker[AsyncSession], make_factory: Callable[..., AgentFactory]
+) -> None:
+    tool_results: list[Any] = []
+
+    async def search_then_cite(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        returns = [p.content for m in messages for p in m.parts if isinstance(p, ToolReturnPart)]
+        if not returns:
+            yield {0: DeltaToolCall(name="search_knowledge_base", json_args='{"query": "launch"}')}
+            return
+        tool_results.extend(returns)
+        yield "See [the spec](ref:L1)."
+
+    await _seed_session(session_factory)
+    await _run(session_factory, make_factory(search_then_cite))
+
+    assert [hit["ref"] for hit in tool_results[0]] == ["L1"]
+    async with session_factory() as db:
+        source = await db.scalar(select(ChatTurnSource))
+    assert source is not None
+    assert (source.ref, source.path) == ("L1", "/team/spec.md")

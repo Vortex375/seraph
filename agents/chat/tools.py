@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 # The most photos one tool result shows and cites; the contract caps it at 50.
 MAX_PHOTO_CITATIONS = 50
+# Ask for up to gallery-ai's MaxSearchLimit so "count" can say how many matched beyond the 50 shown (FR-021).
+MAX_PHOTO_SEARCH_COUNT = 1000
 
 
 @dataclass
@@ -72,12 +74,10 @@ def _link_from_hit(hit: Any) -> AgentLink | None:
     )
 
 
-def _add_links_from_hits(collector: LinkCollector, hits: list[Any]) -> None:
-    """Add the file links of the tool's own hits; the collector de-duplicates them."""
-    for hit in hits:
-        link = _link_from_hit(hit)
-        if link is not None:
-            collector.add(link)
+def _add_links_from_hits(collector: LinkCollector, hits: list[Any]) -> list[str | None]:
+    """Add the file links of the tool's own hits and return each hit's ref (None if it has no link)."""
+    links = [_link_from_hit(hit) for hit in hits]
+    return [collector.add(link) if link is not None else None for link in links]
 
 
 def _space_link(collector: LinkCollector, space: str, path: str, is_dir: bool, label: str) -> str:
@@ -239,7 +239,8 @@ async def search_knowledge_base(
     """
     documents = await ctx.deps.knowledge.search(query=query, limit=limit, min_score=min_score)
     hits = [_document_to_hit(doc) for doc in documents]
-    _add_links_from_hits(ctx.deps.links, hits)
+    for hit, ref in zip(hits, _add_links_from_hits(ctx.deps.links, hits)):
+        hit["ref"] = ref
     return hits
 
 
@@ -305,16 +306,18 @@ async def search_photos(
             captured_from=resolved.captured_from.isoformat() if resolved.captured_from else None,
             captured_to=resolved.captured_to.isoformat() if resolved.captured_to else None,
             utc_offset=ctx.deps.utc_offset,
-            limit=MAX_PHOTO_CITATIONS,
+            limit=MAX_PHOTO_SEARCH_COUNT,
         )
     except GalleryAiUnavailable:
         raise ToolFailed("photo search is not available") from None
     shown = hits[:MAX_PHOTO_CITATIONS]
-    _add_links_from_hits(ctx.deps.links, shown)
+    refs = _add_links_from_hits(ctx.deps.links, shown)
     return {
         "count": len(hits),
         "shown": len(shown),
-        "photos": [{"provider_id": hit.provider_id, "path": hit.path} for hit in shown],
+        "photos": [
+            {"provider_id": hit.provider_id, "path": hit.path, "ref": ref} for hit, ref in zip(shown, refs)
+        ],
         "unresolved": resolved.unresolved.model_dump(),
     }
 

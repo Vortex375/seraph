@@ -114,8 +114,8 @@ async def test_search_photos_resolves_names_and_calls_search_with_user_id() -> N
         "count": 2,
         "shown": 2,
         "photos": [
-            {"provider_id": "space-a", "path": "/Photos/2026/a.jpg"},
-            {"provider_id": "space-b", "path": "/Photos/2026/b.jpg"},
+            {"provider_id": "space-a", "path": "/Photos/2026/a.jpg", "ref": "L1"},
+            {"provider_id": "space-b", "path": "/Photos/2026/b.jpg", "ref": "L2"},
         ],
         "unresolved": {"people": [], "place": None},
     }
@@ -143,9 +143,13 @@ async def test_links_capped_at_fifty_in_result_order() -> None:
     part, deps = await _run_tool(gallery, {"text": "beach"})
 
     content: Any = part.content
+    assert gallery.search_calls[0]["limit"] > 50
     assert content["count"] == 60
     assert content["shown"] == 50
-    assert content["photos"] == [{"provider_id": hit.provider_id, "path": hit.path} for hit in hits[:50]]
+    assert content["photos"] == [
+        {"provider_id": hit.provider_id, "path": hit.path, "ref": f"L{index + 1}"}
+        for index, hit in enumerate(hits[:50])
+    ]
     assert deps.links.to_dicts() == [_citation(hit, f"L{index + 1}") for index, hit in enumerate(hits[:50])]
 
 
