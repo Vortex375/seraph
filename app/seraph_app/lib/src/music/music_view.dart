@@ -145,7 +145,7 @@ class _MusicViewState extends State<MusicView> {
     }
   }
 
-  _Actions get _actions => _Actions(
+  MusicActions get _actions => MusicActions(
         client: widget.client,
         playAll: _playAll,
         play: _play,
@@ -345,14 +345,39 @@ class _LazyTabViewState<T> extends State<_LazyTabView<T>>
 
 /// What the tabs need to browse and play, bundled so it threads through the
 /// detail pages once.
-class _Actions {
-  const _Actions({
+class MusicActions {
+  const MusicActions({
     required this.client,
     required this.playAll,
     required this.play,
     required this.playNext,
     required this.playAlbum,
   });
+
+  /// Builds the actions from the registered [SubsonicClient] and
+  /// [MusicPlayback], for pages built outside the Music view (the deep-link
+  /// routes in `music_routes.dart`) where no injected client exists.
+  factory MusicActions.fromGet() {
+    final client = Get.find<SubsonicClient>();
+    final playback = Get.find<MusicPlayback>();
+    return MusicActions(
+      client: client,
+      playAll: playback.playAll,
+      play: (tracks, index) => playback.playAll(tracks, startIndex: index),
+      playNext: playback.playNext,
+      playAlbum: (album) async {
+        if (album.id == null) return;
+        try {
+          final result = await client.call('getAlbum', {'id': album.id});
+          playback.playAll(
+            SubsonicEnvelope.fromJson(result).album?.songs ?? const [],
+          );
+        } on Exception {
+          // A failed play is inert here, as on the Music page itself.
+        }
+      },
+    );
+  }
 
   final SubsonicClient client;
   final PlayAllHandler playAll;
@@ -362,7 +387,7 @@ class _Actions {
 }
 
 /// Opens the artist's albums in [ArtistDetailView].
-void _openArtist(BuildContext context, _Actions actions, String artistId) {
+void _openArtist(BuildContext context, MusicActions actions, String artistId) {
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => ArtistDetailView(
@@ -377,7 +402,7 @@ void _openArtist(BuildContext context, _Actions actions, String artistId) {
 }
 
 /// Opens the album's track list in [AlbumDetailView].
-void _openAlbum(BuildContext context, _Actions actions, String albumId) {
+void _openAlbum(BuildContext context, MusicActions actions, String albumId) {
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => AlbumDetailView(
@@ -394,7 +419,7 @@ void _openAlbum(BuildContext context, _Actions actions, String albumId) {
 /// The album row shared by the album lists, search results and the Starred
 /// tab: cover art, name, artist/year subtitle, a play button, and a tap that
 /// opens the album.
-Widget _albumTile(BuildContext context, _Actions actions, Album album) {
+Widget _albumTile(BuildContext context, MusicActions actions, Album album) {
   final artistName =
       album.artist.isNotEmpty ? album.artist : album.displayArtist;
   final subtitle = [
@@ -422,7 +447,7 @@ Widget _albumTile(BuildContext context, _Actions actions, Album album) {
 /// A track row: cover art, title, artist subtitle; a tap plays the track.
 Widget _trackTile(
   BuildContext context,
-  _Actions actions,
+  MusicActions actions,
   TrackChild track, {
   VoidCallback? onTap,
 }) {
@@ -444,7 +469,7 @@ Widget _trackTile(
 class _StarredTab extends StatelessWidget {
   const _StarredTab({required this.actions});
 
-  final _Actions actions;
+  final MusicActions actions;
 
   Future<_StarredData> _load() async {
     final results = await Future.wait([
@@ -505,7 +530,7 @@ class _StarredData {
 class _ArtistsTab extends StatelessWidget {
   const _ArtistsTab({required this.actions});
 
-  final _Actions actions;
+  final MusicActions actions;
 
   @override
   Widget build(BuildContext context) {
@@ -545,7 +570,7 @@ class _PagedAlbumList extends StatefulWidget {
     this.extra = const {},
   });
 
-  final _Actions actions;
+  final MusicActions actions;
   final String type;
   final Map<String, dynamic> extra;
 
@@ -660,7 +685,7 @@ class _PagedAlbumListState extends State<_PagedAlbumList>
 class _GenresTab extends StatelessWidget {
   const _GenresTab({required this.actions});
 
-  final _Actions actions;
+  final MusicActions actions;
 
   @override
   Widget build(BuildContext context) {
@@ -704,7 +729,7 @@ class _GenresTab extends StatelessWidget {
 class _FoldersTab extends StatelessWidget {
   const _FoldersTab({required this.actions, required this.musicFoldersRoute});
 
-  final _Actions actions;
+  final MusicActions actions;
   final String musicFoldersRoute;
 
   @override
@@ -769,7 +794,7 @@ class _SearchResults extends StatefulWidget {
   });
 
   final String query;
-  final _Actions actions;
+  final MusicActions actions;
   final void Function(TrackChild song) onPlaySong;
 
   @override
