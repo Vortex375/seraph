@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -31,22 +32,13 @@ import (
 	"umbasa.net/seraph/logging"
 )
 
-func TestChatRequestsAreProxiedToAgentsAPI(t *testing.T) {
+func newAgentsTestApp(t *testing.T, upstreamURL string) *gin.Engine {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
-
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/v1/chat/sessions", r.URL.Path)
-		assert.Equal(t, "limit=10", r.URL.RawQuery)
-		assert.Equal(t, "anonymous", r.Header.Get("X-Seraph-User"))
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `[{"id":"session-1"}]`)
-	}))
-	defer upstream.Close()
-
 	logger := logging.New(logging.Params{})
 	config := viper.New()
 	config.Set("auth.enabled", false)
-	config.Set("gateway.agents.baseURL", upstream.URL)
+	config.Set("gateway.agents.baseURL", upstreamURL)
 
 	authResult, err := apiAuth.New(apiAuth.Params{
 		Log:   logger,
@@ -69,6 +61,20 @@ func TestChatRequestsAreProxiedToAgentsAPI(t *testing.T) {
 	apiGroup := app.Group("/api")
 	publicGroup := app.Group("/public")
 	result.Handler.Setup(app, apiGroup, publicGroup)
+	return app
+}
+
+func TestChatRequestsAreProxiedToAgentsAPI(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/chat/sessions", r.URL.Path)
+		assert.Equal(t, "limit=10", r.URL.RawQuery)
+		assert.Equal(t, "anonymous", r.Header.Get("X-Seraph-User"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[{"id":"session-1"}]`)
+	}))
+	defer upstream.Close()
+
+	app := newAgentsTestApp(t, upstream.URL)
 	server := httptest.NewServer(app)
 	defer server.Close()
 
@@ -84,4 +90,39 @@ func TestChatRequestsAreProxiedToAgentsAPI(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, response.StatusCode)
 	assert.JSONEq(t, `[{"id":"session-1"}]`, string(body))
+}
+
+func TestPhotoQueryRequestsAreProxiedToAgentsAPI(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "/api/v1/photos/query", r.URL.Path)
+		assert.Equal(t, "anonymous", r.Header.Get("X-Seraph-User"))
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+			return
+		}
+		assert.Contains(t, string(body), `"q":"Anna at the beach"`)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"beach","tag":null,"persons":[],"place":null,"unresolved":{"people":[],"place":null}}`)
+	}))
+	defer upstream.Close()
+
+	app := newAgentsTestApp(t, upstream.URL)
+	server := httptest.NewServer(app)
+	defer server.Close()
+
+	response, err := http.Post(server.URL+"/api/v1/photos/query", "application/json",
+		strings.NewReader(`{"q":"Anna at the beach","today":"2026-12-19","utcOffset":3600}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Contains(t, string(body), `"text":"beach"`)
 }
