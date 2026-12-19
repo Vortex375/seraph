@@ -35,8 +35,7 @@ Future<void> openChatPhoto(List<ChatCitation> citations, int index) async {
   if (!tapped.isPhoto || !tapped.isNavigable) {
     return;
   }
-  final photos =
-      citations.where((c) => c.isPhoto && c.isNavigable).toList();
+  final photos = citations.where((c) => c.isPhoto && c.isNavigable).toList();
   final keys = <(String, String)>[
     for (final c in photos) (c.providerId!, c.path),
   ];

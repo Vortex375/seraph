@@ -398,6 +398,7 @@ class ChatMessageCard extends StatelessWidget {
                             contentPadding: EdgeInsets.zero,
                             title: Text(message.citations[index].label),
                             dense: true,
+                            enabled: message.citations[index].isNavigable,
                             onTap: () {
                               final citation = message.citations[index];
                               if (citation.isPhoto && citation.isNavigable) {

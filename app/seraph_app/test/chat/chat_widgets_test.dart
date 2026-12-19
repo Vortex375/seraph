@@ -167,6 +167,9 @@ void main() {
 
       db = openTestMirrorDatabase();
       mirror = GalleryMirror(db);
+      // openChatPhoto reads the filtered grid order from the registered
+      // mirror to compute the viewer's index.
+      Get.put<GalleryMirror>(mirror);
       if (itemCount > 0) {
         await populateMirror(db, count: itemCount);
       }
@@ -287,9 +290,11 @@ void main() {
     testWidgets(
         'tapping a thumbnail opens Gallery with a "From chat" filter and the viewer at the tapped photo',
         (tester) async {
-      await setUpGallery();
+      await setUpGallery(itemCount: 3);
 
-      // Three mirrored photos, newest first in grid order: photo-0, -1, -2.
+      // Three mirrored photos. The reply cites them out of grid order:
+      // oldest first. The grid orders Capture Date descending, so grid order
+      // is photo-0 (0), photo-1 (1), photo-2 (2).
       final message = photoMessage([
         photo('/Photos/photo-2.jpg'),
         photo('/Photos/photo-0.jpg'),
@@ -299,10 +304,10 @@ void main() {
       await tester.pumpWidget(wrap(message));
       await tester.pumpAndSettle();
 
-      // Tap the third thumbnail - the OLDEST photo, which sits LAST in the
-      // grid's Capture Date order, so the viewer must open on a computed
-      // index, not on the tap order.
-      await tester.tap(find.byType(ChatPhotoThumbnail).at(2));
+      // Tap the FIRST thumbnail - the oldest photo, which sits LAST in the
+      // grid's Capture Date order. A reply-order fallback would open the
+      // viewer on index 0, so this asserts the computed-index lookup.
+      await tester.tap(find.byType(ChatPhotoThumbnail).at(0));
       await tester.pumpAndSettle();
 
       // The gallery grid holds a "From chat" filter over the reply's photos.
