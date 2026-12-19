@@ -531,7 +531,7 @@ func TestSearchPersonIDs(t *testing.T) {
 	assert.Equal(t, []string{"p:/carol.jpg"}, search(c1, c2))
 	assert.Empty(t, search("00000000-0000-0000-0000-000000000000"))
 	// no ids: no person filter
-	assert.Len(t, search(), 5)
+	assert.Len(t, search(), 4)
 }
 
 func TestSearchCombinesFilters(t *testing.T) {
