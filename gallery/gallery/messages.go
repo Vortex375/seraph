@@ -292,6 +292,7 @@ const (
 	GalleryPeopleRenameTopic   = "seraph.gallery.people.rename"
 	GalleryPhotoAnalysisTopic  = "seraph.gallery.photo.analysis"
 	GalleryFacesAssignTopic    = "seraph.gallery.faces.assign"
+	GalleryPlacesTopic         = "seraph.gallery.places"
 )
 
 // ErrorAIUnavailable is the Error of every response above when gallery-ai does
@@ -299,17 +300,35 @@ const (
 const ErrorAIUnavailable = "ai-unavailable"
 
 type GallerySearchRequest struct {
-	UserId   string `json:"userId"`
-	Text     string `json:"text,omitempty"`
-	Tag      string `json:"tag,omitempty"`
-	PersonId string `json:"personId,omitempty"`
-	Limit    int    `json:"limit"`
+	UserId string `json:"userId"`
+	Text   string `json:"text,omitempty"`
+	Tag    string `json:"tag,omitempty"`
+	// PersonIDs are ANDed: every listed person must appear in a hit.
+	PersonIDs []string `json:"personIds,omitempty"`
+	// CapturedFrom/CapturedTo are inclusive capture wall days (YYYY-MM-DD);
+	// UTCOffset stands in for photos whose capture offset is unknown.
+	CapturedFrom string                 `json:"capturedFrom,omitempty"`
+	CapturedTo   string                 `json:"capturedTo,omitempty"`
+	UTCOffset    int                    `json:"utcOffset,omitempty"`
+	Place        *galleryai.PlaceFilter `json:"place,omitempty"`
+	Limit        int                    `json:"limit"`
 }
 
 // GallerySearchResponse items carry SPACE coordinates, best match first.
 type GallerySearchResponse struct {
 	Error string                 `json:"error"`
 	Items []galleryai.SearchItem `json:"items"`
+}
+
+type GalleryPlacesRequest struct {
+	UserId string `json:"userId"`
+}
+
+// GalleryPlacesResponse lists the distinct Places of the user's photos with
+// their photo counts.
+type GalleryPlacesResponse struct {
+	Error  string                 `json:"error"`
+	Places []galleryai.PlaceCount `json:"places"`
 }
 
 type GalleryAnalysisStatusRequest struct {
