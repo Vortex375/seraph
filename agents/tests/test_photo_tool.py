@@ -7,17 +7,20 @@ Postgres, NATS or model key is needed and these tests never skip. Contract:
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chat.agent_factory import AgentFactory
 from chat.gallery_client import GalleryAiUnavailable, GalleryHit, GalleryPerson, GalleryPlace
-from chat.turns import TurnEvent, run_turn
+from chat.tools import ChatDeps
+from chat.turns import run_turn
 from documents.models import ChatSession, ChatTurnSource
 from tests.support import FakeGalleryClient, StubRetrieval, StubSpaces
 
@@ -40,13 +43,23 @@ HIT_B = GalleryHit(provider_id="space-b", path="/Photos/2026/b.jpg", score=0.8)
 def tool_then_answer(args: dict[str, Any] | None = None) -> FunctionModel:
     """Call ``search_photos`` once with ``args``, then answer."""
 
+    def called_tool(message: ModelMessage) -> bool:
+        return any(isinstance(part, ToolReturnPart) for part in message.parts)
+
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         del info
-        if not any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts):
+        if not any(called_tool(message) for message in messages):
             return ModelResponse(parts=[ToolCallPart("search_photos", {} if args is None else args)])
         return ModelResponse(parts=[TextPart("ok")])
 
-    return FunctionModel(respond)
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        if not any(called_tool(message) for message in messages):
+            yield {0: DeltaToolCall(name="search_photos", json_args=json.dumps({} if args is None else args))}
+            return
+        yield "ok"
+
+    return FunctionModel(function=respond, stream_function=stream)
 
 
 def _factory(gallery: FakeGalleryClient, script: FunctionModel) -> AgentFactory:
@@ -58,9 +71,7 @@ def _factory(gallery: FakeGalleryClient, script: FunctionModel) -> AgentFactory:
     )
 
 
-async def _run_tool(
-    gallery: FakeGalleryClient, args: dict[str, Any] | None = None
-) -> tuple[ToolReturnPart, Any]:
+async def _run_tool(gallery: FakeGalleryClient, args: dict[str, Any] | None = None) -> tuple[ToolReturnPart, ChatDeps]:
     chat_agent = _factory(gallery, tool_then_answer(args)).create("alice", [])
     result = await chat_agent.agent.run("show me beach photos", deps=chat_agent.deps)
     returns = [
@@ -109,7 +120,8 @@ async def test_result_reports_unresolved_people_and_place() -> None:
 
     part, _deps = await _run_tool(gallery, {"text": "sunset", "people": ["Anna", "Zoe"], "place": "Nowhere"})
 
-    assert part.content["unresolved"] == {"people": ["Zoe"], "place": "Nowhere"}
+    content: Any = part.content
+    assert content["unresolved"] == {"people": ["Zoe"], "place": "Nowhere"}
     call = gallery.search_calls[0]
     assert call["person_ids"] == ["6f1c"]
     assert call["place"] is None
@@ -122,11 +134,10 @@ async def test_citations_capped_at_fifty_in_result_order() -> None:
 
     part, deps = await _run_tool(gallery, {"text": "beach"})
 
-    assert part.content["count"] == 60
-    assert part.content["shown"] == 50
-    assert part.content["photos"] == [
-        {"provider_id": hit.provider_id, "path": hit.path} for hit in hits[:50]
-    ]
+    content: Any = part.content
+    assert content["count"] == 60
+    assert content["shown"] == 50
+    assert content["photos"] == [{"provider_id": hit.provider_id, "path": hit.path} for hit in hits[:50]]
     assert deps.citations == [_citation(hit) for hit in hits[:50]]
 
 
@@ -137,7 +148,7 @@ async def test_no_arguments_raises_model_retry() -> None:
     part, _deps = await _run_tool(gallery, None)
 
     assert part.outcome == "retried"
-    assert "argument" in str(part.content).lower()
+    assert "at least one" in str(part.content)
     assert gallery.search_calls == []
 
 

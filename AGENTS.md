@@ -311,7 +311,8 @@ Pydantic AI patterns:
 - Tools are wrapped with `_errors_to_model`, which turns any exception into `ToolFailed(str(exc))`: the model
   gets a failed tool result (`outcome='failed'`) it can explain, instead of the user's turn aborting (Pydantic AI
   aborts the run on any other exception raised inside a tool). Raise `ToolFailed` yourself for expected
-  terminal failures, and `ModelRetry` only when the model should retry with different arguments.
+  terminal failures, and `ModelRetry` only when the model should retry with different arguments; the wrapper
+  re-raises both `ToolFailed` and `ModelRetry` unchanged.
 - The system prompt is the static `DOCUMENT_CHAT_PROMPT` (`chat/prompts.py`). The current date/time is a separate
   instruction block registered with `on_change="append"`: it is re-evaluated on every request, and a change is
   appended to history as an `InstructionDeltaPart` instead of rewriting the cached prompt prefix, so the model
