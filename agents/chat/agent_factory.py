@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -84,13 +84,15 @@ class AgentFactory:
         model: Model,
         retrieval_service: Retriever,
         spaces_client: ScopeProvider,
-        file_access: AgentFileAccessService | None = None,
+        file_access_factory: Callable[[], AgentFileAccessService] | None = None,
         gallery: PhotoSearchDirectory | None = None,
     ) -> None:
         self._model = model
         self._retrieval_service = retrieval_service
         self._spaces_client = spaces_client
-        self._file_access = file_access
+        # Called once per turn: the file access service caches Space resolutions per instance,
+        # so every turn gets a fresh one (its cache must not outlive the turn).
+        self._file_access_factory = file_access_factory
         self._gallery = gallery
         self._title_agent = Agent(model, name="seraph-titles", instructions=TITLE_PROMPT)
         # Built once, like the title agent; None when no gallery client is configured.
@@ -108,12 +110,13 @@ class AgentFactory:
         return (await self._title_agent.run(first_message)).output
 
     def create(self, user_id: str, history: list[ModelMessage]) -> ChatAgent:
+        file_access = self._file_access_factory() if self._file_access_factory is not None else None
         agent = Agent(
             self._model,
             name="seraph-documents",
             instructions=DOCUMENT_CHAT_PROMPT,
             deps_type=ChatDeps,
-            tools=[*BASE_TOOLS, *(FILE_TOOLS if self._file_access is not None else [])],
+            tools=[*BASE_TOOLS, *(FILE_TOOLS if file_access is not None else [])],
         )
         # Appended to history when it changes, so the time stays current without invalidating the cached prefix.
         agent.instructions(name="current_datetime", on_change="append")(current_datetime)
@@ -121,7 +124,7 @@ class AgentFactory:
         deps = ChatDeps(
             user_id=user_id,
             knowledge=knowledge,
-            file_access=self._file_access,
+            file_access=file_access,
             gallery=self._gallery,
             utc_offset=_server_utc_offset(),
         )

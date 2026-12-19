@@ -8,6 +8,31 @@ from nats.aio.client import Client as NatsClient
 from spaces.access import SpaceScope
 
 SPACE_CRUD_TOPIC = "seraph.spaces.crud"
+SPACE_RESOLVE_TOPIC = "seraph.spaces.resolve"
+
+
+class NoSpaceAccess(ValueError):
+    """The user is not assigned the Space, or no Space with that name exists.
+
+    The message is the tool contract's error: ``no access to a space called '<space>'``.
+    """
+
+    def __init__(self, space: str) -> None:
+        super().__init__(f"no access to a space called '{space}'")
+        self.space = space
+
+
+@dataclass(frozen=True)
+class ResolvedSpace:
+    """A Space resolved over ``seraph.spaces.resolve`` to its real file provider and mount path.
+
+    ``spaceProviderId`` and ``providerId`` differ for a mount (the R1 bug): tool paths name the
+    Space, file providers are addressed by the resolved provider and path.
+    """
+
+    provider_id: str
+    path: str
+    read_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,3 +94,46 @@ class SpacesClient:
                 scope_map[(scope.provider_id, scope.path_prefix)] = scope
 
         return list(scope_map.values())
+
+    async def resolve(self, user_id: str, space: str) -> ResolvedSpace:
+        """Resolve a Space (a ``spaceProviderId``) to its provider, mount path and read-only flag.
+
+        Raises :class:`NoSpaceAccess` when the user is not assigned the Space or it does not exist
+        (a non-empty ``error`` or an empty ``providerId`` means no access, contracts/nats.md).
+        """
+        payload = {"userId": user_id, "spaceProviderId": space}
+        msg = await self.nc.request(SPACE_RESOLVE_TOPIC, json.dumps(payload).encode("utf-8"), timeout=5.0)
+        response = json.loads(msg.data.decode("utf-8"))
+        provider_id = str(response.get("providerId") or "").strip()
+        if response.get("error") or not provider_id:
+            raise NoSpaceAccess(space)
+        return ResolvedSpace(
+            provider_id=provider_id,
+            path=str(response.get("path") or ""),
+            read_only=bool(response.get("readOnly")),
+        )
+
+    async def list_space_names(self, user_id: str) -> list[str]:
+        """The user's Spaces' ``spaceProviderId``s — the file browser's top level — sorted."""
+        payload = {
+            "operation": "READ",
+            "space": {
+                "users": [user_id],
+            },
+        }
+        msg = await self.nc.request(SPACE_CRUD_TOPIC, json.dumps(payload).encode("utf-8"), timeout=5.0)
+        response = json.loads(msg.data.decode("utf-8"))
+
+        names: set[str] = set()
+        for space in response.get("space", []):
+            for provider in space.get("fileProviders", []):
+                value = provider.get("spaceProviderId")
+                if value is None:
+                    value = provider.get("providerId")
+                if value is None:
+                    continue
+                name = str(value).strip()
+                if name:
+                    names.add(name)
+
+        return sorted(names)

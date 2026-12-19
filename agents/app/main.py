@@ -70,18 +70,23 @@ def build_agent_factory(settings: Settings, nc: NatsClient) -> AgentFactory:
             file_providers[provider_id] = FileProviderClient(provider_id, nc)
         return file_providers[provider_id]
 
-    file_access = AgentFileAccessService(
-        spaces_client=spaces,
-        file_provider_factory=file_provider,
-        search_client=AgentSearchClient(nc),
-        max_read_bytes=int(os.getenv("SERAPH_AGENT_FILE_READ_BYTES", "131072")),
-        max_inline_file_size=int(os.getenv("SERAPH_AGENT_FILE_MAX_SIZE", "262144")),
-    )
+    search_client = AgentSearchClient(nc)
+
+    def new_file_access() -> AgentFileAccessService:
+        # A fresh service per chat turn, so its Space-resolution cache lives exactly one turn.
+        return AgentFileAccessService(
+            spaces_client=spaces,
+            file_provider_factory=file_provider,
+            search_client=search_client,
+            max_read_bytes=int(os.getenv("SERAPH_AGENT_FILE_READ_BYTES", "131072")),
+            max_inline_file_size=int(os.getenv("SERAPH_AGENT_FILE_MAX_SIZE", "262144")),
+        )
+
     return AgentFactory(
         model=build_chat_model(settings.chat_model_name, settings.openai_api_key, settings.openai_base_url),
         retrieval_service=_PgVectorRetrieval(_OpenAIEmbedder(settings)),
         spaces_client=spaces,
-        file_access=file_access,
+        file_access_factory=new_file_access,
         gallery=GalleryClient(nc),
     )
 
