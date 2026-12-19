@@ -56,8 +56,8 @@ class StubSpaces:
 class FakeGalleryClient:
     """Stand-in for :class:`chat.gallery_client.GalleryClient`.
 
-        Returns the configured people, places and search hits and records every
-    call; set ``error`` to make all three methods raise it (e.g.
+        Returns the configured people, places, tags and search hits and records
+    every call; set ``error`` to make every method raise it (e.g.
         ``GalleryAiUnavailable``).
     """
 
@@ -66,14 +66,17 @@ class FakeGalleryClient:
         people: list[GalleryPerson] | None = None,
         places: list[GalleryPlace] | None = None,
         hits: list[GalleryHit] | None = None,
+        tags: list[str] | None = None,
         error: Exception | None = None,
     ) -> None:
         self.people_result = list(people or [])
         self.places_result = list(places or [])
         self.search_result = list(hits or [])
+        self.tags_result = list(tags or [])
         self.error = error
         self.people_calls: list[str] = []
         self.places_calls: list[str] = []
+        self.tags_calls: list[str] = []
         self.search_calls: list[dict[str, Any]] = []
 
     async def people(self, user_id: str) -> list[GalleryPerson]:
@@ -87,6 +90,12 @@ class FakeGalleryClient:
         if self.error is not None:
             raise self.error
         return self.places_result
+
+    async def tags(self, user_id: str) -> list[str]:
+        self.tags_calls.append(user_id)
+        if self.error is not None:
+            raise self.error
+        return self.tags_result
 
     async def search(
         self,
@@ -103,6 +112,7 @@ class FakeGalleryClient:
     ) -> list[GalleryHit]:
         self.search_calls.append(
             {
+                "user_id": user_id,
                 "text": text,
                 "tag": tag,
                 "person_ids": list(person_ids or []),

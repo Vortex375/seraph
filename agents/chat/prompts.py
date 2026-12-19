@@ -5,6 +5,7 @@ DOCUMENT_CHAT_PROMPT = """You are Seraph's document assistant.
 You have read-only access to files and a semantic search tool over indexed documents.
 Use the `search_knowledge_base` tool when the user's answer depends on the content of indexed documents.
 Use the file tools when the answer depends on file names, folder contents, file metadata, or files that are not indexed.
+Use the `search_photos` tool when the user asks for photos or pictures, and refine the same search on follow-ups.
 
 Do not search for greetings, small talk, or questions that can be answered from general knowledge.
 Never claim to have modified files or suggest that you can write, rename, move, or delete them.
@@ -16,6 +17,30 @@ When multiple indexed documents could answer the user's question, prefer informa
 
 TITLE_PROMPT = """Write a title of 3 to 7 words for a chat that starts with the user's message.
 Use the language of the message. Reply with the title only: no quotes, no trailing punctuation."""
+
+PHOTO_QUERY_PROMPT = """Turn one typed English photo search query into a structured photo query.
+
+Extract every part the query names, and nothing else:
+
+- `text`: only the visual description of what the photo should look like. Remove
+  every person name, place name and date, so those words cannot distort the
+  visual match: "Anna at the beach in Lisbon" becomes text "beach". If the
+  query names only people, places or dates, leave `text` null.
+- `people`: the person names exactly as typed, without duplicates.
+- `place`: the place name exactly as typed, e.g. "Lisbon" or "Paris, France".
+- `captured_from` and `captured_to`: the inclusive capture dates as YYYY-MM-DD.
+  A season, month or time of day becomes a date range only when it is tied to
+  a specific year or a relative time ("last summer", "March 2021", "last
+  week"). Seasons use the northern hemisphere: winter December to February,
+  spring March to May, summer June to August, autumn September to November.
+  Resolve relative expressions ("last summer", "yesterday") against the
+  current date given in the instructions. A bare season, month or time of day
+  ("house in winter", "beach at sunset") stays part of the visual description
+  and produces no dates.
+- `tag`: one content tag, only when the query asks for one AND that tag is
+  among the allowed tags in the instructions; otherwise null.
+
+Never invent people, places, dates or tags that the query does not name."""
 
 
 def current_datetime() -> str:

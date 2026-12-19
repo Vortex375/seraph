@@ -311,7 +311,8 @@ Pydantic AI patterns:
 - Tools are wrapped with `_errors_to_model`, which turns any exception into `ToolFailed(str(exc))`: the model
   gets a failed tool result (`outcome='failed'`) it can explain, instead of the user's turn aborting (Pydantic AI
   aborts the run on any other exception raised inside a tool). Raise `ToolFailed` yourself for expected
-  terminal failures, and `ModelRetry` only when the model should retry with different arguments.
+  terminal failures, and `ModelRetry` only when the model should retry with different arguments; the wrapper
+  re-raises both `ToolFailed` and `ModelRetry` unchanged.
 - The system prompt is the static `DOCUMENT_CHAT_PROMPT` (`chat/prompts.py`). The current date/time is a separate
   instruction block registered with `on_change="append"`: it is re-evaluated on every request, and a change is
   appended to history as an `InstructionDeltaPart` instead of rewriting the cached prompt prefix, so the model
@@ -331,6 +332,14 @@ Pydantic AI patterns:
   stubbing framework classes. `tests/conftest.py` provides a SQLite `session_factory`, `make_factory` and an
   `app`/`client` with dependencies overridden (no lifespan, so no Postgres/NATS); doubles live in
   `tests/support.py`. Do not monkeypatch private functions.
+- A `FunctionModel` function must return a `ModelResponse`; for an `Agent(output_type=Model)`
+  script structured output by returning
+  `ModelResponse(parts=[ToolCallPart(tool_name=info.output_tools[0].name, args={...})])`.
+  Dynamic instructions (`agent.instructions(fn)`) show up in `AgentInfo.instructions`, so a
+  test can assert on them there. See `agents/tests/test_photos_api.py`.
+- The agents service serves routes under `/api/v1/...` and the api-gateway agents proxy does
+  not strip the prefix; a new agents endpoint needs a matching gateway route in
+  `api-gateway/agents/agents.go` (`/v1/<name>` and `/v1/<name>/*path`).
 
 # Agent Notes
 

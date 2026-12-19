@@ -7,6 +7,7 @@ import pytest
 from opentelemetry.sdk.trace import TracerProvider
 
 from chat.gallery_client import (
+    GALLERY_ANALYSIS_STATUS_TOPIC,
     GALLERY_PEOPLE_TOPIC,
     GALLERY_PLACES_TOPIC,
     GALLERY_SEARCH_TOPIC,
@@ -107,6 +108,16 @@ async def test_search_sends_the_camel_case_payload() -> None:
         "limit": 10,
     }
     assert [(hit.provider_id, hit.path, hit.score) for hit in hits] == [("space-a", "/DCIM/a.jpg", 0.9)]
+
+
+@pytest.mark.asyncio
+async def test_tags_requests_the_analysis_status_topic() -> None:
+    nc = StubNats({"error": "", "analysed": 10, "pending": 2, "failed": 0, "tags": ["beach", "sunset"]})
+    tags = await GalleryClient(nc=nc).tags("u1")
+
+    assert nc.calls[0][0] == GALLERY_ANALYSIS_STATUS_TOPIC
+    assert nc.calls[0][1] == {"userId": "u1"}
+    assert tags == ["beach", "sunset"]
 
 
 @pytest.mark.asyncio

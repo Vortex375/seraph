@@ -6,12 +6,19 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic_ai import RunContext, ToolFailed
+from pydantic import ValidationError
+from pydantic_ai import ModelRetry, RunContext, ToolFailed
 
 from chat.file_access import AgentFileAccessService
+from chat.gallery_client import GalleryAiUnavailable
+from chat.photo_query import PhotoQueryDraft, PhotoQueryResolver, PhotoSearchDirectory
 from knowledge.seraph_knowledge import SeraphKnowledgeBase, SeraphKnowledgeDocument
 
 logger = logging.getLogger(__name__)
+
+
+# The most photos one tool result shows and cites; the contract caps it at 50.
+MAX_PHOTO_CITATIONS = 50
 
 
 @dataclass
@@ -21,12 +28,19 @@ class ChatDeps:
     user_id: str
     knowledge: SeraphKnowledgeBase
     file_access: AgentFileAccessService | None = None
+    gallery: PhotoSearchDirectory | None = None
+    utc_offset: int = 0
     citations: list[dict[str, str]] = field(default_factory=list)
 
     def files(self) -> AgentFileAccessService:
         if self.file_access is None:
             raise RuntimeError("file tools are not configured")
         return self.file_access
+
+    def photo_search(self) -> PhotoSearchDirectory:
+        if self.gallery is None:
+            raise RuntimeError("photo search is not configured")
+        return self.gallery
 
 
 def _citation_from_hit(hit: dict[str, Any]) -> dict[str, str]:
@@ -40,7 +54,7 @@ def _citation_from_hit(hit: dict[str, Any]) -> dict[str, str]:
     return {"provider_id": provider_id, "path": path, "label": label if isinstance(label, str) and label else path}
 
 
-def _citations_from_hits(hits: list[dict[str, Any]]) -> list[dict[str, str]]:
+def _citations_from_hits(hits: list[Any]) -> list[dict[str, str]]:
     seen: set[tuple[str, str]] = set()
     citations: list[dict[str, str]] = []
     for hit in hits:
@@ -160,6 +174,70 @@ def _document_to_hit(document: SeraphKnowledgeDocument) -> dict[str, Any]:
     }
 
 
+async def search_photos(
+    ctx: RunContext[ChatDeps],
+    text: str | None = None,
+    people: list[str] | None = None,
+    place: str | None = None,
+    captured_from: str | None = None,
+    captured_to: str | None = None,
+    tag: str | None = None,
+) -> dict[str, Any]:
+    """Find the user's photos by what they show, who is in them, where and when they were taken.
+
+    Use when the user asks for photos or pictures, or refines an earlier photo search.
+    Do not use for questions about document content (use search_knowledge_base) or file names (use search_files).
+
+    Args:
+        text: Visual description in English; no person names, place names or dates.
+        people: Person names; every named person must appear in the photo.
+        place: Place name, like "Lisbon" or "Paris, France".
+        captured_from: First capture day, YYYY-MM-DD, inclusive.
+        captured_to: Last capture day, YYYY-MM-DD, inclusive.
+        tag: One content tag.
+    """
+    if not any([text, people, place, captured_from, captured_to, tag]):
+        raise ModelRetry("give at least one of text, people, place, captured_from, captured_to or tag")
+    try:
+        draft = PhotoQueryDraft(
+            text=text,
+            people=people or [],
+            place=place,
+            captured_from=captured_from,
+            captured_to=captured_to,
+            tag=tag,
+        )
+    except ValidationError as exc:
+        raise ModelRetry(f"invalid arguments: {exc.errors()}") from exc
+    try:
+        gallery = ctx.deps.photo_search()
+        tags = await gallery.tags(user_id=ctx.deps.user_id)
+        resolved = await PhotoQueryResolver(gallery).resolve(ctx.deps.user_id, draft, tags=tags)
+        hits = await gallery.search(
+            ctx.deps.user_id,
+            text=resolved.text or "",
+            tag=resolved.tag or "",
+            person_ids=[person.id for person in resolved.persons],
+            place=resolved.place.model_dump(by_alias=True, exclude={"label"}, exclude_none=True)
+            if resolved.place
+            else None,
+            captured_from=resolved.captured_from.isoformat() if resolved.captured_from else None,
+            captured_to=resolved.captured_to.isoformat() if resolved.captured_to else None,
+            utc_offset=ctx.deps.utc_offset,
+            limit=MAX_PHOTO_CITATIONS,
+        )
+    except GalleryAiUnavailable:
+        raise ToolFailed("photo search is not available") from None
+    shown = hits[:MAX_PHOTO_CITATIONS]
+    ctx.deps.citations.extend(_citations_from_hits(shown))
+    return {
+        "count": len(hits),
+        "shown": len(shown),
+        "photos": [{"provider_id": hit.provider_id, "path": hit.path} for hit in shown],
+        "unresolved": resolved.unresolved.model_dump(),
+    }
+
+
 def _errors_to_model(tool: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
     """Report a tool's exception to the model as a failed tool call, so it can explain it instead of the turn aborting."""
 
@@ -167,7 +245,7 @@ def _errors_to_model(tool: Callable[..., Awaitable[Any]]) -> Callable[..., Await
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
         try:
             return await tool(*args, **kwargs)
-        except ToolFailed:
+        except (ToolFailed, ModelRetry):
             raise
         except Exception as exc:
             logger.warning("tool %s failed: %s", tool.__name__, exc)
@@ -176,7 +254,7 @@ def _errors_to_model(tool: Callable[..., Awaitable[Any]]) -> Callable[..., Await
     return wrapper
 
 
-BASE_TOOLS: list[Callable[..., Any]] = [_errors_to_model(search_knowledge_base)]
+BASE_TOOLS: list[Callable[..., Any]] = [_errors_to_model(search_knowledge_base), _errors_to_model(search_photos)]
 FILE_TOOLS: list[Callable[..., Any]] = [
     _errors_to_model(tool) for tool in (search_files, list_directory, stat_file, read_file_excerpt)
 ]

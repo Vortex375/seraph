@@ -1,0 +1,74 @@
+{
+  "today": "2026-12-19",
+  "tags": ["beach", "sunset", "wedding", "birthday", "snow", "mountain"],
+  "cases": [
+    { "query": "Anna in the kitchen", "expected": { "text": "kitchen", "people": ["Anna"] } },
+    { "query": "a photo with Ben", "expected": { "people": ["Ben"] } },
+    { "query": "Ben and Anna at a birthday party", "expected": { "text": "birthday party", "people": ["Ben", "Anna"] } },
+    { "query": "grandma reading a book", "expected": { "text": "reading a book", "people": ["Grandma"] } },
+    { "query": "Anna and Ben on the boat", "expected": { "text": "boat", "people": ["Anna", "Ben"] } },
+    { "query": "sunset over the sea in Lisbon", "expected": { "text": "sunset over the sea", "place": "Lisbon" } },
+    { "query": "photos in Paris, France", "expected": { "place": "Paris, France" } },
+    { "query": "mountains in Switzerland", "expected": { "text": "mountains", "place": "Switzerland" } },
+    { "query": "the beach in the Algarve", "expected": { "text": "beach", "place": "Algarve" } },
+    { "query": "street food in Bangkok", "expected": { "text": "street food", "place": "Bangkok" } },
+    {
+      "query": "sunset over the sea in 2023",
+      "expected": { "text": "sunset over the sea", "captured_from": "2023-01-01", "captured_to": "2023-12-31" }
+    },
+    {
+      "query": "family dinner in March 2021",
+      "expected": { "text": "family dinner", "captured_from": "2021-03-01", "captured_to": "2021-03-31" }
+    },
+    {
+      "query": "ski trip in December 2019",
+      "expected": { "text": "ski trip", "captured_from": "2019-12-01", "captured_to": "2019-12-31" }
+    },
+    {
+      "query": "wedding photos with the wedding tag from summer 2022",
+      "expected": {
+        "text": "wedding photos",
+        "tag": "wedding",
+        "captured_from": "2022-06-01",
+        "captured_to": "2022-08-31"
+      }
+    },
+    {
+      "query": "birthday party in July 2018",
+      "expected": { "text": "birthday party", "captured_from": "2018-07-01", "captured_to": "2018-07-31" }
+    },
+    {
+      "query": "beach photos last summer",
+      "expected": { "text": "beach", "captured_from": "2026-06-01", "captured_to": "2026-08-31" }
+    },
+    { "query": "photos from yesterday", "expected": { "captured_from": "2026-12-18", "captured_to": "2026-12-18" } },
+    {
+      "query": "the hike last week",
+      "expected": { "text": "hike", "captured_from": "2026-12-07", "captured_to": "2026-12-13" }
+    },
+    {
+      "query": "snow last winter",
+      "expected": { "text": "snow", "captured_from": "2025-12-01", "captured_to": "2026-02-28" }
+    },
+    { "query": "this morning", "expected": { "captured_from": "2026-12-19", "captured_to": "2026-12-19" } },
+    { "query": "Anna yesterday", "expected": { "people": ["Anna"], "captured_from": "2026-12-18", "captured_to": "2026-12-18" } },
+    { "query": "house in winter", "expected": { "text": "house in winter" } },
+    { "query": "beach at sunset", "expected": { "text": "beach at sunset" } },
+    { "query": "flowers in spring", "expected": { "text": "flowers in spring" } },
+    { "query": "skiing in winter", "expected": { "text": "skiing in winter" } },
+    { "query": "dog in the snow", "expected": { "text": "dog in the snow" } },
+    { "query": "blue kitchen", "expected": { "text": "blue kitchen" } },
+    { "query": "group photo at the lake", "expected": { "text": "group photo at the lake" } },
+    { "query": "sunset tag photos from Anna", "expected": { "tag": "sunset", "people": ["Anna"] } },
+    {
+      "query": "Anna and Ben at the beach in Lisbon last summer",
+      "expected": {
+        "text": "beach",
+        "people": ["Anna", "Ben"],
+        "place": "Lisbon",
+        "captured_from": "2026-06-01",
+        "captured_to": "2026-08-31"
+      }
+    }
+  ]
+}

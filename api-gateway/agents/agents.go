@@ -108,6 +108,8 @@ func (h *agentsHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 	apiGroup.Any("/v1/chat", handleProxy)
 	apiGroup.Any("/v1/documents/*path", handleProxy)
 	apiGroup.Any("/v1/documents", handleProxy)
+	apiGroup.Any("/v1/photos/*path", handleProxy)
+	apiGroup.Any("/v1/photos", handleProxy)
 
 	h.log.Info("agents API proxy enabled")
 }

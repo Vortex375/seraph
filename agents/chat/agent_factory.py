@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from pydantic import ValidationError
@@ -20,12 +21,19 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from chat.file_access import AgentFileAccessService
+from chat.photo_query import PhotoQueryParser, PhotoQueryResolver, PhotoSearchDirectory
 from chat.prompts import DOCUMENT_CHAT_PROMPT, TITLE_PROMPT, current_datetime
 from chat.tools import BASE_TOOLS, FILE_TOOLS, ChatDeps
 from knowledge.seraph_knowledge import Retriever, ScopeProvider, SeraphKnowledgeBase
 
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+
+def _server_utc_offset() -> int:
+    """The server's UTC offset in seconds, for wall-day capture filters at search time."""
+    offset = datetime.now().astimezone().utcoffset()
+    return int(offset.total_seconds()) if offset is not None else 0
 
 
 def build_chat_model(model_name: str, api_key: str | None, base_url: str | None) -> OpenAIChatModel:
@@ -77,12 +85,23 @@ class AgentFactory:
         retrieval_service: Retriever,
         spaces_client: ScopeProvider,
         file_access: AgentFileAccessService | None = None,
+        gallery: PhotoSearchDirectory | None = None,
     ) -> None:
         self._model = model
         self._retrieval_service = retrieval_service
         self._spaces_client = spaces_client
         self._file_access = file_access
+        self._gallery = gallery
         self._title_agent = Agent(model, name="seraph-titles", instructions=TITLE_PROMPT)
+        # Built once, like the title agent; None when no gallery client is configured.
+        self._photo_query_parser: PhotoQueryParser | None = None
+        if gallery is not None:
+            self._photo_query_parser = PhotoQueryParser(model, PhotoQueryResolver(gallery))
+
+    @property
+    def photo_query_parser(self) -> PhotoQueryParser | None:
+        """The typed photo query parser, or None when no gallery client is configured."""
+        return self._photo_query_parser
 
     async def title(self, first_message: str) -> str:
         """A short title for a chat, from its first user message."""
@@ -99,5 +118,11 @@ class AgentFactory:
         # Appended to history when it changes, so the time stays current without invalidating the cached prefix.
         agent.instructions(name="current_datetime", on_change="append")(current_datetime)
         knowledge = SeraphKnowledgeBase(self._retrieval_service, self._spaces_client, user_id)
-        deps = ChatDeps(user_id=user_id, knowledge=knowledge, file_access=self._file_access)
+        deps = ChatDeps(
+            user_id=user_id,
+            knowledge=knowledge,
+            file_access=self._file_access,
+            gallery=self._gallery,
+            utc_offset=_server_utc_offset(),
+        )
         return ChatAgent(agent=agent, deps=deps, history=history)
