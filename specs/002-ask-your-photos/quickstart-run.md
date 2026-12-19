@@ -126,3 +126,84 @@ product decision; recorded, not fabricated.
 - SC-005 (user restricted to one of two Spaces) **not exercised**: the dev stack runs with
   `SERAPH_AUTH_ENABLED=false` and no second restricted user exists; the scoping path is covered by
   `agents/tests/test_spaces_access.py` (9 tests, ran in §1). Recorded as not runnable here.
+---
+
+# Quickstart re-validation: 2026-12-19, branch `factory/002-ask-your-photos/WP04-a1` (WP04, attempt 1)
+
+Convergence re-validation (T051/T052) of the whole amendment (WP01 resolver/ambiguous, WP02
+`search_photos` ambiguous, WP03 app snackbar) on the branch base `december-feature-enhancements`
+(commit `8934ba0`). Dev stack force-rebuilt from this branch
+(`docker compose -p seraph --env-file <repo>/.env -f docker-compose.dev.yml up -d --build` after
+removing a stray non-compose `seraph-agents-api-1` container); same 6-photo `dirtest` library as
+the 2026-12-19 run above.
+
+## T051 — build gates (constitution III, touched modules only)
+
+No Go module and no `android/` was touched by the amendment.
+
+Agents (`agents/`):
+
+- `uv run ruff check .` — **All checks passed.**
+- `uv run mypy .` — **Success, no issues in 83 source files.**
+- `uv run pytest tests/` (dev env: `RUNTIME_ENV=dev`, DB/NATS per AGENTS.md, `OPENAI_API_KEY` from
+  the repo `.env`; agents container **stopped** so the ingestion integration tests are not stolen
+  from): **209 passed, 5 skipped** (only the 5 docker-API tests, skipped because the API was
+  deliberately stopped). One run of the same suite showed a single failed test that did not
+  reproduce in 5 consecutive re-runs (environment contention, not a code regression; the earlier
+  run above recorded the same ingestion-contention flake).
+- `uv run pytest tests/test_chat_docker_integration.py -v` (agents container **up**, key set):
+  **5 passed**, including the real end-to-end agent reply with persistence.
+
+Flutter (`app/seraph_app`, flutter at `/home/vortex/Development/flutter/flutter/bin`):
+
+- `flutter analyze` — **No issues found!** (zero-issue gate met).
+- `flutter test` — **683 passed, All tests passed.**
+- `flutter build web --release --base-href=/app/` — **✓ Built build/web**.
+- `android/` untouched → no APK build required.
+
+## T052 — quickstart checks on the rebuilt dev stack
+
+Fixture: the dev library has no detected faces, so Persons "Anna Smith" and "Anna Jones" were
+created directly in `gallery_ai` for the check (two `persons` rows + one `manual`, `clustered`
+face each on `/holidays/cascais.jpg` (Anna Smith) and `/holidays/kehl.jpg` (Anna Jones) with
+zero 512-dim embeddings — persons only need a face on a live photo to be listed; name matching
+never touches the embedding). Fixture removed afterwards; the library is back to its pre-run
+state (0 persons, 0 faces).
+
+### §4 query understanding — new parse checks (all via `POST /api/v1/photos/query`, gateway, `today=2026-12-19`)
+
+| q | Expected | Result |
+|---|---|---|
+| "Anna at the beach" (both Persons present) | both in `persons`, `ambiguous == [{name:"Anna", persons:[both]}]` | ✓ text `beach`, persons = Anna Smith + Anna Jones, ambiguous exactly that entry |
+| "Anna Smith" | one person, `ambiguous == []` | ✓ only Anna Smith, `ambiguous: []` |
+| "anna" (with only Anna Smith named, after removing Anna Jones) | Anna Smith, `ambiguous == []` | ✓ only Anna Smith, `ambiguous: []` |
+
+Baseline §4 queries re-checked (regression): "Anna at the beach in Lisbon last summer" → text
+`beach`, Place Lisbon (locality 2267057), `2026-06-01`..`2026-08-31` ✓ (now also resolves Anna to
+both Persons + the ambiguous entry, as designed — previously unresolved because no Anna existed);
+"house in winter" → text contains "winter", no dates ✓; "Zoe in Paris" → `unresolved.people ==
+["Zoe"]` ✓.
+
+### §4 eval (SC-002): no regression
+
+`uv run python scripts/eval_photo_query.py` with the dev stack's configured model
+(`deepseek/deepseek-v4.1-flash-1214` from the repo `.env`): **23/30 (76.7%)** — identical to the
+recorded 2026-12-19 rate; same typical misses (spurious `birthday`/`snow` tags, missed place,
+'grandma reading a book'). `--offline`: **30/30 (100%)** — parser wiring intact. The ≥ 90% product
+decision recorded in the earlier run stands; nothing regressed.
+
+### §5 step 6 (app, Chrome at `http://localhost:8080/app/#/gallery`, not the browser pane)
+
+With Persons "Anna Smith" and "Anna Jones", search "Anna" → **two person pills** ("Anna Smith",
+"Anna Jones") and ONE snackbar: **"Anna" matched Anna Smith and Anna Jones** ✓. Removed the Anna
+Jones pill → the grid shows Anna Smith's photo (cascais.jpg, May 2024) ✓. (Grid shows no photos
+while both pills are set: person filters combine with AND — no photo contains both fixture
+Persons — consistent with §5 step 3 semantics, verified server-side: `?person=<smith>` → 1 item,
+`?person=<smith>&person=<jones>` → 0 items.)
+
+### §6 step 5 (chat, Chrome)
+
+"photos of Anna" → reply: *""Anna" could refer to two different people in your photos: Anna Smith
+and Anna Jones. … Which one would you like me to look for — Anna Smith or Anna Jones?"* ✓ (matched
+both, offered to show only one). Answering "Anna Smith" → searched again for her alone: *"Here's
+the one photo I found with Anna Smith: cascais.jpg"* ✓.
