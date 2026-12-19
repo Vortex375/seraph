@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-Seraph is a WebDAV, CardDAV, CalDAV (and Subsonic) server with a distributed microservice architecture. It is written in Go (with a mobile app developed with Flutter/Dart, probably).
+Seraph is a WebDAV, CardDAV, CalDAV (and Subsonic) server with a distributed microservice architecture. It is written in Go, with a mobile app developed with Flutter/Dart.
 
 See the [architecture documentation](https://vortex375.github.io/seraph/c4/) (C4 diagrams) for how the services fit together.
 
