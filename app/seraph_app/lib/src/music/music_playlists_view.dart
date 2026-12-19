@@ -652,10 +652,33 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       if (name == null || name.isEmpty || !mounted) return;
       final songIds = resolved?.songIds ?? await _songIds();
       final playlist = await widget.client.createPlaylist(name);
-      await widget.client.updatePlaylist(
-        id: playlist.id,
-        songIdsToAdd: songIds,
-      );
+      try {
+        await widget.client.updatePlaylist(
+          id: playlist.id,
+          songIdsToAdd: songIds,
+        );
+      } on Exception catch (e) {
+        // Never leave a new playlist empty without saying so: remove it, and
+        // if even that fails, tell the listener it is there and empty.
+        var removed = true;
+        try {
+          await widget.client.deletePlaylist(playlist.id);
+        } on Exception {
+          removed = false;
+        }
+        if (!mounted) return;
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              removed
+                  ? 'Could not add to playlist: ${describeSubsonicError(e)}'
+                  : 'Created "$name" but could not add the tracks: '
+                        '${describeSubsonicError(e)}',
+            ),
+          ),
+        );
+        return;
+      }
       if (!mounted) return;
       navigator.pop();
       messenger.showSnackBar(

@@ -493,6 +493,49 @@ void main() {
       expect(find.text('Added to "Road Trip"'), findsOneWidget);
     });
 
+    for (final deleteFails in [false, true]) {
+      testWidgets('a failed add after creating '
+          '${deleteFails ? 'says the new playlist is empty' : 'removes it'}', (
+        tester,
+      ) async {
+        final client = _FakeSubsonicClient((method, params) {
+          if (method == 'getPlaylists') return _okOnePlaylist();
+          if (method == 'createPlaylist') {
+            return _ok({
+              'playlist': _playlistJson(id: 'pl-new', name: 'Road Trip'),
+            });
+          }
+          if (method == 'updatePlaylist' ||
+              (deleteFails && method == 'deletePlaylist')) {
+            throw const SubsonicException(0, 'boom');
+          }
+          return _ok({});
+        }, songsByPath: {'sp1/Music/A.flac': 's1'});
+
+        await pumpSheet(
+          tester,
+          client: client,
+          paths: ['sp1/Music/A.flac'],
+          initialName: 'Road Trip',
+        );
+        await tester.tap(find.text('New playlist…'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Create'));
+        await tester.pumpAndSettle();
+
+        expect(client.callsOf('deletePlaylist'), ['pl-new']);
+        expect(
+          find.text(
+            deleteFails
+                ? 'Created "Road Trip" but could not add the tracks: boom'
+                : 'Could not add to playlist: boom',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Added to'), findsNothing);
+      });
+    }
+
     testWidgets('cancelling the name dialog creates nothing', (tester) async {
       final client = _FakeSubsonicClient(
         (method, params) =>
