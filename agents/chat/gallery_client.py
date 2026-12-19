@@ -21,6 +21,7 @@ from fileprovider.trace_context import inject_trace_context
 GALLERY_PEOPLE_TOPIC = "seraph.gallery.people"
 GALLERY_PLACES_TOPIC = "seraph.gallery.places"
 GALLERY_SEARCH_TOPIC = "seraph.gallery.search"
+GALLERY_ANALYSIS_STATUS_TOPIC = "seraph.gallery.analysis.status"
 
 # The Error of every gallery response when gallery-ai does not answer;
 # other gallery-ai errors are passed through as-is.
@@ -147,6 +148,11 @@ class GalleryClient:
         """The distinct Places of the user's photos, with photo counts."""
         response = await self._request(GALLERY_PLACES_TOPIC, {"userId": user_id})
         return [_parse_place(entry) for entry in response.get("places") or []]
+
+    async def tags(self, user_id: str) -> list[str]:
+        """The server's content tags, from the gallery's analysis status."""
+        response = await self._request(GALLERY_ANALYSIS_STATUS_TOPIC, {"userId": user_id})
+        return [str(tag) for tag in response.get("tags") or []]
 
     async def search(
         self,

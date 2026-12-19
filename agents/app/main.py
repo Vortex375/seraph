@@ -11,10 +11,12 @@ from openai import AsyncOpenAI
 
 from api import chat as chat_api
 from api import documents as documents_api
+from api import photos as photos_api
 from app.otel import setup_telemetry
 from app.settings import Settings, get_settings
 from chat.agent_factory import DEFAULT_OPENAI_BASE_URL, AgentFactory, build_chat_model
 from chat.file_access import AgentFileAccessService
+from chat.gallery_client import GalleryClient
 from chat.search_client import AgentSearchClient
 from db.migrations import apply_migrations
 from db.session import SessionLocal, engine
@@ -80,6 +82,7 @@ def build_agent_factory(settings: Settings, nc: NatsClient) -> AgentFactory:
         retrieval_service=_PgVectorRetrieval(_OpenAIEmbedder(settings)),
         spaces_client=spaces,
         file_access=file_access,
+        gallery=GalleryClient(nc),
     )
 
 
@@ -116,6 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(chat_api.router)
     app.include_router(documents_api.router)
+    app.include_router(photos_api.router)
     return app
 
 

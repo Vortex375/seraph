@@ -331,6 +331,14 @@ Pydantic AI patterns:
   stubbing framework classes. `tests/conftest.py` provides a SQLite `session_factory`, `make_factory` and an
   `app`/`client` with dependencies overridden (no lifespan, so no Postgres/NATS); doubles live in
   `tests/support.py`. Do not monkeypatch private functions.
+- A `FunctionModel` function must return a `ModelResponse`; for an `Agent(output_type=Model)`
+  script structured output by returning
+  `ModelResponse(parts=[ToolCallPart(tool_name=info.output_tools[0].name, args={...})])`.
+  Dynamic instructions (`agent.instructions(fn)`) show up in `AgentInfo.instructions`, so a
+  test can assert on them there. See `agents/tests/test_photos_api.py`.
+- The agents service serves routes under `/api/v1/...` and the api-gateway agents proxy does
+  not strip the prefix; a new agents endpoint needs a matching gateway route in
+  `api-gateway/agents/agents.go` (`/v1/<name>` and `/v1/<name>/*path`).
 
 # Agent Notes
 

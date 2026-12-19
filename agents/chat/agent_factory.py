@@ -20,6 +20,7 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from chat.file_access import AgentFileAccessService
+from chat.photo_query import GalleryDirectory, PhotoQueryParser, PhotoQueryResolver
 from chat.prompts import DOCUMENT_CHAT_PROMPT, TITLE_PROMPT, current_datetime
 from chat.tools import BASE_TOOLS, FILE_TOOLS, ChatDeps
 from knowledge.seraph_knowledge import Retriever, ScopeProvider, SeraphKnowledgeBase
@@ -77,12 +78,22 @@ class AgentFactory:
         retrieval_service: Retriever,
         spaces_client: ScopeProvider,
         file_access: AgentFileAccessService | None = None,
+        gallery: GalleryDirectory | None = None,
     ) -> None:
         self._model = model
         self._retrieval_service = retrieval_service
         self._spaces_client = spaces_client
         self._file_access = file_access
         self._title_agent = Agent(model, name="seraph-titles", instructions=TITLE_PROMPT)
+        # Built once, like the title agent; None when no gallery client is configured.
+        self._photo_query_parser: PhotoQueryParser | None = None
+        if gallery is not None:
+            self._photo_query_parser = PhotoQueryParser(model, PhotoQueryResolver(gallery))
+
+    @property
+    def photo_query_parser(self) -> PhotoQueryParser | None:
+        """The typed photo query parser, or None when no gallery client is configured."""
+        return self._photo_query_parser
 
     async def title(self, first_message: str) -> str:
         """A short title for a chat, from its first user message."""
