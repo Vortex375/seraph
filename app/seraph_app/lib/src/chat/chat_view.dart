@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/app_bar/app_bar.dart';
 import 'package:seraph_app/src/chat/chat_controller.dart';
+import 'package:seraph_app/src/chat/chat_session_view.dart';
 import 'package:seraph_app/src/chat/chat_widgets.dart';
 
 class ChatView extends StatefulWidget {
@@ -15,7 +16,6 @@ class ChatView extends StatefulWidget {
 
 class _ChatViewState extends State<ChatView> {
   late final ChatController controller;
-  bool showCompactConversation = false;
 
   @override
   void initState() {
@@ -43,10 +43,10 @@ class _ChatViewState extends State<ChatView> {
         isGenerating: controller.sending.value,
         onSelectSession: (sessionId) async {
           await controller.selectSession(sessionId);
+          // US4: on a compact layout the conversation opens as its own page
+          // with its own top bar; the large layout shows the split view.
           if (!isLargeLayout && mounted) {
-            setState(() {
-              showCompactConversation = true;
-            });
+            Get.toNamed('${ChatSessionView.routeName}?id=$sessionId');
           }
         },
         onNewChat: () async {
@@ -55,10 +55,9 @@ class _ChatViewState extends State<ChatView> {
           final createdSuccessfully = controller.activeSessionId.value != null &&
               controller.activeSessionId.value != previousSessionId &&
               controller.appError.value == null;
-          if (!isLargeLayout && mounted && createdSuccessfully) {
-            setState(() {
-              showCompactConversation = true;
-            });
+          final createdSessionId = controller.activeSessionId.value;
+          if (!isLargeLayout && mounted && createdSuccessfully && createdSessionId != null) {
+            Get.toNamed('${ChatSessionView.routeName}?id=$createdSessionId');
           }
         },
         onDeleteSession: (sessionId) async {
@@ -95,13 +94,10 @@ class _ChatViewState extends State<ChatView> {
         isGenerating: controller.sending.value,
         draftController: controller.draftController,
         onSend: controller.sendCurrentMessage,
-        onBack: isLargeLayout
-            ? null
-            : () {
-                setState(() {
-                  showCompactConversation = false;
-                });
-              },
+        // The pane is only rendered on the large layout, where the title
+        // shows as an in-pane heading; ChatSessionView carries it in its
+        // app bar instead.
+        showTitleHeading: isLargeLayout,
       );
 
       return Scaffold(
@@ -121,12 +117,7 @@ class _ChatViewState extends State<ChatView> {
                   Expanded(child: conversationPane),
                 ],
               )
-            : AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                child: showCompactConversation
-                    ? conversationPane
-                    : sessionList,
-              ),
+            : sessionList,
       );
     });
   }

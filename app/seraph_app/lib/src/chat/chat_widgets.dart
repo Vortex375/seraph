@@ -103,7 +103,7 @@ class ChatConversationPane extends StatefulWidget {
     required this.isGenerating,
     required this.draftController,
     required this.onSend,
-    this.onBack,
+    this.showTitleHeading = false,
   });
 
   final String? sessionTitle;
@@ -114,7 +114,11 @@ class ChatConversationPane extends StatefulWidget {
   final bool isGenerating;
   final TextEditingController draftController;
   final VoidCallback onSend;
-  final VoidCallback? onBack;
+
+  /// Whether the session title shows as an in-pane heading. Only the large
+  /// layout (ChatView's split view) sets it; inside [ChatSessionView] the
+  /// app bar carries the title instead (US4).
+  final bool showTitleHeading;
 
   @override
   State<ChatConversationPane> createState() => _ChatConversationPaneState();
@@ -201,24 +205,19 @@ class _ChatConversationPaneState extends State<ChatConversationPane> {
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
-          child: Row(
-            children: [
-              if (widget.onBack != null)
-                IconButton(
-                  onPressed: widget.onBack,
-                  icon: const Icon(Icons.arrow_back),
-                ),
-              Expanded(
-                child: Text(
-                  widget.sessionTitle ?? 'Conversation',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
+        if (widget.showTitleHeading)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                widget.sessionTitle ?? 'Conversation',
+                style: Theme.of(context).textTheme.titleLarge,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-            ],
+            ),
           ),
-        ),
         if (widget.errorText != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
