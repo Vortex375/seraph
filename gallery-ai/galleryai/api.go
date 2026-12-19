@@ -126,7 +126,8 @@ func (s *Service) search(ctx context.Context, req *SearchRequest) (*SearchRespon
 	var pred string
 	pred, args = prefixFilter(req.Prefixes, "p", args)
 	q := `SELECT p.provider_id, p.path, `
-	order := `p.seq DESC, p.provider_id, p.path`
+	// FR-011: without a text query, newest Capture Date first; undated photos last, newest seq first
+	order := `p.captured_at DESC NULLS LAST, p.seq DESC, p.provider_id, p.path`
 	from := ` FROM photos p`
 	var dist string
 	if req.Text != "" {

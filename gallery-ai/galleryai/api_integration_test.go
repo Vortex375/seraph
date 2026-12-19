@@ -468,6 +468,23 @@ func TestSearchCapturedDateWallDays(t *testing.T) {
 	assert.NotEmpty(t, bad(galleryai.SearchRequest{CapturedFrom: "2026-06-16", CapturedTo: "2026-06-15"}))
 }
 
+// Without a text query, results come newest Capture Date first, not in the
+// order gallery-ai happened to analyse them (seq); undated photos come last.
+func TestSearchWithoutTextOrdersByCaptureDate(t *testing.T) {
+	e := start(t)
+	e.ensurePhotoMetaColumns(t)
+	day := func(d int) int64 { return time.Date(2026, 6, d, 12, 0, 0, 0, time.UTC).Unix() }
+	_, err := e.pool.Exec(context.Background(), `INSERT INTO photos (provider_id, path, seq, model, captured_at) VALUES
+		('p', '/newest.jpg', 1, 'clip-test', $1),
+		('p', '/nodate.jpg', 2, 'clip-test', NULL),
+		('p', '/oldest.jpg', 3, 'clip-test', $2),
+		('p', '/middle.jpg', 4, 'clip-test', $3)`, day(20), day(1), day(10))
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"p:/newest.jpg", "p:/middle.jpg", "p:/oldest.jpg", "p:/nodate.jpg"},
+		e.search(t, galleryai.SearchRequest{Prefixes: pfx("p", "/")}))
+}
+
 func TestSearchPlaceLevels(t *testing.T) {
 	e := start(t)
 	e.ensurePhotoMetaColumns(t)
