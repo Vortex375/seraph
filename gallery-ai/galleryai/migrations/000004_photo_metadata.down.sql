@@ -1,0 +1,14 @@
+DROP INDEX photos_locality_id_idx;
+DROP INDEX photos_country_admin1_idx;
+DROP INDEX photos_country_code_idx;
+DROP INDEX photos_captured_at_idx;
+ALTER TABLE photos
+    DROP COLUMN captured_at,
+    DROP COLUMN captured_at_offset,
+    DROP COLUMN country_code,
+    DROP COLUMN country,
+    DROP COLUMN admin1_code,
+    DROP COLUMN admin1,
+    DROP COLUMN locality_id,
+    DROP COLUMN locality,
+    DROP COLUMN meta_seq;
