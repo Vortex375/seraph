@@ -44,6 +44,17 @@ A secret a user issues to one third-party client, named and revocable at any
 time. Never used by the Seraph app itself.
 _Avoid_: password, token, app password
 
+### Player
+
+**Recent playlist**:
+One of the queues the app's player remembers across sessions: its track file
+paths plus the track it was stopped at and the position within that track.
+Exactly one recent playlist is *current*; the rest form a capped archive,
+newest first. A device-local memory of past listening sessions — not to be
+confused with a Subsonic Playlist, a named list of tracks the user curates on
+the server through the Subsonic API.
+_Avoid_: history entry, playback history, playlist (unqualified)
+
 ### Gallery Mode
 
 **Gallery Mode**:

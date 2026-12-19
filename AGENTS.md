@@ -101,6 +101,12 @@ Location: `app/seraph_app/`
 that broke the web build. Do not accept a Dart change — and do not resolve a Dart
 ticket — on `flutter analyze` alone; gate it on the web release build above.
 
+- Widget tests (`testWidgets`) run in a fake-async zone; anything touching real
+  file IO — e.g. `MyAudioHandler`'s `get_storage`-backed history — never completes there.
+  Seed such state via `tester.runAsync(...)` and flush save chains after taps with
+  `tester.runAsync(() => Future.delayed(...))` + `pumpAndSettle`
+  (see `app/seraph_app/test/media_player/history_view_test.dart`).
+
 **`flutter analyze` must report zero issues, not merely zero errors — this is now a
 required gate.** The baseline is clean, so any info or warning `flutter analyze`
 reports is a regression introduced by the change under review. This gate is

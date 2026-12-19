@@ -9,7 +9,8 @@ import 'package:seraph_app/src/media_player/history_model.dart';
 import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 
 /// The current playlist and the archive of recent ones. Rows expand to their
-/// tracks (file names); Play promotes an archived entry and restores it.
+/// tracks (file names): tapping a track plays that playlist from the track's
+/// beginning; Play promotes an archived entry and restores its resume point.
 class HistoryView extends StatefulWidget {
   static const String routeName = '/history';
 
@@ -28,11 +29,29 @@ class _HistoryViewState extends State<HistoryView> {
     _handler.loadHistory();
   }
 
-  Future<void> _play(HistoryState state, int? archiveIndex) async {
+  /// Plays the playlist [state] belongs to: an archived entry is promoted
+  /// first, like Play does. With [track], the entry is restored from the
+  /// tapped track at 0:00 instead of its stored resume point; without it,
+  /// Play resumes where the playlist was left.
+  Future<void> _play(HistoryState state, int? archiveIndex, {int? track}) async {
     if (archiveIndex != null) {
       await _handler.editHistory((s) => const HistoryModel().promote(s, archiveIndex));
     }
-    await _handler.restoreHistoryEntry(_handler.history.value.current!);
+    final stored = _handler.history.value.current!;
+    final entry = track == null
+        ? stored
+        : HistoryEntry(
+            paths: stored.paths,
+            index: track,
+            positionMs: 0,
+            lastPlayed: stored.lastPlayed,
+          );
+    if (track != null) {
+      // Store the reset resume point, so progress saved from here later on
+      // starts from the tapped track at 0:00 rather than the old position.
+      await _handler.editHistory((s) => HistoryState(current: entry, archive: s.archive));
+    }
+    await _handler.restoreHistoryEntry(entry);
     await Get.find<AudioPlayerController>().play();
   }
 
@@ -86,8 +105,12 @@ class _HistoryViewState extends State<HistoryView> {
             ),
           ],
         ),
-        for (final path in entry.paths)
-          ListTile(dense: true, title: Text(p.basename(path), overflow: TextOverflow.ellipsis)),
+        for (var i = 0; i < entry.paths.length; i++)
+          ListTile(
+            dense: true,
+            title: Text(p.basename(entry.paths[i]), overflow: TextOverflow.ellipsis),
+            onTap: () => _play(state, archiveIndex, track: i),
+          ),
       ],
     );
     if (isCurrent) {

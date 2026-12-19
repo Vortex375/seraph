@@ -26,7 +26,7 @@ with `/home/vortex/Development/flutter/flutter/bin/flutter`.
 
 ## Phase 1: Setup (Shared Infrastructure)
 
-- [ ] T001 [P] Add a "Recent playlist" entry to `CONTEXT.md`: one of the player's remembered queues (track
+- [x] T001 [P] Add a "Recent playlist" entry to `CONTEXT.md`: one of the player's remembered queues (track
   file paths plus the track and position it was stopped at); one is current, the rest form a capped archive;
   distinct from a Subsonic Playlist (research.md R6)
 
@@ -49,7 +49,7 @@ position 0, the queue holds the playlist's paths, the entry is current and no ne
 
 ### Tests for User Story 1
 
-- [ ] T002 [US1] Create `app/seraph_app/test/media_player/history_view_test.dart` (set up `FileService`/
+- [x] T002 [US1] Create `app/seraph_app/test/media_player/history_view_test.dart` (set up `FileService`/
   handler the way `test/media_player/audio_handler_history_test.dart` does, plus a fake
   `AudioPlayerController` recording `play()`): (a) tapping track *i* of an archived entry promotes it and
   leaves the handler's current entry at `index` *i* and `positionMs` 0 (data-model.md
@@ -59,7 +59,7 @@ position 0, the queue holds the playlist's paths, the entry is current and no ne
 
 ### Implementation for User Story 1
 
-- [ ] T003 [US1] In `app/seraph_app/lib/src/media_player/history_view.dart`, give `_play` an optional track
+- [x] T003 [US1] In `app/seraph_app/lib/src/media_player/history_view.dart`, give `_play` an optional track
   index: after the existing promote step, when a track is given, restore a copy of the current
   `HistoryEntry` with `index` = track and `positionMs` = 0 (same `paths`, `lastPlayed`) instead of the stored
   entry; then `play()`. Add `onTap: () => _play(state, archiveIndex, track: i)` to each track `ListTile`
