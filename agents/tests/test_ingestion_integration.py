@@ -616,6 +616,8 @@ async def test_ingestion_create_update_delete(nats_client, testserver_info: Dict
         await client.close()
         async with async_engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
+            # leave an empty, usable schema: this may be the dev DB a running agents-api serves
+            await conn.run_sync(Base.metadata.create_all)
         await async_engine.dispose()
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
@@ -715,4 +717,6 @@ async def test_ingestion_retries_after_failure(nats_client, testserver_info: Dic
         await client.close()
         async with async_engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
+            # leave an empty, usable schema: this may be the dev DB a running agents-api serves
+            await conn.run_sync(Base.metadata.create_all)
         await async_engine.dispose()

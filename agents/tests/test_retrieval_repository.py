@@ -168,5 +168,7 @@ async def test_search_returns_ranked_chunks_with_chunk_counts_and_scope_filters(
     finally:
         async with async_engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
+            # leave an empty, usable schema: this may be the dev DB a running agents-api serves
+            await conn.run_sync(Base.metadata.create_all)
         await async_engine.dispose()
         engine.dispose()
