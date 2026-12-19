@@ -71,8 +71,10 @@ class _QueueViewState extends State<QueueView> {
                     },
                   ),
                 const Spacer(),
-                Text('${items.length} tracks',
-                    style: Theme.of(context).textTheme.bodyMedium),
+                Text(
+                  '${items.length} tracks',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
               ],
             ),
           ),
@@ -121,14 +123,19 @@ class _QueueViewState extends State<QueueView> {
                               ? const SizedBox(
                                   width: 40,
                                   height: 40,
-                                  child: Icon(Icons.volume_up))
+                                  child: Icon(Icons.volume_up),
+                                )
                               : AlbumArt(item: item, size: 40),
-                          title:
-                              Text(item.title, overflow: TextOverflow.ellipsis),
+                          title: Text(
+                            item.title,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                           subtitle: item.artist == null
                               ? null
-                              : Text(item.artist!,
-                                  overflow: TextOverflow.ellipsis),
+                              : Text(
+                                  item.artist!,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                           onTap: () => controller.skipTo(index),
                           trailing: ReorderableDragStartListener(
                             index: index,

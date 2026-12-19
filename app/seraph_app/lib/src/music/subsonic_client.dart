@@ -43,8 +43,8 @@ class SubsonicException implements Exception {
 /// Responses arrive as raw parsed JSON maps; models live elsewhere.
 class SubsonicClient {
   SubsonicClient(this.settingsController, this.loginController, {Dio? dio})
-      : dio = dio ??
-            Dio(BaseOptions(baseUrl: settingsController.serverUrl.value)) {
+    : dio =
+          dio ?? Dio(BaseOptions(baseUrl: settingsController.serverUrl.value)) {
     settingsController.serverUrl.listen((url) {
       this.dio.options.baseUrl = url;
     });

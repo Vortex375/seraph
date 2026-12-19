@@ -160,13 +160,13 @@ queue as shown; the button is absent for an empty queue; playback is not interru
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T015 Go gates: `go build ./... && go test ./...` in `subsonic/`, `music/` and `api-gateway/`
+- [x] T015 Go gates: `go build ./... && go test ./...` in `subsonic/`, `music/` and `api-gateway/`
   (`DOCKER_HOST` set; report skipped integration tests as skipped, not passed); `gofmt -l` is empty.
-- [ ] T016 Flutter gates in `app/seraph_app/`: `dart format` the touched files, `flutter analyze` reports zero
+- [x] T016 Flutter gates in `app/seraph_app/`: `dart format` the touched files, `flutter analyze` reports zero
   issues, `flutter test` passes.
-- [ ] T017 Flutter web release build: `flutter build web --release --base-href=/app/` succeeds (no
+- [x] T017 Flutter web release build: `flutter build web --release --base-href=/app/` succeeds (no
   `android/` change, so no APK build; add it if one appears).
-- [ ] T018 Run the manual scenarios in `specs/004-recent-playlist-actions/quickstart.md` against the dev stack
+- [x] T018 Run the manual scenarios in `specs/004-recent-playlist-actions/quickstart.md` against the dev stack
   (web gallery hangs in the browser pane; use Chrome for the web build).
 
 ---

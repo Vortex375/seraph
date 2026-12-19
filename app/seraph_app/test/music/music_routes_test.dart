@@ -114,8 +114,9 @@ void main() {
     expect(rect.bottom, lessThanOrEqualTo(screenHeight));
 
     // The list really scrolled down to the highlighted track.
-    final position =
-        tester.state<ScrollableState>(find.byType(Scrollable).last).position;
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).last)
+        .position;
     expect(position.pixels, greaterThan(0));
   });
 
@@ -145,11 +146,10 @@ void main() {
     expect(client.idsOf('getPlaylist'), ['pl-1']);
   });
 
-  testWidgets(
-      'an album id the server no longer knows shows '
+  testWidgets('an album id the server no longer knows shows '
       '"No longer available"', (tester) async {
-    client.responder =
-        (method, params) => method == 'getAlbum' ? _notFound() : _ok({});
+    client.responder = (method, params) =>
+        method == 'getAlbum' ? _notFound() : _ok({});
 
     await tester.pumpWidget(app());
     Get.toNamed<void>('$kMusicAlbumRouteName?id=al-gone');
@@ -159,11 +159,10 @@ void main() {
     expect(find.text('No longer available'), findsOneWidget);
   });
 
-  testWidgets(
-      'a playlist id the server no longer knows shows '
+  testWidgets('a playlist id the server no longer knows shows '
       '"No longer available"', (tester) async {
-    client.responder =
-        (method, params) => method == 'getPlaylist' ? _notFound() : _ok({});
+    client.responder = (method, params) =>
+        method == 'getPlaylist' ? _notFound() : _ok({});
 
     await tester.pumpWidget(app());
     Get.toNamed<void>('$kMusicPlaylistRouteName?id=pl-gone');
@@ -243,40 +242,38 @@ void main() {
 }
 
 Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
-      'status': 'ok',
-      ...payload,
-    };
+  'status': 'ok',
+  ...payload,
+};
 
 /// The server's answer for an id that no longer exists (error 70, the
 /// Subsonic "the requested data was not found").
 Map<String, dynamic> _notFound() => {
-      'status': 'failed',
-      'error': {'code': 70, 'message': 'the requested data was not found'},
-    };
+  'status': 'failed',
+  'error': {'code': 70, 'message': 'the requested data was not found'},
+};
 
 /// A [SubsonicClient] that answers from a settable [responder], turns
 /// `status: failed` replies into [SubsonicException]s like the real client,
 /// and records the `id` parameter of every call.
 class _RecordedClient extends SubsonicClient {
   _RecordedClient()
-      : super(
-          _FakeSettingsController('http://server.example.com'),
-          _FakeLoginController(),
-          dio: Dio(),
-        );
+    : super(
+        _FakeSettingsController('http://server.example.com'),
+        _FakeLoginController(),
+        dio: Dio(),
+      );
 
-  Map<String, dynamic> Function(
-    String method,
-    Map<String, dynamic>? params,
-  )? responder;
+  Map<String, dynamic> Function(String method, Map<String, dynamic>? params)?
+  responder;
 
   final List<String> calls = [];
   final List<Map<String, dynamic>?> callParams = [];
 
   List<Object?> idsOf(String method) => [
-        for (var i = 0; i < calls.length; i++)
-          if (calls[i] == method) callParams[i]?['id'],
-      ];
+    for (var i = 0; i < calls.length; i++)
+      if (calls[i] == method) callParams[i]?['id'],
+  ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -354,8 +351,7 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) =>
-      false;
+  }) => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

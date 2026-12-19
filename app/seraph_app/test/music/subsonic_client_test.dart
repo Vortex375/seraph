@@ -32,9 +32,8 @@ void main() {
 
   SubsonicClient buildClient(_FakeAdapter adapter) {
     final settings = _FakeSettingsController('http://server.example.com');
-    final dio = Dio(
-      BaseOptions(baseUrl: settings.serverUrl.value),
-    )..httpClientAdapter = adapter;
+    final dio = Dio(BaseOptions(baseUrl: settings.serverUrl.value))
+      ..httpClientAdapter = adapter;
     return SubsonicClient(settings, _FakeLoginController(), dio: dio);
   }
 
@@ -54,40 +53,36 @@ void main() {
       'c': 'seraph-app',
       'x': '42',
     });
-    expect(
-      request.headers['Authorization'],
-      contains('Bearer '),
-    );
+    expect(request.headers['Authorization'], contains('Bearer '));
   });
 
-  test('call with post sends the parameters form-encoded in the body',
-      () async {
-    final adapter = _FakeAdapter({
-      'subsonic-response': {'status': 'ok', 'v': '1.16.1'},
-    });
-    final client = buildClient(adapter);
+  test(
+    'call with post sends the parameters form-encoded in the body',
+    () async {
+      final adapter = _FakeAdapter({
+        'subsonic-response': {'status': 'ok', 'v': '1.16.1'},
+      });
+      final client = buildClient(adapter);
 
-    await client.call('ping', params: {'x': '42'}, post: true);
+      await client.call('ping', params: {'x': '42'}, post: true);
 
-    final request = adapter.lastRequest!;
-    expect(request.method, 'POST');
-    expect(request.uri.path, '/subsonic/rest/ping');
-    expect(request.uri.queryParameters, isEmpty);
-    expect(
-      request.headers['content-type'],
-      contains('application/x-www-form-urlencoded'),
-    );
-    expect(_parseForm(adapter.lastBody!), {
-      'x': ['42'],
-      'f': ['json'],
-      'v': ['1.16.1'],
-      'c': ['seraph-app'],
-    });
-    expect(
-      request.headers['Authorization'],
-      contains('Bearer '),
-    );
-  });
+      final request = adapter.lastRequest!;
+      expect(request.method, 'POST');
+      expect(request.uri.path, '/subsonic/rest/ping');
+      expect(request.uri.queryParameters, isEmpty);
+      expect(
+        request.headers['content-type'],
+        contains('application/x-www-form-urlencoded'),
+      );
+      expect(_parseForm(adapter.lastBody!), {
+        'x': ['42'],
+        'f': ['json'],
+        'v': ['1.16.1'],
+        'c': ['seraph-app'],
+      });
+      expect(request.headers['Authorization'], contains('Bearer '));
+    },
+  );
 
   test('updatePlaylist sends its parameters as a form-encoded POST', () async {
     final adapter = _FakeAdapter({
@@ -99,8 +94,10 @@ void main() {
     expect(adapter.lastRequest!.method, 'POST');
     var form = _parseForm(adapter.lastBody!);
     expect(form['playlistId'], ['pl-1']);
-    expect(form['songIdToAdd'], ['t1', 't2'],
-        reason: 'one repeated songIdToAdd per song, as the server reads it');
+    expect(form['songIdToAdd'], [
+      't1',
+      't2',
+    ], reason: 'one repeated songIdToAdd per song, as the server reads it');
 
     await client.updatePlaylist(id: 'pl-1', songIndexToRemove: 2);
     form = _parseForm(adapter.lastBody!);
@@ -134,14 +131,11 @@ void main() {
     expect(request.method, 'POST');
     expect(request.uri.path, '/subsonic/rest/getSongsByPath');
     final form = _parseForm(adapter.lastBody!);
-    expect(
-        form['path'],
-        [
-          'sp1/Music/A.flac',
-          'sp1/Music/B.mp3',
-          'sp1/Music/A.flac',
-        ],
-        reason: 'one repeated path field per requested path');
+    expect(form['path'], [
+      'sp1/Music/A.flac',
+      'sp1/Music/B.mp3',
+      'sp1/Music/A.flac',
+    ], reason: 'one repeated path field per requested path');
   });
 
   test('getSongsByPath ignores song entries missing id or path', () async {
@@ -186,23 +180,27 @@ void main() {
     expect(result['album'], isA<List>());
   });
 
-  test('failed envelope throws SubsonicException with code and message',
-      () async {
-    final adapter = _FakeAdapter({
-      'subsonic-response': {
-        'status': 'failed',
-        'error': {'code': 40, 'message': "Couldn't find album"},
-      },
-    });
-    final client = buildClient(adapter);
+  test(
+    'failed envelope throws SubsonicException with code and message',
+    () async {
+      final adapter = _FakeAdapter({
+        'subsonic-response': {
+          'status': 'failed',
+          'error': {'code': 40, 'message': "Couldn't find album"},
+        },
+      });
+      final client = buildClient(adapter);
 
-    expect(
-      () => client.call('getAlbum', params: {'id': 'missing'}),
-      throwsA(isA<SubsonicException>()
-          .having((e) => e.code, 'code', 40)
-          .having((e) => e.message, 'message', "Couldn't find album")),
-    );
-  });
+      expect(
+        () => client.call('getAlbum', params: {'id': 'missing'}),
+        throwsA(
+          isA<SubsonicException>()
+              .having((e) => e.code, 'code', 40)
+              .having((e) => e.message, 'message', "Couldn't find album"),
+        ),
+      );
+    },
+  );
 
   test('coverArtUrl builds the expected URL with size', () {
     final adapter = _FakeAdapter({});
@@ -280,10 +278,7 @@ class _FakeSettingsController implements SettingsController {
 /// Fakes just enough of [LoginController] for the `AuthHeaders` extension to
 /// hand out a Bearer header, mirroring `test/login/auth_headers_test.dart`.
 class _FakeLoginController extends GetxController implements LoginController {
-  _FakeLoginController()
-      : _currentUser = Rx<OidcUser?>(
-          _FakeUser('token-abc'),
-        );
+  _FakeLoginController() : _currentUser = Rx<OidcUser?>(_FakeUser('token-abc'));
 
   final Rx<OidcUser?> _currentUser;
   final Rx<bool> _isInitialized = true.obs;
@@ -322,8 +317,7 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) =>
-      false;
+  }) => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

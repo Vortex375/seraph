@@ -16,10 +16,10 @@ import 'package:seraph_app/src/music/subsonic_client.dart';
 /// A queue entry the way `MyAudioHandler.mediaItemFor` builds it: id is the
 /// (fake) WebDAV URL, the Space path rides along in `extras`.
 MediaItem _item(String path) => MediaItem(
-      id: 'https://server.example.com/dav/p/$path',
-      title: path,
-      extras: {'path': path},
-    );
+  id: 'https://server.example.com/dav/p/$path',
+  title: path,
+  extras: {'path': path},
+);
 
 /// One recorded `setPlaylist(files, position)` call. A record would not do:
 /// record `==` compares its `List` fields by identity, not contents.
@@ -124,9 +124,9 @@ class _RecordingClient implements SubsonicClient {
 
   /// The scrobble submissions seen so far, as `(id, submission)` pairs.
   List<(Object?, Object?)> get scrobbles => [
-        for (final (method, params) in calls)
-          if (method == 'scrobble') (params?['id'], params?['submission']),
-      ];
+    for (final (method, params) in calls)
+      if (method == 'scrobble') (params?['id'], params?['submission']),
+  ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -165,15 +165,26 @@ void main() {
   tearDown(Get.reset);
 
   const trackA = TrackChild(
-      id: 't1', title: '01.mp3', path: 'space1/album/01.mp3', duration: 200);
+    id: 't1',
+    title: '01.mp3',
+    path: 'space1/album/01.mp3',
+    duration: 200,
+  );
   const trackB = TrackChild(
-      id: 't2', title: '02.mp3', path: 'space1/album/02.mp3', duration: 200);
+    id: 't2',
+    title: '02.mp3',
+    path: 'space1/album/02.mp3',
+    duration: 200,
+  );
   const trackC = TrackChild(
-      id: 't3', title: '03.flac', path: 'space2/folder/03.flac', duration: 200);
+    id: 't3',
+    title: '03.flac',
+    path: 'space2/folder/03.flac',
+    duration: 200,
+  );
 
   group('play-all / play-one', () {
-    test(
-        'passes the Space paths verbatim in track order from the tapped '
+    test('passes the Space paths verbatim in track order from the tapped '
         'index', () async {
       final player = _FakePlayer();
       final client = _RecordingClient();
@@ -182,14 +193,11 @@ void main() {
       playback.playAll([trackA, trackB, trackC], startIndex: 1);
 
       expect(player.playlists, [
-        _QueueCall(
-          [
-            'space1/album/01.mp3',
-            'space1/album/02.mp3',
-            'space2/folder/03.flac',
-          ],
-          1,
-        ),
+        _QueueCall([
+          'space1/album/01.mp3',
+          'space1/album/02.mp3',
+          'space2/folder/03.flac',
+        ], 1),
       ]);
       // The track that starts (the tapped index) is reported as now playing.
       expect(client.scrobbles, [('t2', 'false')]);
@@ -311,8 +319,7 @@ void main() {
       },
     );
 
-    test(
-        're-playing the same track does not duplicate the now-playing '
+    test('re-playing the same track does not duplicate the now-playing '
         'report', () async {
       final player = _FakePlayer();
       final client = _RecordingClient();
@@ -344,19 +351,21 @@ void main() {
       expect(client.scrobbles, [('t1', 'false'), ('t2', 'false')]);
     });
 
-    test('the last track is recorded when the queue ends after the rule',
-        () async {
-      final player = _FakePlayer();
-      final client = _RecordingClient();
-      final playback = _playback(player, client);
+    test(
+      'the last track is recorded when the queue ends after the rule',
+      () async {
+        final player = _FakePlayer();
+        final client = _RecordingClient();
+        final playback = _playback(player, client);
 
-      playback.playAll([trackA]);
-      player.position.value = const Duration(seconds: 190);
-      player.completed.value = true;
-      await _settle();
+        playback.playAll([trackA]);
+        player.position.value = const Duration(seconds: 190);
+        player.completed.value = true;
+        await _settle();
 
-      expect(client.scrobbles, [('t1', 'false'), ('t1', 'true')]);
-    });
+        expect(client.scrobbles, [('t1', 'false'), ('t1', 'true')]);
+      },
+    );
 
     test('a skipped last track is not recorded when the queue ends', () async {
       final player = _FakePlayer();
@@ -407,8 +416,7 @@ void main() {
   });
 
   group('integration with the real controller shape', () {
-    test(
-        'the queue entries the layer hands over carry the Space paths the '
+    test('the queue entries the layer hands over carry the Space paths the '
         'handler turns into mediaItem paths', () {
       // mediaItemPath is what the player reads back out of a queue entry;
       // what music_playback passes to setPlaylist must survive it.
