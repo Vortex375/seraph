@@ -91,6 +91,72 @@ async def test_search_client_collects_file_hits_from_ack_and_reply_flow() -> Non
 
 
 @pytest.mark.asyncio
+async def test_search_client_reads_is_dir_and_defaults_it_to_false() -> None:
+    """A directory hit carries ``"isDir": true``; a hit without the key (an old indexer) is a file."""
+
+    class StubSubscription:
+        def __init__(self, messages):
+            self._messages = iter(messages)
+
+        async def next_msg(self):
+            return next(self._messages)
+
+        async def unsubscribe(self) -> None:
+            return None
+
+    class StubNats:
+        async def subscribe(self, subject: str):
+            if subject.endswith(".ack"):
+                return StubSubscription(
+                    [type("Msg", (), {"data": b'{"requestId":"req-1","replyId":"reply-1","ack":true}'})()]
+                )
+            return StubSubscription(
+                [
+                    type(
+                        "Msg",
+                        (),
+                        {
+                            "data": json.dumps(
+                                {
+                                    "requestId": "req-1",
+                                    "replyId": "reply-1",
+                                    "type": "files",
+                                    "reply": {"providerId": "documents", "path": "taxes/2024", "isDir": True},
+                                    "last": False,
+                                }
+                            ).encode("utf-8")
+                        },
+                    )(),
+                    type(
+                        "Msg",
+                        (),
+                        {
+                            "data": json.dumps(
+                                {
+                                    "requestId": "req-1",
+                                    "replyId": "reply-1",
+                                    "type": "files",
+                                    "reply": {"providerId": "documents", "path": "taxes/2024/report.pdf"},
+                                    "last": False,
+                                }
+                            ).encode("utf-8")
+                        },
+                    )(),
+                    type("Msg", (), {"data": b'{"requestId":"req-1","replyId":"reply-1","last":true}'})(),
+                ]
+            )
+
+        async def publish(self, subject: str, payload: bytes) -> None:
+            del subject, payload
+
+    client = AgentSearchClient(nc=StubNats(), request_id_factory=lambda: "req-1")
+
+    hits = await client.search_files(user_id="alice", query="taxes")
+
+    assert [(hit.path, hit.is_dir) for hit in hits] == [("/taxes/2024", True), ("/taxes/2024/report.pdf", False)]
+
+
+@pytest.mark.asyncio
 async def test_search_client_ignores_non_file_replies_and_errors_cleanly() -> None:
     class StubSubscription:
         def __init__(self, messages):
