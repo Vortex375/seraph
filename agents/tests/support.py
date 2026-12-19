@@ -8,6 +8,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall
 
 from chat.gallery_client import GalleryHit, GalleryPerson, GalleryPlace
 from chat.search_client import SearchFileHit
+from music.client import Album, Artist, MusicClient, MusicFolder, Playlist, SearchResult, Track
 from retrieval.repository import RetrievalResult
 from spaces.access import SpaceScope
 from spaces.client import NoSpaceAccess, ResolvedSpace
@@ -233,3 +234,67 @@ class FakeGalleryClient:
         if self.error is not None:
             raise self.error
         return self.search_result
+
+
+class FakeMusicClient(MusicClient):
+    """Stand-in for :class:`music.client.MusicClient` for the music tool tests.
+
+    Returns the configured results, records every call as ``(method, user_id, argument)``, and
+    raises ``error`` from every method when it is set (e.g. ``SubsonicNotFound``). It never
+    touches NATS.
+    """
+
+    def __init__(
+        self,
+        folders: Sequence[MusicFolder] | None = None,
+        search: SearchResult | None = None,
+        artist: Artist | None = None,
+        album: Album | None = None,
+        song: Track | None = None,
+        playlists: Sequence[Playlist] | None = None,
+        playlist: Playlist | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.folders = list(folders or [])
+        self.search = search if search is not None else SearchResult()
+        self.artist = artist
+        self.album = album
+        self.song = song
+        self.playlists = list(playlists or [])
+        self.playlist = playlist
+        self.error = error
+        self.calls: list[tuple[str, str, Any]] = []
+
+    async def _record(self, method: str, user_id: str, argument: Any = None) -> None:
+        self.calls.append((method, user_id, argument))
+        if self.error is not None:
+            raise self.error
+
+    async def get_music_folders(self, user_id: str) -> list[MusicFolder]:
+        await self._record("getMusicFolders", user_id)
+        return self.folders
+
+    async def search3(self, user_id: str, query: str) -> SearchResult:
+        await self._record("search3", user_id, query)
+        return self.search
+
+    async def get_artist(self, user_id: str, artist_id: str) -> Artist | None:
+        await self._record("getArtist", user_id, artist_id)
+        return self.artist
+
+    async def get_album(self, user_id: str, album_id: str) -> Album | None:
+        await self._record("getAlbum", user_id, album_id)
+        return self.album
+
+    async def get_song(self, user_id: str, song_id: str) -> Track | None:
+        await self._record("getSong", user_id, song_id)
+        return self.song
+
+    async def get_playlists(self, user_id: str) -> list[Playlist]:
+        await self._record("getPlaylists", user_id)
+        return self.playlists
+
+    async def get_playlist(self, user_id: str, playlist_id: str) -> Playlist | None:
+        await self._record("getPlaylist", user_id, playlist_id)
+        return self.playlist
+

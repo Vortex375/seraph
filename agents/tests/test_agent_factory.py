@@ -7,7 +7,8 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from chat.agent_factory import AgentFactory, build_chat_model
 from chat.prompts import DOCUMENT_CHAT_PROMPT, current_datetime
-from tests.support import StubRetrieval, StubSpaces
+from music.client import MusicFolder
+from tests.support import FakeMusicClient, StubRetrieval, StubSpaces
 
 
 async def _agent_info(factory: AgentFactory) -> AgentInfo:
@@ -25,12 +26,13 @@ async def _agent_info(factory: AgentFactory) -> AgentInfo:
     return captured[0]
 
 
-def _factory(file_access_factory: Any = None) -> AgentFactory:
+def _factory(file_access_factory: Any = None, music: Any = None) -> AgentFactory:
     return AgentFactory(
         model=FunctionModel(lambda messages, info: ModelResponse(parts=[TextPart("ok")])),
         retrieval_service=StubRetrieval(),
         spaces_client=StubSpaces(),
         file_access_factory=file_access_factory,
+        music=music,
     )
 
 
@@ -86,7 +88,9 @@ def test_current_datetime_has_minute_precision_and_offset() -> None:
 
 @pytest.mark.asyncio
 async def test_every_tool_says_what_it_does_when_to_use_it_and_when_not() -> None:
-    info = await _agent_info(_factory(file_access_factory=lambda: object()))
+    info = await _agent_info(
+        _factory(file_access_factory=lambda: object(), music=FakeMusicClient(folders=[MusicFolder(id="mf-1")]))
+    )
 
     for tool in info.function_tools:
         description = tool.description or ""
