@@ -333,15 +333,225 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
     });
   });
+
+  group('add-to-playlist sheet with paths', () {
+    /// Opens the sheet over a blank page and settles the playlist listing.
+    Future<void> pumpSheet(
+      WidgetTester tester, {
+      required _FakeSubsonicClient client,
+      List<String>? paths,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                child: const Text('open'),
+                onPressed: () => showAddToPlaylistSheet(
+                  context,
+                  client: client,
+                  paths: paths,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+    }
+
+    /// The `songIdToAdd` list of the single `updatePlaylist` call.
+    List<String> idsOfUpdate(_FakeSubsonicClient client) {
+      final updates = [
+        for (var i = 0; i < client.calls.length; i++)
+          if (client.calls[i] == 'updatePlaylist') client.callParams[i],
+      ];
+      expect(updates, hasLength(1));
+      return (updates.single?['songIdToAdd'] as List<String>)!;
+    }
+
+    testWidgets('appends the ids in source order, duplicates kept', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient(
+        (method, params) => _ok({}),
+        songsByPath: {
+          'sp1/Music/A.flac': 's1',
+          'sp1/Music/B.mp3': 's2',
+        },
+      );
+
+      await pumpSheet(
+        tester,
+        client: client,
+        paths: ['sp1/Music/B.mp3', 'sp1/Music/A.flac', 'sp1/Music/B.mp3'],
+      );
+      expect(client.pathCalls, [
+        ['sp1/Music/B.mp3', 'sp1/Music/A.flac', 'sp1/Music/B.mp3'],
+      ]);
+
+      await tester.tap(find.text('Road Trip'));
+      await tester.pumpAndSettle();
+
+      expect(
+        idsOfUpdate(client),
+        ['s2', 's1', 's2'],
+        reason: 'source order with duplicates kept (FR-008)',
+      );
+      expect(find.text('Added to "Road Trip"'), findsOneWidget);
+    });
+
+    testWidgets('the success snack bar reports the skipped count', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient(
+        (method, params) => _ok({}),
+        songsByPath: {'sp1/Music/A.flac': 's1'},
+      );
+
+      await pumpSheet(
+        tester,
+        client: client,
+        paths: ['sp1/Music/A.flac', 'sp1/gone.flac'],
+      );
+
+      await tester.tap(find.text('Road Trip'));
+      await tester.pumpAndSettle();
+
+      expect(idsOfUpdate(client), ['s1']);
+      expect(
+        find.text(
+          'Added to "Road Trip" '
+          '(1 track not in your music library was skipped)',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('no match tells why and creates or changes nothing', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient(
+        (method, params) => _ok({}),
+        songsByPath: const {},
+      );
+
+      await pumpSheet(
+        tester,
+        client: client,
+        paths: ['sp1/gone.flac'],
+      );
+
+      await tester.tap(find.text('Road Trip'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('None of these tracks are in your music library'),
+        findsOneWidget,
+      );
+      expect(client.callsOf('updatePlaylist'), isEmpty);
+      expect(client.callsOf('createPlaylist'), isEmpty);
+    });
+
+    testWidgets('New playlist… asks a name prefilled with initialName', (
+      tester,
+    ) async {
+      var created = false;
+      final client = _FakeSubsonicClient(
+        (method, params) {
+          if (method == 'createPlaylist') {
+            created = true;
+            expect(params, {'name': 'Road Trip'});
+            return _ok({
+              'playlist': _playlistJson(id: 'pl-new', name: 'Road Trip'),
+            });
+          }
+          return _ok({});
+        },
+        songsByPath: {'sp1/Music/A.flac': 's1'},
+      );
+
+      await pumpSheet(
+        tester,
+        client: client,
+        paths: ['sp1/Music/A.flac'],
+      );
+
+      await tester.tap(find.text('New playlist…'));
+      await tester.pumpAndSettle();
+
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.controller?.text, 'Road Trip');
+
+      await tester.tap(find.text('Create'));
+      await tester.pumpAndSettle();
+
+      expect(created, isTrue);
+      expect(idsOfUpdate(client), ['s1']);
+      expect(find.text('Added to "Road Trip"'), findsOneWidget);
+    });
+
+    testWidgets('cancelling the name dialog creates nothing', (tester) async {
+      final client = _FakeSubsonicClient(
+        (method, params) => _ok({}),
+        songsByPath: {'sp1/Music/A.flac': 's1'},
+      );
+
+      await pumpSheet(
+        tester,
+        client: client,
+        paths: ['sp1/Music/A.flac'],
+      );
+
+      await tester.tap(find.text('New playlist…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(client.callsOf('createPlaylist'), isEmpty);
+      expect(client.callsOf('updatePlaylist'), isEmpty);
+    });
+
+    testWidgets('a failing getSongsByPath reports the error, not success', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient(
+        (method, params) => _ok({}),
+        pathError: const SubsonicException(70, 'not supported'),
+      );
+
+      await pumpSheet(
+        tester,
+        client: client,
+        paths: ['sp1/Music/A.flac'],
+      );
+
+      await tester.tap(find.text('Road Trip'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Could not add to playlist: not supported'),
+        findsOneWidget,
+      );
+      expect(client.callsOf('updatePlaylist'), isEmpty);
+    });
+  });
 }
 
 // --- fakes ------------------------------------------------------------------
 
 /// A [SubsonicClient] whose `call` is answered by [responder] and recorded;
 /// the typed playlist methods run for real on top of the override.
+///
+/// [songsByPath] answers `getSongsByPath` with the given path → id map and
+/// records the requested paths; [pathError] makes it throw instead.
 class _FakeSubsonicClient extends SubsonicClient {
-  _FakeSubsonicClient(this._responder)
-      : super(
+  _FakeSubsonicClient(
+    this._responder, {
+    this.songsByPath = const {},
+    this.pathError,
+  }) : super(
           _FakeSettingsController('http://server.example.com'),
           _FakeLoginController(),
           dio: Dio(),
@@ -352,11 +562,20 @@ class _FakeSubsonicClient extends SubsonicClient {
     Map<String, dynamic>? params,
   ) _responder;
 
+  /// The path → id map `getSongsByPath` answers with.
+  final Map<String, String> songsByPath;
+
+  /// Thrown by `getSongsByPath` instead of answering, when set.
+  final SubsonicException? pathError;
+
   /// Every `call` method name, in order.
   final List<String> calls = [];
 
   /// The params of every `call`, in order.
   final List<Map<String, dynamic>?> callParams = [];
+
+  /// Every `getSongsByPath` request's paths, in order.
+  final List<List<String>> pathCalls = [];
 
   /// The ids (or whatever param) seen for one method, in order.
   List<Object?> callsOf(String method) => [
@@ -368,10 +587,20 @@ class _FakeSubsonicClient extends SubsonicClient {
   Future<Map<String, dynamic>> call(
     String method, [
     Map<String, dynamic>? params,
-  ]) async {
+  ], {
+    bool post = false,
+  }) async {
     calls.add(method);
     callParams.add(params);
     return _responder(method, params);
+  }
+
+  @override
+  Future<Map<String, String>> getSongsByPath(List<String> paths) async {
+    pathCalls.add(paths);
+    final error = pathError;
+    if (error != null) throw error;
+    return songsByPath;
   }
 }
 
