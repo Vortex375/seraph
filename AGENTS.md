@@ -137,7 +137,9 @@ Agents structure:
   response is the resolved Photo Query); wire formats in `specs/002-ask-your-photos/contracts/http.md`.
 - `chat/photo_query.py`: the Photo Query draft, the model-backed `PhotoQueryParser`, and
   `PhotoQueryResolver`, which matches people/places against the user's own folders (unmatched names land
-  in `unresolved`). `chat/gallery_client.py`: the async NATS client for `seraph.gallery.people`,
+  in `unresolved`). People match by full name (exact wins) or by whole words, casefolded with collapsed
+  whitespace; a typed name matching several Persons adds all of them and is listed in `ambiguous`
+  (`AmbiguousName {name, persons}` on `ResolvedPhotoQuery`) per plan R5. `chat/gallery_client.py`: the async NATS client for `seraph.gallery.people`,
   `.places` and `.search` — agents always go through the gallery service, never to gallery-ai directly.
   `chat/tools.py` registers the `search_photos` tool built on these. `scripts/eval_photo_query.py`
   (with `scripts/photo_query_eval.json`) is the opt-in eval of the parser over a 30-query set: real
