@@ -71,6 +71,11 @@ func (g *GalleryProvider) startAIApi() error {
 			json.Unmarshal(data, &req)
 			return g.aiAssign(ctx, &req)
 		}},
+		{GalleryPlacesTopic, func(ctx context.Context, data []byte) any {
+			req := GalleryPlacesRequest{}
+			json.Unmarshal(data, &req)
+			return g.aiPlaces(ctx, &req)
+		}},
 	}
 	for _, s := range subs {
 		handler := s.handler
@@ -132,7 +137,10 @@ func askAI[Req, Res any](ctx context.Context, g *GalleryProvider, userId string,
 }
 
 func (g *GalleryProvider) aiSearch(ctx context.Context, req *GallerySearchRequest) *GallerySearchResponse {
-	ai := galleryai.SearchRequest{Text: req.Text, Tag: req.Tag, PersonID: req.PersonId, Limit: req.Limit}
+	ai := galleryai.SearchRequest{
+		Text: req.Text, Tag: req.Tag, PersonIDs: req.PersonIDs, Limit: req.Limit,
+		CapturedFrom: req.CapturedFrom, CapturedTo: req.CapturedTo, UTCOffset: req.UTCOffset, Place: req.Place,
+	}
 	res := galleryai.SearchResponse{}
 	folders, errStr := askAI(ctx, g, req.UserId, galleryai.SearchTopic, &ai,
 		func(r *galleryai.SearchRequest, f []resolvedFolder) string { r.Prefixes = prefixesOf(f); return "" },
@@ -147,6 +155,18 @@ func (g *GalleryProvider) aiSearch(ctx context.Context, req *GallerySearchReques
 		}
 	}
 	return &GallerySearchResponse{Items: items}
+}
+
+func (g *GalleryProvider) aiPlaces(ctx context.Context, req *GalleryPlacesRequest) *GalleryPlacesResponse {
+	ai := galleryai.PlacesRequest{}
+	res := galleryai.PlacesResponse{}
+	_, errStr := askAI(ctx, g, req.UserId, galleryai.PlacesTopic, &ai,
+		func(r *galleryai.PlacesRequest, f []resolvedFolder) string { r.Prefixes = prefixesOf(f); return "" },
+		&res, func(r *galleryai.PlacesResponse) string { return r.Error })
+	if errStr != "" {
+		return &GalleryPlacesResponse{Error: errStr}
+	}
+	return &GalleryPlacesResponse{Places: res.Places}
 }
 
 func (g *GalleryProvider) aiStatus(ctx context.Context, req *GalleryAnalysisStatusRequest) *GalleryAnalysisStatusResponse {

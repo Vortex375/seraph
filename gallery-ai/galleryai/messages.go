@@ -18,6 +18,12 @@
 
 package galleryai
 
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
 // Internal request/reply topics (JSON). Every request carries the caller's
 // physical Prefixes and only rows under one of them are visible; every
 // response has an Error that is empty on success. The gallery service fronts
@@ -29,6 +35,7 @@ const (
 	PersonRenameTopic = "seraph.gallery.ai.person.rename"
 	PhotoTopic        = "seraph.gallery.ai.photo"
 	FaceAssignTopic   = "seraph.gallery.ai.face.assign"
+	PlacesTopic       = "seraph.gallery.ai.places"
 )
 
 const (
@@ -43,13 +50,106 @@ type Prefix struct {
 	Path       string `json:"path"`
 }
 
+// Place levels a PlaceFilter names: country, region (admin1) or city
+// (locality), matching the app's GalleryPlaceFilter one-to-one. A filter at
+// one level matches every photo inside it.
+const (
+	PlaceLevelCountry  = "country"
+	PlaceLevelAdmin1   = "admin1"
+	PlaceLevelLocality = "locality"
+)
+
+// captureDayLayout is the wire format of CapturedFrom/CapturedTo: inclusive
+// capture wall days as YYYY-MM-DD.
+const captureDayLayout = "2006-01-02"
+
+// PlaceFilter identifies a Place the way the mirror stores it: country and
+// region by code (countryCode, and admin1Code in the GeoNames "CC.code" form),
+// city by GeoNames id (LocalityID). countryCode is always set; admin1Code is
+// set for admin1 and locality; LocalityID is set for locality. Photos with no
+// Place (NULL columns) never match.
+type PlaceFilter struct {
+	Level       string `json:"level"`
+	CountryCode string `json:"countryCode"`
+	Admin1Code  string `json:"admin1Code,omitempty"`
+	LocalityID  int64  `json:"localityId,omitempty"`
+}
+
+// Validate rejects a filter whose codes don't fit its level.
+func (p *PlaceFilter) Validate() error {
+	if p == nil {
+		return nil
+	}
+	switch p.Level {
+	case PlaceLevelCountry:
+		if p.CountryCode == "" {
+			return errors.New("place filter: countryCode is required")
+		}
+		if p.Admin1Code != "" || p.LocalityID != 0 {
+			return errors.New("place filter: admin1/locality codes do not fit level country")
+		}
+	case PlaceLevelAdmin1:
+		if p.CountryCode == "" || p.Admin1Code == "" {
+			return errors.New("place filter: countryCode and admin1Code are required")
+		}
+		if p.LocalityID != 0 {
+			return errors.New("place filter: localityId does not fit level admin1")
+		}
+	case PlaceLevelLocality:
+		if p.CountryCode == "" || p.Admin1Code == "" || p.LocalityID <= 0 {
+			return errors.New("place filter: countryCode, admin1Code and localityId are required")
+		}
+	default:
+		return fmt.Errorf("place filter: unknown level %q", p.Level)
+	}
+	return nil
+}
+
+// parseCaptureDay parses a wire date into its UTC midnight.
+func parseCaptureDay(s string) (time.Time, error) {
+	day, err := time.Parse(captureDayLayout, s)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalid date %q: want YYYY-MM-DD", s)
+	}
+	return day, nil
+}
+
 type SearchRequest struct {
 	Prefixes []Prefix `json:"prefixes"`
 	Text     string   `json:"text,omitempty"`
 	Tag      string   `json:"tag,omitempty"`
-	PersonID string   `json:"personId,omitempty"`
+	// PersonIDs are ANDed: every listed person must appear in a hit. Clusters
+	// sharing a name are one person.
+	PersonIDs []string `json:"personIds,omitempty"`
+	// CapturedFrom/CapturedTo are inclusive capture wall days (YYYY-MM-DD);
+	// UTCOffset stands in for photos whose capture offset is unknown.
+	CapturedFrom string       `json:"capturedFrom,omitempty"`
+	CapturedTo   string       `json:"capturedTo,omitempty"`
+	UTCOffset    int          `json:"utcOffset,omitempty"`
+	Place        *PlaceFilter `json:"place,omitempty"`
 	// Limit defaults to DefaultSearchLimit and is capped at MaxSearchLimit.
 	Limit int `json:"limit"`
+}
+
+// Validate rejects a malformed date range, a from date after the to date and
+// a Place filter whose codes don't fit its level.
+func (req *SearchRequest) Validate() error {
+	var from, to time.Time
+	var err error
+	if req.CapturedFrom != "" {
+		if from, err = parseCaptureDay(req.CapturedFrom); err != nil {
+			return err
+		}
+	}
+	if req.CapturedTo != "" {
+		if to, err = parseCaptureDay(req.CapturedTo); err != nil {
+			return err
+		}
+	}
+	if !from.IsZero() && !to.IsZero() && to.Before(from) {
+		return fmt.Errorf("capturedFrom %s is after capturedTo %s", req.CapturedFrom, req.CapturedTo)
+	}
+	return req.Place.Validate()
 }
 
 type SearchItem struct {
@@ -62,6 +162,27 @@ type SearchItem struct {
 type SearchResponse struct {
 	Error string       `json:"error"`
 	Items []SearchItem `json:"items"`
+}
+
+// PlaceCount is one distinct Place with the number of non-deleted photos at
+// it. Unknown parts of a Place are the empty string resp. 0.
+type PlaceCount struct {
+	CountryCode string `json:"countryCode"`
+	Country     string `json:"country"`
+	Admin1Code  string `json:"admin1Code"`
+	Admin1      string `json:"admin1"`
+	LocalityID  int64  `json:"localityId"`
+	Locality    string `json:"locality"`
+	Count       int    `json:"count"`
+}
+
+type PlacesRequest struct {
+	Prefixes []Prefix `json:"prefixes"`
+}
+
+type PlacesResponse struct {
+	Error  string       `json:"error"`
+	Places []PlaceCount `json:"places"`
 }
 
 type StatusRequest struct {

@@ -59,6 +59,10 @@ Go modules live in many directories. Run commands from the module directory.
 Notes:
 - Integration tests in `spaces/` use Docker + Testcontainers + embedded NATS.
 - Set up Docker before running those tests.
+- On this machine the Testcontainers-based Go integration tests skip silently unless `DOCKER_HOST` is set
+  to the Rancher Desktop socket: `DOCKER_HOST=unix:///home/vortex/.rd/docker.sock`. A skip is not a pass.
+  Between consecutive runs the ryuk reaper container can make setup fail with `unexpected container status
+  "removing"`; add `TESTCONTAINERS_RYUK_DISABLED=true` in that case.
 
 ## Angular web app
 

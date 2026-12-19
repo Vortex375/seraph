@@ -72,6 +72,7 @@ func (s *Service) subscribeAPI() error {
 		serve(s, PersonRenameTopic, s.renamePerson),
 		serve(s, PhotoTopic, s.photoAnalysis),
 		serve(s, FaceAssignTopic, s.assignFace),
+		serve(s, PlacesTopic, s.places),
 	} {
 		if err != nil {
 			for _, sub := range s.subs {
@@ -112,6 +113,9 @@ func prefixFilter(prefixes []Prefix, alias string, args []any) (string, []any) {
 }
 
 func (s *Service) search(ctx context.Context, req *SearchRequest) (*SearchResponse, error) {
+	if err := req.Validate(); err != nil {
+		return nil, err
+	}
 	limit := req.Limit
 	if limit <= 0 {
 		limit = DefaultSearchLimit
@@ -148,12 +152,40 @@ func (s *Service) search(ctx context.Context, req *SearchRequest) (*SearchRespon
 		args = append(args, req.Tag)
 		q += ` AND EXISTS (SELECT 1 FROM photo_tags t WHERE t.provider_id = p.provider_id AND t.path = p.path AND t.tag = $` + strconv.Itoa(len(args)) + `)`
 	}
-	if req.PersonID != "" {
-		// clusters sharing a name are one person (users merge by naming them alike)
-		args = append(args, req.PersonID)
+	// clusters sharing a name are one person (users merge by naming them alike)
+	for _, personID := range req.PersonIDs {
+		args = append(args, personID)
 		q += ` AND EXISTS (SELECT 1 FROM faces f WHERE f.provider_id = p.provider_id AND f.path = p.path AND f.person_id IN (
 			SELECT id FROM persons WHERE id::text = $` + strconv.Itoa(len(args)) + `
 			   OR name = (SELECT name FROM persons WHERE id::text = $` + strconv.Itoa(len(args)) + `)))`
+	}
+	if req.CapturedFrom != "" || req.CapturedTo != "" {
+		// inclusive whole days in capture wall time: captured_at + COALESCE(captured_at_offset, utcOffset),
+		// the same rule as the app's _dateRangePredicate; a NULL captured_at never matches
+		args = append(args, req.UTCOffset)
+		wall := "p.captured_at + COALESCE(p.captured_at_offset, $" + strconv.Itoa(len(args)) + ")"
+		if req.CapturedFrom != "" {
+			from, _ := parseCaptureDay(req.CapturedFrom)
+			args = append(args, from.Unix())
+			q += ` AND ` + wall + ` >= $` + strconv.Itoa(len(args))
+		}
+		if req.CapturedTo != "" {
+			to, _ := parseCaptureDay(req.CapturedTo)
+			args = append(args, to.AddDate(0, 0, 1).Unix())
+			q += ` AND ` + wall + ` < $` + strconv.Itoa(len(args))
+		}
+	}
+	if req.Place != nil {
+		// equality on the level's column(s); photos with no Place (NULL) never match
+		col, val := "p.country_code", any(req.Place.CountryCode)
+		switch req.Place.Level {
+		case PlaceLevelAdmin1:
+			col, val = "p.admin1_code", req.Place.Admin1Code
+		case PlaceLevelLocality:
+			col, val = "p.locality_id", req.Place.LocalityID
+		}
+		args = append(args, val)
+		q += ` AND ` + col + ` = $` + strconv.Itoa(len(args))
 	}
 	args = append(args, limit)
 	q += ` ORDER BY ` + order + ` LIMIT $` + strconv.Itoa(len(args))
@@ -179,6 +211,30 @@ func (s *Service) search(ctx context.Context, req *SearchRequest) (*SearchRespon
 		items = []SearchItem{}
 	}
 	return &SearchResponse{Items: items}, nil
+}
+
+// places lists the distinct Places of the non-deleted photos under the
+// prefixes (photos with no Place are excluded), most photos first.
+func (s *Service) places(ctx context.Context, req *PlacesRequest) (*PlacesResponse, error) {
+	pred, args := prefixFilter(req.Prefixes, "p", nil)
+	rows, err := s.pool.Query(ctx, `
+		SELECT coalesce(p.country_code, ''), coalesce(p.country, ''), coalesce(p.admin1_code, ''), coalesce(p.admin1, ''),
+		       coalesce(p.locality_id, 0), coalesce(p.locality, ''), count(*)
+		FROM photos p
+		WHERE NOT p.deleted AND p.country_code IS NOT NULL AND `+pred+`
+		GROUP BY p.country_code, p.country, p.admin1_code, p.admin1, p.locality_id, p.locality
+		ORDER BY count(*) DESC, p.country_code, p.admin1_code, p.locality_id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("places: %w", err)
+	}
+	places, err := pgx.CollectRows(rows, pgx.RowToStructByPos[PlaceCount])
+	if err != nil {
+		return nil, fmt.Errorf("places: %w", err)
+	}
+	if places == nil {
+		places = []PlaceCount{}
+	}
+	return &PlacesResponse{Places: places}, nil
 }
 
 func (s *Service) status(ctx context.Context, req *StatusRequest) (*StatusResponse, error) {

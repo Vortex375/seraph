@@ -25,12 +25,14 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats.go"
 	"go.uber.org/fx"
 	"umbasa.net/seraph/api-gateway/auth"
 	"umbasa.net/seraph/api-gateway/gateway-handler"
+	"umbasa.net/seraph/gallery-ai/galleryai"
 	"umbasa.net/seraph/gallery/gallery"
 	"umbasa.net/seraph/logging"
 	"umbasa.net/seraph/messaging"
@@ -274,13 +276,67 @@ func (h *galleryHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publi
 			}
 			limit = parsed
 		}
+		// inclusive capture wall days, YYYY-MM-DD
+		from, to := ctx.Query("from"), ctx.Query("to")
+		for _, d := range []string{from, to} {
+			if d != "" {
+				if _, err := time.Parse("2006-01-02", d); err != nil {
+					ctx.AbortWithError(http.StatusBadRequest, errors.New("invalid date: want YYYY-MM-DD"))
+					return
+				}
+			}
+		}
+		utcOffset := 0
+		if u := ctx.Query("utcOffset"); u != "" {
+			parsed, err := strconv.Atoi(u)
+			if err != nil {
+				ctx.AbortWithError(http.StatusBadRequest, errors.New("invalid utcOffset"))
+				return
+			}
+			utcOffset = parsed
+		}
+		// the most specific Place parameter given sets the level; the less
+		// specific ones are its required parents
+		country, admin1, locality := ctx.Query("country"), ctx.Query("admin1"), ctx.Query("locality")
+		var place *galleryai.PlaceFilter
+		if locality != "" || admin1 != "" || country != "" {
+			place = &galleryai.PlaceFilter{Level: galleryai.PlaceLevelCountry, CountryCode: country, Admin1Code: admin1}
+			if locality != "" {
+				if country == "" || admin1 == "" {
+					ctx.AbortWithError(http.StatusBadRequest, errors.New("country and admin1 are required with locality"))
+					return
+				}
+				parsed, err := strconv.ParseInt(locality, 10, 64)
+				if err != nil || parsed <= 0 {
+					ctx.AbortWithError(http.StatusBadRequest, errors.New("invalid locality"))
+					return
+				}
+				place.Level, place.LocalityID = galleryai.PlaceLevelLocality, parsed
+			} else if admin1 != "" {
+				if country == "" {
+					ctx.AbortWithError(http.StatusBadRequest, errors.New("country is required with admin1"))
+					return
+				}
+				place.Level = galleryai.PlaceLevelAdmin1
+			}
+		}
 
+		var persons []string
+		for _, p := range ctx.QueryArray("person") {
+			if p != "" {
+				persons = append(persons, p)
+			}
+		}
 		req := gallery.GallerySearchRequest{
-			UserId:   h.auth.GetUserId(ctx.Request.Context()),
-			Text:     ctx.Query("q"),
-			Tag:      ctx.Query("tag"),
-			PersonId: ctx.Query("person"),
-			Limit:    limit,
+			UserId:       h.auth.GetUserId(ctx.Request.Context()),
+			Text:         ctx.Query("q"),
+			Tag:          ctx.Query("tag"),
+			PersonIDs:    persons,
+			CapturedFrom: from,
+			CapturedTo:   to,
+			UTCOffset:    utcOffset,
+			Place:        place,
+			Limit:        limit,
 		}
 		res := gallery.GallerySearchResponse{}
 		if h.askAI(ctx, gallery.GallerySearchTopic, &req, &res, &res.Error) {

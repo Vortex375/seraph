@@ -85,31 +85,66 @@ func TestAISearchIsScopedAndTranslated(t *testing.T) {
 	nc := setupAIUser(t)
 
 	received := fakeAI(t, nc, galleryai.SearchTopic, func(galleryai.SearchRequest) any {
+		// the same (pino-scoped) hits come back for every caller, so anna's
+		// search shows that everything outside her folders is dropped
 		return galleryai.SearchResponse{Items: []galleryai.SearchItem{
 			{ProviderID: "physical-photos", Path: "/mounted/photos/holidays/sub/a.jpg", Score: 0.9},
 			{ProviderID: "physical-photos", Path: "/mounted/photos/elsewhere/b.jpg", Score: 0.8}, // outside: dropped
-			{ProviderID: "physical-other", Path: "/mounted/other/private/c.jpg", Score: 0.7},     // another user's: dropped
 			{ProviderID: "physical-docs", Path: "/mounted/docs/d.jpg", Score: 0.6},
 		}}
 	})
 
 	res := ask[gallery.GallerySearchRequest, gallery.GallerySearchResponse](t, nc, gallery.GallerySearchTopic,
-		gallery.GallerySearchRequest{UserId: "pino", Text: "beach", Tag: "sea", PersonId: "p1", Limit: 5})
+		gallery.GallerySearchRequest{UserId: "pino", Text: "beach", Tag: "sea", PersonIDs: []string{"p1", "p2"}, Limit: 5,
+			CapturedFrom: "2026-06-01", CapturedTo: "2026-08-31", UTCOffset: 3600,
+			Place: &galleryai.PlaceFilter{Level: galleryai.PlaceLevelLocality, CountryCode: "PT", Admin1Code: "14", LocalityID: 2267057}})
 
 	assert.Equal(t, "", res.Error)
 	require.Len(t, *received, 1)
 	assert.ElementsMatch(t, pinoPrefixes, (*received)[0].Prefixes)
 	assert.Equal(t, "beach", (*received)[0].Text)
 	assert.Equal(t, "sea", (*received)[0].Tag)
-	assert.Equal(t, "p1", (*received)[0].PersonID)
+	assert.Equal(t, []string{"p1", "p2"}, (*received)[0].PersonIDs)
 	assert.Equal(t, 5, (*received)[0].Limit)
+	assert.Equal(t, "2026-06-01", (*received)[0].CapturedFrom)
+	assert.Equal(t, "2026-08-31", (*received)[0].CapturedTo)
+	assert.Equal(t, 3600, (*received)[0].UTCOffset)
+	assert.Equal(t, &galleryai.PlaceFilter{Level: galleryai.PlaceLevelLocality, CountryCode: "PT", Admin1Code: "14", LocalityID: 2267057}, (*received)[0].Place)
 	assert.Equal(t, []galleryai.SearchItem{
 		{ProviderID: "photos", Path: "/holidays/sub/a.jpg", Score: 0.9},
 		{ProviderID: "docs", Path: "/d.jpg", Score: 0.6},
 	}, res.Items)
 
-	// anna only ever sees her own folder's prefix
+	// anna only ever sees her own folder's prefix, and hits in someone
+	// else's folder are dropped: without the folder she gets no hits at all
 	ask[gallery.GallerySearchRequest, gallery.GallerySearchResponse](t, nc, gallery.GallerySearchTopic, gallery.GallerySearchRequest{UserId: "anna"})
+	require.Len(t, *received, 2)
+	assert.Equal(t, []galleryai.Prefix{{ProviderID: "physical-other", Path: "/mounted/other/private"}}, (*received)[1].Prefixes)
+	annaRes := ask[gallery.GallerySearchRequest, gallery.GallerySearchResponse](t, nc, gallery.GallerySearchTopic, gallery.GallerySearchRequest{UserId: "anna"})
+	assert.Equal(t, "", annaRes.Error)
+	assert.Empty(t, annaRes.Items)
+}
+
+func TestAIPlacesIsScoped(t *testing.T) {
+	requireIntegration(t)
+	nc := setupAIUser(t)
+
+	received := fakeAI(t, nc, galleryai.PlacesTopic, func(galleryai.PlacesRequest) any {
+		return galleryai.PlacesResponse{Places: []galleryai.PlaceCount{
+			{CountryCode: "PT", Country: "Portugal", Admin1Code: "14", Admin1: "Lisbon", LocalityID: 2267057, Locality: "Lisbon", Count: 4},
+		}}
+	})
+
+	res := ask[gallery.GalleryPlacesRequest, gallery.GalleryPlacesResponse](t, nc, gallery.GalleryPlacesTopic, gallery.GalleryPlacesRequest{UserId: "pino"})
+	assert.Equal(t, "", res.Error)
+	require.Len(t, *received, 1)
+	assert.ElementsMatch(t, pinoPrefixes, (*received)[0].Prefixes)
+	assert.Equal(t, res.Places, []galleryai.PlaceCount{
+		{CountryCode: "PT", Country: "Portugal", Admin1Code: "14", Admin1: "Lisbon", LocalityID: 2267057, Locality: "Lisbon", Count: 4},
+	})
+
+	// anna's request only carries her own folder's prefix
+	ask[gallery.GalleryPlacesRequest, gallery.GalleryPlacesResponse](t, nc, gallery.GalleryPlacesTopic, gallery.GalleryPlacesRequest{UserId: "anna"})
 	require.Len(t, *received, 2)
 	assert.Equal(t, []galleryai.Prefix{{ProviderID: "physical-other", Path: "/mounted/other/private"}}, (*received)[1].Prefixes)
 }
@@ -221,4 +256,5 @@ func TestAIUnavailableWithoutResponder(t *testing.T) {
 	assert.Equal(t, gallery.ErrorAIUnavailable, ask[gallery.GalleryPersonRenameRequest, gallery.GalleryPersonResponse](t, nc, gallery.GalleryPeopleRenameTopic, gallery.GalleryPersonRenameRequest{UserId: "pino", Id: "1"}).Error)
 	assert.Equal(t, gallery.ErrorAIUnavailable, ask[gallery.GalleryPhotoAnalysisRequest, gallery.GalleryPhotoAnalysisResponse](t, nc, gallery.GalleryPhotoAnalysisTopic, gallery.GalleryPhotoAnalysisRequest{UserId: "pino", ProviderId: "photos", Path: "/holidays/a.jpg"}).Error)
 	assert.Equal(t, gallery.ErrorAIUnavailable, ask[gallery.GalleryFaceAssignRequest, gallery.GalleryFaceResponse](t, nc, gallery.GalleryFacesAssignTopic, gallery.GalleryFaceAssignRequest{UserId: "pino", FaceId: "f", Unassign: true}).Error)
+	assert.Equal(t, gallery.ErrorAIUnavailable, ask[gallery.GalleryPlacesRequest, gallery.GalleryPlacesResponse](t, nc, gallery.GalleryPlacesTopic, gallery.GalleryPlacesRequest{UserId: "pino"}).Error)
 }
