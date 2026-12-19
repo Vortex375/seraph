@@ -139,13 +139,13 @@ func TestSearchTextRankingFiltersAndLimit(t *testing.T) {
 
 	req.Tag = "dog"
 	assert.Equal(t, []string{"p:/near.jpg", "p:/far.jpg"}, paths(call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, req).Items))
-	req.PersonID = alice
+	req.PersonIDs = []string{alice}
 	assert.Equal(t, []string{"p:/near.jpg", "p:/far.jpg"}, paths(call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, req).Items))
 	req.Tag = "cat"
 	assert.Equal(t, []string{"p:/near.jpg"}, paths(call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, req).Items))
 
 	// person filter without text: newest first, score 0
-	res = call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, galleryai.SearchRequest{Prefixes: pfx("p", "/"), PersonID: alice})
+	res = call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, galleryai.SearchRequest{Prefixes: pfx("p", "/"), PersonIDs: []string{alice}})
 	assert.Equal(t, []string{"p:/near.jpg", "p:/far.jpg"}, paths(res.Items))
 	assert.Zero(t, res.Items[0].Score)
 
@@ -163,7 +163,7 @@ func TestSearchPersonCoversSameNamedClusters(t *testing.T) {
 	e.seedPersonFace(t, "/b.jpg", a2, 0.9)
 	e.seedPersonFace(t, "/c.jpg", bob, 0.9)
 
-	res := call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, galleryai.SearchRequest{Prefixes: pfx("p", "/"), PersonID: a1})
+	res := call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, galleryai.SearchRequest{Prefixes: pfx("p", "/"), PersonIDs: []string{a1}})
 	require.Empty(t, res.Error)
 	assert.Equal(t, []string{"p:/b.jpg", "p:/a.jpg"}, paths(res.Items))
 }
@@ -397,4 +397,220 @@ func TestAssignFaceRejectsInvalidAndInvisible(t *testing.T) {
 	person, manual, _ := e.face(t, face)
 	assert.Equal(t, alice, person)
 	assert.False(t, manual)
+}
+
+// The tests below exercise the Capture Date range, Place and multi-person
+// search filters and the places topic. The metadata columns come from the
+// gallery-ai migration 000004_photo_metadata; until that migration is on this
+// branch the tests add the columns themselves, idempotently (ADD COLUMN IF
+// NOT EXISTS is a no-op once the migration is there).
+func (e *env) ensurePhotoMetaColumns(t *testing.T) {
+	t.Helper()
+	_, err := e.pool.Exec(context.Background(), `ALTER TABLE photos
+		ADD COLUMN IF NOT EXISTS captured_at bigint,
+		ADD COLUMN IF NOT EXISTS captured_at_offset int,
+		ADD COLUMN IF NOT EXISTS country_code text,
+		ADD COLUMN IF NOT EXISTS country text,
+		ADD COLUMN IF NOT EXISTS admin1_code text,
+		ADD COLUMN IF NOT EXISTS admin1 text,
+		ADD COLUMN IF NOT EXISTS locality_id bigint,
+		ADD COLUMN IF NOT EXISTS locality text,
+		ADD COLUMN IF NOT EXISTS meta_seq bigint`)
+	require.NoError(t, err)
+}
+
+func (e *env) search(t *testing.T, req galleryai.SearchRequest) []string {
+	t.Helper()
+	res := call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, req)
+	require.Empty(t, res.Error)
+	return paths(res.Items)
+}
+
+func TestSearchCapturedDateWallDays(t *testing.T) {
+	e := start(t)
+	e.ensurePhotoMetaColumns(t)
+	const twoHours = 7200
+	// 23:30 wall time at +02:00 is 21:30 UTC on 2026-06-15: it belongs to the
+	// wall day 06-15, not to whatever UTC day that instant falls in.
+	late := time.Date(2026, 6, 15, 23, 30, 0, 0, time.FixedZone("", twoHours)).Unix()
+	// 23:00 UTC on 2026-06-20 with an unknown offset: the wall day is 06-20 with
+	// utcOffset 0 and 06-21 with utcOffset +02:00.
+	edge := time.Date(2026, 6, 20, 23, 0, 0, 0, time.UTC).Unix()
+	_, err := e.pool.Exec(context.Background(), `INSERT INTO photos (provider_id, path, seq, model, captured_at, captured_at_offset) VALUES
+		('p', '/late.jpg', 1, 'clip-test', $1, $2),
+		('p', '/edge.jpg', 2, 'clip-test', $3, NULL),
+		('p', '/nodate.jpg', 3, 'clip-test', NULL, NULL)`, late, twoHours, edge)
+	require.NoError(t, err)
+
+	search := func(from, to string, utcOffset int) []string {
+		return e.search(t, galleryai.SearchRequest{Prefixes: pfx("p", "/"), CapturedFrom: from, CapturedTo: to, UTCOffset: utcOffset})
+	}
+	// inclusive wall days
+	assert.Equal(t, []string{"p:/late.jpg"}, search("2026-06-15", "2026-06-15", 0))
+	assert.Equal(t, []string{"p:/edge.jpg", "p:/late.jpg"}, search("2026-06-15", "2026-06-20", 0))
+	// a NULL-offset photo falls back to the request's utcOffset
+	assert.Equal(t, []string{"p:/edge.jpg"}, search("2026-06-20", "2026-06-20", 0))
+	assert.Empty(t, search("2026-06-20", "2026-06-20", twoHours))
+	assert.Equal(t, []string{"p:/edge.jpg"}, search("2026-06-21", "2026-06-21", twoHours))
+	// from or to alone
+	assert.Equal(t, []string{"p:/edge.jpg"}, search("2026-06-20", "", 0))
+	assert.Equal(t, []string{"p:/late.jpg"}, search("", "2026-06-15", 0))
+	// a photo with no captured date never matches a date filter
+	assert.NotContains(t, search("2000-01-01", "2100-01-01", 0), "p:/nodate.jpg")
+
+	// malformed dates and a from date after the to date are rejected
+	bad := func(req galleryai.SearchRequest) string {
+		req.Prefixes = pfx("p", "/")
+		return call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, req).Error
+	}
+	assert.NotEmpty(t, bad(galleryai.SearchRequest{CapturedFrom: "15.06.2026"}))
+	assert.NotEmpty(t, bad(galleryai.SearchRequest{CapturedTo: "2026-06-15"}))
+	assert.NotEmpty(t, bad(galleryai.SearchRequest{CapturedFrom: "2026-06-16", CapturedTo: "2026-06-15"}))
+}
+
+func TestSearchPlaceLevels(t *testing.T) {
+	e := start(t)
+	e.ensurePhotoMetaColumns(t)
+	ctx := context.Background()
+	_, err := e.pool.Exec(ctx, `INSERT INTO photos (provider_id, path, seq, model) VALUES
+		('p', '/country.jpg', 1, 'clip-test'), ('p', '/lisbon.jpg', 2, 'clip-test'),
+		('p', '/london.jpg', 3, 'clip-test'), ('p', '/none.jpg', 4, 'clip-test')`)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(ctx, `UPDATE photos SET country_code = 'PT', country = 'Portugal' WHERE path = '/country.jpg'`)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(ctx, `UPDATE photos SET country_code = 'PT', country = 'Portugal', admin1_code = '14', admin1 = 'Lisbon', locality_id = 2267057, locality = 'Lisbon' WHERE path = '/lisbon.jpg'`)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(ctx, `UPDATE photos SET country_code = 'GB', country = 'United Kingdom', admin1_code = 'GBENG', admin1 = 'England', locality_id = 2643743, locality = 'London' WHERE path = '/london.jpg'`)
+	require.NoError(t, err)
+	// /none.jpg keeps every Place column NULL
+
+	search := func(place *galleryai.PlaceFilter) []string {
+		return e.search(t, galleryai.SearchRequest{Prefixes: pfx("p", "/"), Place: place})
+	}
+	// a filter at one level matches every photo inside it; photos with no
+	// Place (/none.jpg) never match
+	assert.Equal(t, []string{"p:/lisbon.jpg", "p:/country.jpg"}, search(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelCountry, CountryCode: "PT"}))
+	assert.Equal(t, []string{"p:/lisbon.jpg"}, search(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelAdmin1, CountryCode: "PT", Admin1Code: "14"}))
+	assert.Equal(t, []string{"p:/lisbon.jpg"}, search(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelLocality, CountryCode: "PT", Admin1Code: "14", LocalityID: 2267057}))
+	assert.Empty(t, search(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelCountry, CountryCode: "ZZ"}))
+
+	// codes that do not fit the level are rejected with an error response
+	bad := func(place *galleryai.PlaceFilter) string {
+		res := call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, galleryai.SearchRequest{Prefixes: pfx("p", "/"), Place: place})
+		assert.NotEmpty(t, res.Error, place)
+		return res.Error
+	}
+	bad(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelCountry})
+	bad(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelCountry, CountryCode: "PT", Admin1Code: "14"})
+	bad(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelAdmin1})
+	bad(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelAdmin1, Admin1Code: "14"})
+	bad(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelAdmin1, CountryCode: "PT"})
+	bad(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelAdmin1, CountryCode: "PT", Admin1Code: "14", LocalityID: 1})
+	bad(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelLocality})
+	bad(&galleryai.PlaceFilter{Level: galleryai.PlaceLevelLocality, Admin1Code: "14", LocalityID: 1})
+	bad(&galleryai.PlaceFilter{Level: "region", CountryCode: "PT"})
+}
+
+func TestSearchPersonIDs(t *testing.T) {
+	e := start(t)
+	alice, bob := e.newPerson(t, "Alice"), e.newPerson(t, "Bob")
+	e.seedPersonFace(t, "/both.jpg", alice, 0.9)
+	e.seedPersonFace(t, "/both.jpg", bob, 0.9)
+	e.seedPersonFace(t, "/alice.jpg", alice, 0.9)
+	e.seedPersonFace(t, "/bob.jpg", bob, 0.9)
+	// two clusters named alike are one person
+	c1, c2 := e.newPerson(t, "Carol"), e.newPerson(t, "Carol")
+	e.seedPersonFace(t, "/carol.jpg", c1, 0.9)
+
+	search := func(ids ...string) []string {
+		return e.search(t, galleryai.SearchRequest{Prefixes: pfx("p", "/"), PersonIDs: ids})
+	}
+	// several ids: only photos containing all of them
+	assert.Equal(t, []string{"p:/both.jpg"}, search(alice, bob))
+	assert.ElementsMatch(t, []string{"p:/alice.jpg", "p:/both.jpg"}, search(alice))
+	assert.Equal(t, []string{"p:/carol.jpg"}, search(c1, c2))
+	assert.Empty(t, search("00000000-0000-0000-0000-000000000000"))
+	// no ids: no person filter
+	assert.Len(t, search(), 5)
+}
+
+func TestSearchCombinesFilters(t *testing.T) {
+	e := start(t)
+	e.ensurePhotoMetaColumns(t)
+	ctx := context.Background()
+	june := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC).Unix()
+	e.seedPhoto(t, "p", "/dir1/near.jpg", 1, 5, "dog", "beach")
+	e.seedPhoto(t, "p", "/dir1/cat.jpg", 2, 6, "cat")
+	e.seedPhoto(t, "p", "/dir1/plain.jpg", 3, 7, "dog")
+	e.seedPhoto(t, "p", "/dir2/near.jpg", 4, 5, "dog", "beach")
+	alice := e.newPerson(t, "Alice")
+	e.seedPersonFace(t, "/dir1/near.jpg", alice, 0.9)
+	e.seedPersonFace(t, "/dir1/cat.jpg", alice, 0.9)
+	e.seedPersonFace(t, "/dir2/near.jpg", alice, 0.9)
+	_, err := e.pool.Exec(ctx, `UPDATE photos SET captured_at = $1 WHERE path IN ('/dir1/near.jpg', '/dir2/near.jpg')`, june)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(ctx, `UPDATE photos SET country_code = 'PT', country = 'Portugal' WHERE path = '/dir1/near.jpg'`)
+	require.NoError(t, err)
+
+	res := call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, galleryai.SearchRequest{
+		Prefixes:     pfx("p", "/dir1"),
+		Text:         "match",
+		Tag:          "dog",
+		PersonIDs:    []string{alice},
+		CapturedFrom: "2026-06-01",
+		CapturedTo:   "2026-06-30",
+		Place:        &galleryai.PlaceFilter{Level: galleryai.PlaceLevelCountry, CountryCode: "PT"},
+	})
+	require.Empty(t, res.Error)
+	assert.Equal(t, []string{"p:/dir1/near.jpg"}, paths(res.Items))
+
+	// every filter intersects: loosening one brings the others' hits back
+	req := galleryai.SearchRequest{Prefixes: pfx("p", "/"), Text: "match", Tag: "cat", PersonIDs: []string{alice}}
+	assert.Equal(t, []string{"p:/dir1/cat.jpg"}, paths(call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, req).Items))
+	req.Prefixes = pfx("p", "/dir2")
+	req.Tag = ""
+	assert.Equal(t, []string{"p:/dir2/near.jpg"}, paths(call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, req).Items))
+}
+
+func TestPlacesCountsUnderPrefixes(t *testing.T) {
+	e := start(t)
+	e.ensurePhotoMetaColumns(t)
+	ctx := context.Background()
+	_, err := e.pool.Exec(ctx, `INSERT INTO photos (provider_id, path, seq, model) VALUES
+		('p', '/in/a.jpg', 1, 'clip-test'), ('p', '/in/b.jpg', 2, 'clip-test'),
+		('p', '/in/c.jpg', 3, 'clip-test'), ('p', '/in/d.jpg', 4, 'clip-test'),
+		('p', '/in/f.jpg', 5, 'clip-test'),
+		('p', '/out/e.jpg', 6, 'clip-test'), ('q', '/elsewhere.jpg', 7, 'clip-test')`)
+	require.NoError(t, err)
+	lisbon := `country_code = 'PT', country = 'Portugal', admin1_code = '14', admin1 = 'Lisbon', locality_id = 2267057, locality = 'Lisbon'`
+	_, err = e.pool.Exec(ctx, `UPDATE photos SET `+lisbon+` WHERE path IN ('/in/a.jpg', '/in/b.jpg')`)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(ctx, `UPDATE photos SET country_code = 'PT', country = 'Portugal' WHERE path = '/in/c.jpg'`)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(ctx, `UPDATE photos SET `+lisbon+`, deleted = true WHERE path = '/in/d.jpg'`)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(ctx, `UPDATE photos SET country_code = 'DE', country = 'Germany' WHERE path = '/out/e.jpg'`)
+	require.NoError(t, err)
+	// /in/f.jpg keeps every Place column NULL
+
+	places := func(prefixes []galleryai.Prefix) []galleryai.PlaceCount {
+		res := call[galleryai.PlacesResponse](t, e, galleryai.PlacesTopic, galleryai.PlacesRequest{Prefixes: prefixes})
+		require.Empty(t, res.Error)
+		return res.Places
+	}
+	in := places(pfx("p", "/in"))
+	require.Len(t, in, 2) // distinct Places with counts; deleted and Place-less excluded
+	assert.Equal(t, galleryai.PlaceCount{CountryCode: "PT", Country: "Portugal", Admin1Code: "14", Admin1: "Lisbon", LocalityID: 2267057, Locality: "Lisbon", Count: 2}, in[0])
+	assert.Equal(t, galleryai.PlaceCount{CountryCode: "PT", Country: "Portugal", Count: 1}, in[1])
+	// another provider under the same path stays out
+	assert.Empty(t, places(pfx("q", "/")))
+	// the whole provider shows the outside Place too
+	all := places(pfx("p", "/"))
+	assert.Len(t, all, 3)
+	var de bool
+	for _, p := range all {
+		de = de || p.CountryCode == "DE" && p.Count == 1
+	}
+	assert.True(t, de)
+	assert.Empty(t, places(nil))
 }
