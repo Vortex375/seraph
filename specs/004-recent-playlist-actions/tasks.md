@@ -120,11 +120,11 @@ tracks in order; a playlist with an out-of-library track reports 1 skipped.
   show the "None of these tracks…" snack bar and create nothing; otherwise append in one `updatePlaylist`
   and show the success text from contracts/app-ui.md. Resolve ids before `createPlaylist` so nothing is
   created when none match. Depends on T009. Make T006 pass.
-- [ ] T011 [US2] In `app/seraph_app/lib/src/media_player/history_view.dart`, add a "Save as playlist"
+- [x] T011 [US2] In `app/seraph_app/lib/src/media_player/history_view.dart`, add a "Save as playlist"
   `TextButton.icon` (`Icons.playlist_add_check`) to each entry's action row that calls
   `showAddToPlaylistSheet(context, client: Get.find<SubsonicClient>(), paths: entry.paths, initialName:
   historyLabel(entry, DateTime.now()))`. Depends on T003 (same file) and T010.
-- [ ] T012 [US2] In `app/seraph_app/test/media_player/history_view_test.dart`, add a test that the Save as
+- [x] T012 [US2] In `app/seraph_app/test/media_player/history_view_test.dart`, add a test that the Save as
   playlist button opens the add-to-playlist sheet (register a fake `SubsonicClient` with `Get.put`) and that
   the history and queue are unchanged afterwards (FR-011).
 
@@ -141,14 +141,14 @@ queue as shown; the button is absent for an empty queue; playback is not interru
 
 ### Tests for User Story 3
 
-- [ ] T013 [P] [US3] Create `app/seraph_app/test/media_player/queue_view_test.dart`: with a fake
+- [x] T013 [P] [US3] Create `app/seraph_app/test/media_player/queue_view_test.dart`: with a fake
   `AudioPlayerController` whose `queueItems` carry `extras['path']`, the header shows a "Save as playlist"
   icon button only when the queue is not empty, and tapping it opens the add-to-playlist sheet; with a fake
   `SubsonicClient` the ids passed to `updatePlaylist` follow queue order.
 
 ### Implementation for User Story 3
 
-- [ ] T014 [US3] In `app/seraph_app/lib/src/media_player/queue_view.dart`, add an `IconButton`
+- [x] T014 [US3] In `app/seraph_app/lib/src/media_player/queue_view.dart`, add an `IconButton`
   (`Icons.playlist_add_check`, tooltip "Save as playlist") to the header row between the title and the track
   count, only when `items` is not empty, calling `showAddToPlaylistSheet(context, client:
   Get.find<SubsonicClient>(), paths: [for (final i in items) i.extras!['path'] as String])` with an empty

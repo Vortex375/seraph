@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/media_player/album_art.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
+import 'package:seraph_app/src/music/music_playlists_view.dart';
+import 'package:seraph_app/src/music/subsonic_client.dart';
 
 /// The playing queue: tap a row to jump, drag the handle to reorder, swipe a
 /// row away to remove it. Rows show the file name until ticket 04 adds tags.
+/// A non-empty queue can be saved to the music library as a playlist.
 class QueueView extends StatefulWidget {
   const QueueView({super.key});
 
@@ -46,6 +49,27 @@ class _QueueViewState extends State<QueueView> {
             child: Row(
               children: [
                 Text('Queue', style: Theme.of(context).textTheme.titleLarge),
+                if (items.isNotEmpty)
+                  IconButton(
+                    icon: const Icon(Icons.playlist_add_check),
+                    tooltip: 'Save as playlist',
+                    onPressed: () {
+                      // The queue's Space paths in the order they are shown
+                      // now, which reordering or trimming may have changed.
+                      final paths = <String>[];
+                      for (final item in items) {
+                        final path = item.extras?['path'];
+                        if (path is String) {
+                          paths.add(path);
+                        }
+                      }
+                      showAddToPlaylistSheet(
+                        context,
+                        client: Get.find<SubsonicClient>(),
+                        paths: paths,
+                      );
+                    },
+                  ),
                 const Spacer(),
                 Text('${items.length} tracks',
                     style: Theme.of(context).textTheme.bodyMedium),
@@ -90,15 +114,21 @@ class _QueueViewState extends State<QueueView> {
                         },
                         child: ListTile(
                           selected: playing,
-                          selectedTileColor:
-                              Theme.of(context).colorScheme.surfaceContainerHighest,
+                          selectedTileColor: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest,
                           leading: playing
-                              ? const SizedBox(width: 40, height: 40, child: Icon(Icons.volume_up))
+                              ? const SizedBox(
+                                  width: 40,
+                                  height: 40,
+                                  child: Icon(Icons.volume_up))
                               : AlbumArt(item: item, size: 40),
-                          title: Text(item.title, overflow: TextOverflow.ellipsis),
+                          title:
+                              Text(item.title, overflow: TextOverflow.ellipsis),
                           subtitle: item.artist == null
                               ? null
-                              : Text(item.artist!, overflow: TextOverflow.ellipsis),
+                              : Text(item.artist!,
+                                  overflow: TextOverflow.ellipsis),
                           onTap: () => controller.skipTo(index),
                           trailing: ReorderableDragStartListener(
                             index: index,
