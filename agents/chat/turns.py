@@ -6,7 +6,7 @@ import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic_ai import ModelAuthenticationError
@@ -14,9 +14,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chat.agent_factory import AgentFactory, dump_history, load_history
+from chat.links import LinkCollector
 from chat.session_service import PLACEHOLDER_TITLES
 from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState
-
 
 logger = logging.getLogger(__name__)
 
@@ -25,12 +25,12 @@ MISSING_CREDENTIALS_MESSAGE = "Chat streaming is unavailable until OPENAI_API_KE
 
 @dataclass(frozen=True)
 class TurnEvent:
-    """One step of a running turn; ``citations`` is the turn's cumulative, de-duplicated list."""
+    """One step of a running turn; ``citations`` is the turn's cumulative, de-duplicated Agent Links."""
 
     type: Literal["delta", "done", "error"]
     id: str
     content: str | None = None
-    citations: list[dict[str, str]] = field(default_factory=list)
+    citations: list[dict[str, Any]] = field(default_factory=list)
 
     def sse(self) -> str:
         payload: dict[str, object] = {"id": self.id, "role": "assistant", "type": self.type}
@@ -52,7 +52,7 @@ async def run_turn(
     """
     turn_id = str(uuid4())
     content = ""
-    citations: list[dict[str, str]] = []
+    citations: list[dict[str, Any]] = []
     chat_session = await db.get(ChatSession, session_id)
     if chat_session is None or chat_session.user_id != user_id:
         yield TurnEvent("error", turn_id, "chat session not found")
@@ -69,11 +69,11 @@ async def run_turn(
         async for delta in agent.stream(message, run_id=turn_id):
             content += delta
             turn.content = content
-            _add_new_citations(db, session_id, turn_id, citations, agent.deps.citations)
+            _persist_new_links(db, session_id, turn_id, citations, agent.deps.links)
             await db.commit()
             yield TurnEvent("delta", turn_id, delta, list(citations))
 
-        _add_new_citations(db, session_id, turn_id, citations, agent.deps.citations)
+        _persist_new_links(db, session_id, turn_id, citations, agent.deps.links)
         turn.status = "finished"
         chat_session.agent_state = dump_history(agent.history)
         _touch(chat_session)
@@ -115,21 +115,38 @@ def _touch(chat_session: ChatSession) -> None:
     chat_session.updated_at = chat_session.last_message_at = datetime.now(timezone.utc)
 
 
-def _add_new_citations(
+def _persist_new_links(
     db: AsyncSession,
     session_id: str,
     turn_id: str,
-    citations: list[dict[str, str]],
-    candidates: list[dict[str, str]],
+    citations: list[dict[str, Any]],
+    links: LinkCollector,
 ) -> None:
-    known = {(citation["provider_id"], citation["path"]) for citation in citations}
-    for candidate in candidates:
-        key = (candidate["provider_id"], candidate["path"])
+    """Add the turn's links the stream has not shown or stored yet, and persist each as a ``ChatTurnSource``."""
+    known = {
+        (citation["kind"], citation["provider_id"], citation["path"], citation["target_id"] or "")
+        for citation in citations
+    }
+    for collected in links.collected:
+        key = collected.link.dedup_key
         if key in known:
             continue
         known.add(key)
-        citations.append(candidate)
-        db.add(ChatTurnSource(session_id=session_id, assistant_message_id=turn_id, provider_id=key[0], path=key[1]))
+        citations.append(collected.link.to_dict(collected.ref))
+        link = collected.link
+        db.add(
+            ChatTurnSource(
+                session_id=session_id,
+                assistant_message_id=turn_id,
+                provider_id=link.provider_id,
+                path=link.path,
+                kind=link.kind,
+                target_id=link.target_id,
+                context_id=link.context_id,
+                label=link.label,
+                ref=collected.ref,
+            )
+        )
 
 
 async def _record_failure(

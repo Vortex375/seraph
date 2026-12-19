@@ -84,8 +84,16 @@ async def _run_tool(gallery: FakeGalleryClient, args: dict[str, Any] | None = No
     return returns[0], chat_agent.deps
 
 
-def _citation(hit: GalleryHit) -> dict[str, str]:
-    return {"provider_id": hit.provider_id, "path": hit.path, "label": hit.path}
+def _citation(hit: GalleryHit, ref: str) -> dict[str, Any]:
+    return {
+        "provider_id": hit.provider_id,
+        "path": hit.path,
+        "label": hit.path,
+        "kind": "file",
+        "target_id": None,
+        "context_id": None,
+        "ref": ref,
+    }
 
 
 @pytest.mark.asyncio
@@ -111,7 +119,7 @@ async def test_search_photos_resolves_names_and_calls_search_with_user_id() -> N
         ],
         "unresolved": {"people": [], "place": None},
     }
-    assert deps.citations == [_citation(HIT_A), _citation(HIT_B)]
+    assert deps.links.to_dicts() == [_citation(HIT_A, "L1"), _citation(HIT_B, "L2")]
 
 
 @pytest.mark.asyncio
@@ -128,7 +136,7 @@ async def test_result_reports_unresolved_people_and_place() -> None:
 
 
 @pytest.mark.asyncio
-async def test_citations_capped_at_fifty_in_result_order() -> None:
+async def test_links_capped_at_fifty_in_result_order() -> None:
     hits = [GalleryHit(provider_id=f"space-{index // 10}", path=f"/Photos/{index:03d}.jpg") for index in range(60)]
     gallery = FakeGalleryClient(hits=hits)
 
@@ -138,7 +146,7 @@ async def test_citations_capped_at_fifty_in_result_order() -> None:
     assert content["count"] == 60
     assert content["shown"] == 50
     assert content["photos"] == [{"provider_id": hit.provider_id, "path": hit.path} for hit in hits[:50]]
-    assert deps.citations == [_citation(hit) for hit in hits[:50]]
+    assert deps.links.to_dicts() == [_citation(hit, f"L{index + 1}") for index, hit in enumerate(hits[:50])]
 
 
 @pytest.mark.asyncio
@@ -160,11 +168,11 @@ async def test_gallery_unavailable_gives_failed_tool_result() -> None:
 
     assert part.outcome == "failed"
     assert part.content == "photo search is not available"
-    assert deps.citations == []
+    assert deps.links.to_dicts() == []
 
 
 @pytest.mark.asyncio
-async def test_persisted_turn_citations_come_only_from_tool_hits(
+async def test_persisted_turn_links_come_only_from_tool_hits(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     async with session_factory() as db:
@@ -182,11 +190,13 @@ async def test_persisted_turn_citations_come_only_from_tool_hits(
         ]
 
     done = [event for event in events if event.type == "done"]
-    assert done and done[0].citations == [_citation(HIT_A), _citation(HIT_B)]
+    assert done and done[0].citations == [_citation(HIT_A, "L1"), _citation(HIT_B, "L2")]
     async with session_factory() as db:
         sources = (await db.scalars(select(ChatTurnSource))).all()
     turn_id = events[0].id
-    assert [(source.assistant_message_id, source.provider_id, source.path) for source in sources] == [
-        (turn_id, "space-a", "/Photos/2026/a.jpg"),
-        (turn_id, "space-b", "/Photos/2026/b.jpg"),
+    assert [
+        (source.assistant_message_id, source.provider_id, source.path, source.kind, source.ref) for source in sources
+    ] == [
+        (turn_id, "space-a", "/Photos/2026/a.jpg", "file", "L1"),
+        (turn_id, "space-b", "/Photos/2026/b.jpg", "file", "L2"),
     ]

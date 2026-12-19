@@ -7,7 +7,6 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chat.agent_factory import load_history
-from chat.file_models import FileCitation
 from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState
 
 
@@ -17,7 +16,7 @@ class ChatHistoryMessage:
     role: str
     content: str
     created_at: datetime
-    citations: list[dict[str, str]]
+    citations: list[dict[str, Any]]
     status: str = "finished"
     error: str | None = None
 
@@ -216,18 +215,33 @@ class SessionService:
             return None
         return chat_session, load_history(chat_session.agent_state)
 
-    async def _citations_by_message(self, session_id: str) -> dict[str, list[dict[str, str]]]:
+    async def _citations_by_message(self, session_id: str) -> dict[str, list[dict[str, Any]]]:
         history_rows = await self._session.execute(
             select(
                 ChatTurnSource.assistant_message_id,
                 ChatTurnSource.provider_id,
                 ChatTurnSource.path,
+                ChatTurnSource.kind,
+                ChatTurnSource.target_id,
+                ChatTurnSource.context_id,
+                ChatTurnSource.label,
+                ChatTurnSource.ref,
             ).where(ChatTurnSource.session_id == session_id)
         )
-        citations_by_message: dict[str, list[dict[str, str]]] = {}
-        for assistant_message_id, provider_id, path in history_rows.all():
+        citations_by_message: dict[str, list[dict[str, Any]]] = {}
+        for assistant_message_id, provider_id, path, kind, target_id, context_id, label, ref in history_rows.all():
             citations_by_message.setdefault(assistant_message_id, [])
-            citation = FileCitation(provider_id=provider_id, path=path, label=path).to_dict()
+            # A row written before the feature (kind NULL) reads back as a file link, labelled with its
+            # path (FR-011); the app treats a missing kind the same way.
+            citation = {
+                "provider_id": provider_id,
+                "path": path,
+                "label": label or path,
+                "kind": kind,
+                "target_id": target_id,
+                "context_id": context_id,
+                "ref": ref,
+            }
             if citation not in citations_by_message[assistant_message_id]:
                 citations_by_message[assistant_message_id].append(citation)
         return citations_by_message

@@ -56,14 +56,22 @@ class DocumentChunk(Base):
 
 
 class ChatTurnSource(Base):
+    """One persisted Agent Link of an assistant message; see CONTEXT.md and data-model.md "Agent Link".
+
+    ``kind``, ``target_id``, ``context_id``, ``label`` and ``ref`` are NULL on rows written before the
+    feature; such a row reads back as a file link labelled with its path (FR-011).
+    """
+
     __tablename__ = "chat_turn_sources"
     __table_args__ = (
         UniqueConstraint(
             "session_id",
             "assistant_message_id",
+            "kind",
             "provider_id",
             "path",
-            name="uq_chat_turn_sources_message_provider_path",
+            "target_id",
+            name="uq_chat_turn_sources_message_link",
         ),
     )
 
@@ -72,6 +80,11 @@ class ChatTurnSource(Base):
     assistant_message_id: Mapped[str] = mapped_column(String(255), index=True)
     provider_id: Mapped[str] = mapped_column(String(255))
     path: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    target_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    context_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ref: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 

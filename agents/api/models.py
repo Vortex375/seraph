@@ -26,9 +26,16 @@ class SessionResponse(BaseModel):
 
 
 class FileCitationResponse(BaseModel):
+    """One Agent Link as the app receives it; the fields added for Agent Links may be absent (legacy rows,
+    FR-011), and the app then treats the link as a file link (contracts/app.md)."""
+
     provider_id: str
     path: str
     label: str
+    kind: str | None = None
+    target_id: str | None = None
+    context_id: str | None = None
+    ref: str | None = None
 
 
 class ChatMessageResponse(BaseModel):

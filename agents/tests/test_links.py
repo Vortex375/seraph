@@ -30,7 +30,6 @@ from documents.models import Base, ChatSession, ChatTurnSource, ChatTurnState
 from knowledge.seraph_knowledge import SeraphKnowledgeBase
 from tests.support import StubRetrieval, StubSpaces
 
-
 ALBUM = {
     "provider_id": "",
     "path": "",
@@ -126,7 +125,9 @@ class MusicLinksFactory(AgentFactory):
             """
             collector = ctx.deps.links
             collector.add(AgentLink(kind="album", target_id="al-42", label="Kid A"))
-            collector.add(AgentLink(kind="track", target_id="tr-7", context_id="al-42", label="Everything In Its Right Place"))
+            collector.add(
+                AgentLink(kind="track", target_id="tr-7", context_id="al-42", label="Everything In Its Right Place")
+            )
             collector.add(AgentLink(kind="playlist", target_id="pl-9", label="Morning Mix"))
             collector.add(AgentLink(kind="album", target_id="al-42", label="Kid A"))
             return "3 links"
@@ -301,8 +302,7 @@ async def test_migration_adds_link_columns_to_an_existing_table_and_widens_the_u
                 for row in (
                     await conn.execute(
                         text(
-                            "SELECT column_name FROM information_schema.columns "
-                            "WHERE table_name = 'chat_turn_sources'"
+                            "SELECT column_name FROM information_schema.columns WHERE table_name = 'chat_turn_sources'"
                         )
                     )
                 ).all()
@@ -313,29 +313,22 @@ async def test_migration_adds_link_columns_to_an_existing_table_and_widens_the_u
                 row[0]
                 for row in (
                     await conn.execute(
-                        text(
-                            "SELECT conname FROM pg_constraint "
-                            "WHERE conrelid = 'chat_turn_sources'::regclass"
-                        )
+                        text("SELECT conname FROM pg_constraint WHERE conrelid = 'chat_turn_sources'::regclass")
                     )
                 ).all()
             }
             assert "uq_chat_turn_sources_message_provider_path" not in constraints
             assert "uq_chat_turn_sources_message_link" in constraints
 
-            legacy = (
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT kind, target_id, context_id, label, ref FROM chat_turn_sources "
-                            "WHERE id = 'source-legacy'"
-                        )
+            legacy_row = (
+                await conn.execute(
+                    text(
+                        "SELECT kind, target_id, context_id, label, ref FROM chat_turn_sources "
+                        "WHERE id = 'source-legacy'"
                     )
                 )
-                .one()
-                .tuple()
-            )
-            assert legacy == (None, None, None, None, None)
+            ).one()
+            assert tuple(legacy_row) == (None, None, None, None, None)
 
         # The widened constraint lets an album and a playlist, both with the empty path, coexist.
         async with async_engine.begin() as conn:
@@ -362,6 +355,8 @@ async def test_migration_adds_link_columns_to_an_existing_table_and_widens_the_u
                     )
                 )
     finally:
+        # Leave the shared dev database usable: restore the table with the current schema, since this
+        # test dropped and recreated it.
         async with async_engine.begin() as conn:
-            await conn.execute(text("DROP TABLE IF EXISTS chat_turn_sources"))
+            await conn.run_sync(Base.metadata.create_all)
         await async_engine.dispose()
