@@ -32,8 +32,9 @@ void main() {
   Future<void> pumpQueue(WidgetTester tester) async {
     // QueueView lives inside a Scaffold-hosted bottom sheet in the app;
     // the Scaffold provides the Material ancestor the rows need.
-    await tester
-        .pumpWidget(const GetMaterialApp(home: Scaffold(body: QueueView())));
+    await tester.pumpWidget(
+      const GetMaterialApp(home: Scaffold(body: QueueView())),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -67,8 +68,7 @@ void main() {
     expect(find.byTooltip('Save as playlist'), findsNothing);
   });
 
-  testWidgets(
-      'a non-empty queue shows the save button and opens the '
+  testWidgets('a non-empty queue shows the save button and opens the '
       'add-to-playlist sheet', (tester) async {
     final fake = client();
     player.fill(['q/b.mp3', 'q/a.mp3']);
@@ -89,16 +89,16 @@ void main() {
     expect(fake.paramsOf('createPlaylist'), isEmpty);
     expect(fake.paramsOf('updatePlaylist'), isEmpty);
     expect(player.playCalls, 0);
-    expect(player.queueItems.map((e) => e.extras!['path']),
-        ['q/b.mp3', 'q/a.mp3']);
+    expect(player.queueItems.map((e) => e.extras!['path']), [
+      'q/b.mp3',
+      'q/a.mp3',
+    ]);
   });
 
-  testWidgets('the saved ids follow the queue order, not the original one',
-      (tester) async {
-    final fake = client(songsByPath: {
-      'q/a.mp3': 's-a',
-      'q/b.mp3': 's-b',
-    });
+  testWidgets('the saved ids follow the queue order, not the original one', (
+    tester,
+  ) async {
+    final fake = client(songsByPath: {'q/a.mp3': 's-a', 'q/b.mp3': 's-b'});
     // Not the order the queue was started in: b, a, then b again.
     player.fill(['q/b.mp3', 'q/a.mp3', 'q/b.mp3']);
     await pumpQueue(tester);
@@ -127,9 +127,9 @@ void main() {
 
 /// Wraps [payload] into the envelope contents `SubsonicClient.call` returns.
 Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
-      'status': 'ok',
-      ...payload,
-    };
+  'status': 'ok',
+  ...payload,
+};
 
 /// Stands in for [AudioPlayerController]: [fill] sets the queue rows, the
 /// playback commands are counted and otherwise inert.
@@ -185,19 +185,18 @@ class _FakeFileService implements FileService {
 ///
 /// [songsByPath] answers `getSongsByPath` and records the requested paths.
 class _FakeSubsonicClient extends SubsonicClient {
-  _FakeSubsonicClient(
-    this._responder, {
-    this.songsByPath = const {},
-  }) : super(
-          _FakeSettingsController('http://server.example.com'),
-          _FakeLoginController(),
-          dio: Dio(),
-        );
+  _FakeSubsonicClient(this._responder, {this.songsByPath = const {}})
+    : super(
+        _FakeSettingsController('http://server.example.com'),
+        _FakeLoginController(),
+        dio: Dio(),
+      );
 
   final Map<String, dynamic> Function(
     String method,
     Map<String, dynamic>? params,
-  ) _responder;
+  )
+  _responder;
 
   /// The path → id map `getSongsByPath` answers with.
   final Map<String, String> songsByPath;
@@ -210,9 +209,9 @@ class _FakeSubsonicClient extends SubsonicClient {
 
   /// The params of the calls to [method], in order.
   List<Map<String, dynamic>?> paramsOf(String method) => [
-        for (final (m, p) in calls)
-          if (m == method) p,
-      ];
+    for (final (m, p) in calls)
+      if (m == method) p,
+  ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -285,8 +284,7 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) =>
-      false;
+  }) => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

@@ -90,8 +90,10 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
       _error = null;
     });
     try {
-      final result =
-          await _client.call('getArtist', params: {'id': widget.artistId});
+      final result = await _client.call(
+        'getArtist',
+        params: {'id': widget.artistId},
+      );
       final envelope = SubsonicEnvelope.fromJson(result);
       if (!mounted) return;
       setState(() => _artist = envelope.artist);
@@ -139,7 +141,8 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
           IconButton(
             icon: const Icon(Icons.play_arrow),
             tooltip: 'Play all',
-            onPressed: widget.onPlayAll == null ||
+            onPressed:
+                widget.onPlayAll == null ||
                     artist == null ||
                     artist.albums.isEmpty
                 ? null
@@ -191,33 +194,32 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
             onPressed: !canPlay || widget.onPlay == null
                 ? null
                 : () =>
-                    _withSongs([album], (songs) => widget.onPlay!(songs, 0)),
+                      _withSongs([album], (songs) => widget.onPlay!(songs, 0)),
           ),
           IconButton(
             icon: const Icon(Icons.queue),
             tooltip: 'Play next',
             onPressed: !canPlay || widget.onPlayNext == null
                 ? null
-                : () => _withSongs(
-                      [album],
-                      (songs) => widget.onPlayNext!(songs.first),
-                    ),
+                : () => _withSongs([
+                    album,
+                  ], (songs) => widget.onPlayNext!(songs.first)),
           ),
         ],
       ),
       onTap: album.id == null
           ? null
           : () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => AlbumDetailView(
-                    albumId: album.id!,
-                    client: _client,
-                    onPlayAll: widget.onPlayAll,
-                    onPlay: widget.onPlay,
-                    onPlayNext: widget.onPlayNext,
-                  ),
+              MaterialPageRoute<void>(
+                builder: (_) => AlbumDetailView(
+                  albumId: album.id!,
+                  client: _client,
+                  onPlayAll: widget.onPlayAll,
+                  onPlay: widget.onPlay,
+                  onPlayNext: widget.onPlayNext,
                 ),
               ),
+            ),
     );
   }
 }
@@ -303,8 +305,10 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
       _notFound = false;
     });
     try {
-      final result =
-          await _client.call('getAlbum', params: {'id': widget.albumId});
+      final result = await _client.call(
+        'getAlbum',
+        params: {'id': widget.albumId},
+      );
       final envelope = SubsonicEnvelope.fromJson(result);
       final album = envelope.album;
       if (!mounted) return;
@@ -337,8 +341,9 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_trackScroll.hasClients) return;
       final songs = _album?.songs ?? const <TrackChild>[];
-      final index =
-          songs.indexWhere((track) => track.id == widget.highlightTrackId);
+      final index = songs.indexWhere(
+        (track) => track.id == widget.highlightTrackId,
+      );
       if (index < 0) return;
       _trackScroll.jumpTo(
         (index * 80.0 - 100).clamp(0.0, _trackScroll.position.maxScrollExtent),
@@ -395,8 +400,8 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
             tooltip: 'Play all',
             onPressed:
                 widget.onPlayAll == null || album == null || album.songs.isEmpty
-                    ? null
-                    : () => widget.onPlayAll!(album.songs),
+                ? null
+                : () => widget.onPlayAll!(album.songs),
           ),
           IconButton(
             icon: const Icon(Icons.playlist_add),
@@ -404,10 +409,10 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
             onPressed: album?.id == null
                 ? null
                 : () => showAddToPlaylistSheet(
-                      context,
-                      client: _client,
-                      albumId: album!.id,
-                    ),
+                    context,
+                    client: _client,
+                    albumId: album!.id,
+                  ),
           ),
           IconButton(
             icon: Icon(_starred ? Icons.star : Icons.star_border),
@@ -496,10 +501,10 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
             onPressed: track.id == null
                 ? null
                 : () => showAddToPlaylistSheet(
-                      context,
-                      client: _client,
-                      songId: track.id,
-                    ),
+                    context,
+                    client: _client,
+                    songId: track.id,
+                  ),
           ),
           IconButton(
             icon: const Icon(Icons.queue_music),
@@ -580,8 +585,10 @@ class _FolderDetailViewState extends State<FolderDetailView> {
       _error = null;
     });
     try {
-      final result =
-          await _client.call('getMusicDirectory', params: {'id': id});
+      final result = await _client.call(
+        'getMusicDirectory',
+        params: {'id': id},
+      );
       final envelope = SubsonicEnvelope.fromJson(result);
       if (!mounted) return;
       setState(() {
@@ -695,10 +702,10 @@ class _FolderDetailViewState extends State<FolderDetailView> {
             onPressed: track.id == null
                 ? null
                 : () => showAddToPlaylistSheet(
-                      context,
-                      client: _client,
-                      songId: track.id,
-                    ),
+                    context,
+                    client: _client,
+                    songId: track.id,
+                  ),
           ),
           IconButton(
             icon: const Icon(Icons.queue_music),
@@ -734,8 +741,10 @@ class _TrackStarButtonState extends State<_TrackStarButton> {
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await widget.client
-          .call(_starred ? 'unstar' : 'star', params: {'id': id});
+      await widget.client.call(
+        _starred ? 'unstar' : 'star',
+        params: {'id': id},
+      );
       if (!mounted) return;
       setState(() {
         _starred = !_starred;
@@ -908,10 +917,10 @@ class SubsonicErrorBody extends StatelessWidget {
 /// Human-readable description of a failed Subsonic call: the server's error
 /// message for [SubsonicException], the plain `toString` for anything else.
 String describeSubsonicError(Object error) => switch (error) {
-      final SubsonicException e when e.message.isNotEmpty => e.message,
-      final SubsonicException e => 'Subsonic error ${e.code}',
-      _ => '$error',
-    };
+  final SubsonicException e when e.message.isNotEmpty => e.message,
+  final SubsonicException e => 'Subsonic error ${e.code}',
+  _ => '$error',
+};
 
 /// Formats [seconds] as `m:ss` (or `h:mm:ss` beyond an hour) for track and
 /// album durations.

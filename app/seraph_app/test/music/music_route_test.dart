@@ -96,37 +96,43 @@ void main() {
     testWidgets('the $library Music page offers the main menu to leave it', (
       tester,
     ) async {
-      Get.put<SubsonicClient>(_FakeSubsonicClient(
-        responder: library == 'empty'
-            ? null
-            : (method, params) => method == 'getMusicFolders'
-                ? {
-                    'status': 'ok',
-                    'musicFolders': {
-                      'musicFolder': [
-                        {'id': 1, 'name': 'Music'},
-                      ],
-                    },
-                  }
-                : {'status': 'ok'},
-      ));
-      await tester.pumpWidget(GetMaterialApp(
-        home: const SizedBox.shrink(),
-        getPages: [
-          ...musicPages(),
-          GetPage(
-            name: GalleryView.routeName,
-            page: () => const Text('gallery page'),
-          ),
-        ],
-      ));
+      Get.put<SubsonicClient>(
+        _FakeSubsonicClient(
+          responder: library == 'empty'
+              ? null
+              : (method, params) => method == 'getMusicFolders'
+                    ? {
+                        'status': 'ok',
+                        'musicFolders': {
+                          'musicFolder': [
+                            {'id': 1, 'name': 'Music'},
+                          ],
+                        },
+                      }
+                    : {'status': 'ok'},
+        ),
+      );
+      await tester.pumpWidget(
+        GetMaterialApp(
+          home: const SizedBox.shrink(),
+          getPages: [
+            ...musicPages(),
+            GetPage(
+              name: GalleryView.routeName,
+              page: () => const Text('gallery page'),
+            ),
+          ],
+        ),
+      );
       Get.toNamed<void>(kMusicViewRouteName);
       await tester.pumpAndSettle();
 
       final menu = find.byType(DropdownButton<String>);
       expect(menu, findsOneWidget);
-      expect(tester.widget<DropdownButton<String>>(menu).value,
-          kMusicViewRouteName);
+      expect(
+        tester.widget<DropdownButton<String>>(menu).value,
+        kMusicViewRouteName,
+      );
 
       await tester.tap(menu);
       await tester.pumpAndSettle();
@@ -141,35 +147,39 @@ void main() {
   testWidgets('the mini player stays on the Music page and its sub-pages', (
     tester,
   ) async {
-    Get.put<SubsonicClient>(_FakeSubsonicClient(responder: (method, params) {
-      switch (method) {
-        case 'getMusicFolders':
-          return {
-            'status': 'ok',
-            'musicFolders': {
-              'musicFolder': [
-                {'id': 1, 'name': 'Music'},
-              ],
-            },
-          };
-        case 'getAlbumList2':
-          return {
-            'status': 'ok',
-            'albumList2': {
-              'album': [
-                {'id': 'al-1', 'name': 'Greatest'},
-              ],
-            },
-          };
-        case 'getAlbum':
-          return {
-            'status': 'ok',
-            'album': {'id': 'al-1', 'name': 'Greatest', 'song': []},
-          };
-        default:
-          return {'status': 'ok'};
-      }
-    }));
+    Get.put<SubsonicClient>(
+      _FakeSubsonicClient(
+        responder: (method, params) {
+          switch (method) {
+            case 'getMusicFolders':
+              return {
+                'status': 'ok',
+                'musicFolders': {
+                  'musicFolder': [
+                    {'id': 1, 'name': 'Music'},
+                  ],
+                },
+              };
+            case 'getAlbumList2':
+              return {
+                'status': 'ok',
+                'albumList2': {
+                  'album': [
+                    {'id': 'al-1', 'name': 'Greatest'},
+                  ],
+                },
+              };
+            case 'getAlbum':
+              return {
+                'status': 'ok',
+                'album': {'id': 'al-1', 'name': 'Greatest', 'song': []},
+              };
+            default:
+              return {'status': 'ok'};
+          }
+        },
+      ),
+    );
     player.open(true);
     await tester.pumpWidget(
       GetMaterialApp(home: const SizedBox.shrink(), getPages: musicPages()),
@@ -198,41 +208,43 @@ void main() {
   testWidgets('playing from the real /music route queues Space paths', (
     tester,
   ) async {
-    final playing = _FakeSubsonicClient(responder: (method, params) {
-      switch (method) {
-        case 'getMusicFolders':
-          return {
-            'status': 'ok',
-            'musicFolders': {
-              'musicFolder': [
-                {'id': 1, 'name': 'Music'},
-              ],
-            },
-          };
-        case 'getAlbumList2':
-          return {
-            'status': 'ok',
-            'albumList2': {
-              'album': [
-                {'id': 'al-1', 'name': 'Greatest'},
-              ],
-            },
-          };
-        case 'getAlbum':
-          return {
-            'status': 'ok',
-            'album': {
-              'id': 'al-1',
-              'name': 'Greatest',
-              'song': [
-                {'id': 't1', 'title': 'First', 'path': 'spc-1/a/first.flac'},
-              ],
-            },
-          };
-        default:
-          return {'status': 'ok'};
-      }
-    });
+    final playing = _FakeSubsonicClient(
+      responder: (method, params) {
+        switch (method) {
+          case 'getMusicFolders':
+            return {
+              'status': 'ok',
+              'musicFolders': {
+                'musicFolder': [
+                  {'id': 1, 'name': 'Music'},
+                ],
+              },
+            };
+          case 'getAlbumList2':
+            return {
+              'status': 'ok',
+              'albumList2': {
+                'album': [
+                  {'id': 'al-1', 'name': 'Greatest'},
+                ],
+              },
+            };
+          case 'getAlbum':
+            return {
+              'status': 'ok',
+              'album': {
+                'id': 'al-1',
+                'name': 'Greatest',
+                'song': [
+                  {'id': 't1', 'title': 'First', 'path': 'spc-1/a/first.flac'},
+                ],
+              },
+            };
+          default:
+            return {'status': 'ok'};
+        }
+      },
+    );
     Get.put<SubsonicClient>(playing);
     await tester.pumpWidget(
       GetMaterialApp(home: const SizedBox.shrink(), getPages: musicPages()),
@@ -254,12 +266,7 @@ void main() {
 // --- helpers ------------------------------------------------------------------
 
 Widget _wrapApp(Widget child) {
-  return GetMaterialApp(
-    home: child,
-    getPages: [
-      ...musicPages(),
-    ],
-  );
+  return GetMaterialApp(home: child, getPages: [...musicPages()]);
 }
 
 class _AppBarHost extends StatelessWidget {
@@ -279,21 +286,24 @@ class _AppBarHost extends StatelessWidget {
 /// envelope so the page settles into its empty-library state.
 class _FakeSubsonicClient extends SubsonicClient {
   _FakeSubsonicClient({this.responder})
-      : super(
-          _FakeSettingsController('http://server.example.com'),
-          _FakeLoginController(),
-          dio: Dio(),
-        );
+    : super(
+        _FakeSettingsController('http://server.example.com'),
+        _FakeLoginController(),
+        dio: Dio(),
+      );
 
   final Map<String, dynamic> Function(
-      String method, Map<String, dynamic>? params)? responder;
+    String method,
+    Map<String, dynamic>? params,
+  )?
+  responder;
 
   final List<String> calls = [];
 
   List<String> callsOf(String method) => [
-        for (final call in calls)
-          if (call == method) call,
-      ];
+    for (final call in calls)
+      if (call == method) call,
+  ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -360,8 +370,7 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) =>
-      false;
+  }) => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

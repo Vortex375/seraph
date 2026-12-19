@@ -137,8 +137,10 @@ class _MusicViewState extends State<MusicView> {
   Future<void> _playAlbum(Album album) async {
     if (album.id == null) return;
     try {
-      final result =
-          await widget.client.call('getAlbum', params: {'id': album.id});
+      final result = await widget.client.call(
+        'getAlbum',
+        params: {'id': album.id},
+      );
       if (!mounted) return;
       _playAll(SubsonicEnvelope.fromJson(result).album?.songs ?? const []);
     } on Exception {
@@ -147,12 +149,12 @@ class _MusicViewState extends State<MusicView> {
   }
 
   MusicActions get _actions => MusicActions(
-        client: widget.client,
-        playAll: _playAll,
-        play: _play,
-        playNext: _playback.playNext,
-        playAlbum: _playAlbum,
-      );
+    client: widget.client,
+    playAll: _playAll,
+    play: _play,
+    playNext: _playback.playNext,
+    playAlbum: _playAlbum,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -369,8 +371,10 @@ class MusicActions {
       playAlbum: (album) async {
         if (album.id == null) return;
         try {
-          final result =
-              await client.call('getAlbum', params: {'id': album.id});
+          final result = await client.call(
+            'getAlbum',
+            params: {'id': album.id},
+          );
           playback.playAll(
             SubsonicEnvelope.fromJson(result).album?.songs ?? const [],
           );
@@ -422,8 +426,9 @@ void _openAlbum(BuildContext context, MusicActions actions, String albumId) {
 /// tab: cover art, name, artist/year subtitle, a play button, and a tap that
 /// opens the album.
 Widget _albumTile(BuildContext context, MusicActions actions, Album album) {
-  final artistName =
-      album.artist.isNotEmpty ? album.artist : album.displayArtist;
+  final artistName = album.artist.isNotEmpty
+      ? album.artist
+      : album.displayArtist;
   final subtitle = [
     if (artistName.isNotEmpty) artistName,
     if (album.year != null) '${album.year}',
@@ -441,8 +446,9 @@ Widget _albumTile(BuildContext context, MusicActions actions, Album album) {
       icon: const Icon(Icons.play_arrow),
       onPressed: () => actions.playAlbum(album),
     ),
-    onTap:
-        album.id == null ? null : () => _openAlbum(context, actions, album.id!),
+    onTap: album.id == null
+        ? null
+        : () => _openAlbum(context, actions, album.id!),
   );
 }
 
@@ -476,11 +482,14 @@ class _StarredTab extends StatelessWidget {
   Future<_StarredData> _load() async {
     final results = await Future.wait([
       actions.client.call('getStarred2'),
-      actions.client
-          .call('getAlbumList2', params: {'type': 'recent', 'size': 20}),
+      actions.client.call(
+        'getAlbumList2',
+        params: {'type': 'recent', 'size': 20},
+      ),
     ]);
     return _StarredData(
-      starred: SubsonicEnvelope.fromJson(results[0]).starredTwo ??
+      starred:
+          SubsonicEnvelope.fromJson(results[0]).starredTwo ??
           const SearchResultThree(),
       recent: SubsonicEnvelope.fromJson(results[1]).albumsTwo,
     );
@@ -606,12 +615,15 @@ class _PagedAlbumListState extends State<_PagedAlbumList>
       _error = null;
     });
     try {
-      final result = await widget.actions.client.call('getAlbumList2', params: {
-        'type': widget.type,
-        'size': _pageSize,
-        'offset': _albums.length,
-        ...widget.extra,
-      });
+      final result = await widget.actions.client.call(
+        'getAlbumList2',
+        params: {
+          'type': widget.type,
+          'size': _pageSize,
+          'offset': _albums.length,
+          ...widget.extra,
+        },
+      );
       final page = SubsonicEnvelope.fromJson(result).albumsTwo;
       if (!mounted) return;
       setState(() {
@@ -666,17 +678,15 @@ class _PagedAlbumListState extends State<_PagedAlbumList>
                   );
           }
           final album = _albums[index];
-          final showYear = widget.type == 'byYear' &&
+          final showYear =
+              widget.type == 'byYear' &&
               album.year != null &&
               (index == 0 || _albums[index - 1].year != album.year);
           final tile = _albumTile(context, actions, album);
           if (!showYear) return tile;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _SearchSection('${album.year}'),
-              tile,
-            ],
+            children: [_SearchSection('${album.year}'), tile],
           );
         },
       ),
@@ -817,12 +827,15 @@ class _SearchResultsState extends State<_SearchResults> {
   }
 
   Future<SearchResultThree> _load() async {
-    final result = await widget.actions.client.call('search3', params: {
-      'query': widget.query,
-      'artistCount': 20,
-      'albumCount': 20,
-      'songCount': 20,
-    });
+    final result = await widget.actions.client.call(
+      'search3',
+      params: {
+        'query': widget.query,
+        'artistCount': 20,
+        'albumCount': 20,
+        'songCount': 20,
+      },
+    );
     return SubsonicEnvelope.fromJson(result).searchResultThree ??
         const SearchResultThree();
   }

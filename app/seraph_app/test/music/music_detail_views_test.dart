@@ -23,9 +23,9 @@ const _pngBase64 =
 
 /// Wraps [payload] into the envelope contents `SubsonicClient.call` returns.
 Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
-      'status': 'ok',
-      ...payload,
-    };
+  'status': 'ok',
+  ...payload,
+};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -268,29 +268,28 @@ void main() {
 
   group('starred state from the server', () {
     _FakeSubsonicClient starredClient() => _FakeSubsonicClient((method, p) {
-          if (method != 'getAlbum') return _ok({});
-          return _ok({
-            'album': {
-              'id': 'al-1',
-              'name': 'Greatest',
-              'starred': '2024-01-02T03:04:05Z',
-              'song': [
-                {
-                  'id': 't1',
-                  'title': 'First',
-                  'starred': '2024-01-02T03:04:05Z',
-                },
-                {'id': 't2', 'title': 'Second'},
-              ],
-            },
-          });
-        });
+      if (method != 'getAlbum') return _ok({});
+      return _ok({
+        'album': {
+          'id': 'al-1',
+          'name': 'Greatest',
+          'starred': '2024-01-02T03:04:05Z',
+          'song': [
+            {'id': 't1', 'title': 'First', 'starred': '2024-01-02T03:04:05Z'},
+            {'id': 't2', 'title': 'Second'},
+          ],
+        },
+      });
+    });
 
-    testWidgets('an already starred album opens starred and can be unstarred',
-        (tester) async {
+    testWidgets('an already starred album opens starred and can be unstarred', (
+      tester,
+    ) async {
       final client = starredClient();
       await tester.pumpWidget(
-        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+        MaterialApp(
+          home: AlbumDetailView(albumId: 'al-1', client: client),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -303,7 +302,9 @@ void main() {
     testWidgets('tracks can be starred and unstarred by id', (tester) async {
       final client = starredClient();
       await tester.pumpWidget(
-        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+        MaterialApp(
+          home: AlbumDetailView(albumId: 'al-1', client: client),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -321,9 +322,7 @@ void main() {
   });
 
   group('Add to playlist', () {
-    testWidgets('the album page adds every song of the album', (
-      tester,
-    ) async {
+    testWidgets('the album page adds every song of the album', (tester) async {
       final client = _addToListClient();
 
       await tester.pumpWidget(
@@ -372,10 +371,12 @@ void main() {
         of: find.text('Second'),
         matching: find.byType(ListTile),
       );
-      await tester.tap(find.descendant(
-        of: secondRow,
-        matching: find.byTooltip('Add to playlist'),
-      ));
+      await tester.tap(
+        find.descendant(
+          of: secondRow,
+          matching: find.byTooltip('Add to playlist'),
+        ),
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Morning Mix'));
@@ -405,10 +406,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.descendant(
-        of: find.byType(AppBar),
-        matching: find.byTooltip('Add to playlist'),
-      ));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byTooltip('Add to playlist'),
+        ),
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('New playlist\u2026'));
@@ -555,30 +558,28 @@ void main() {
 // --- fixtures ---------------------------------------------------------------
 
 _FakeSubsonicClient _artistClient() => _FakeSubsonicClient((method, params) {
-      expect(method, 'getArtist');
-      return _ok({
-        'artist': {
-          'id': 'ar-1',
-          'name': 'Ada Lovelace',
-          'album': [
-            {
-              'id': 'al-1',
-              'name': 'Album One',
-              'song': [
-                {'id': 't1', 'title': 'Song A'},
-                {'id': 't2', 'title': 'Song B'},
-              ],
-            },
+  expect(method, 'getArtist');
+  return _ok({
+    'artist': {
+      'id': 'ar-1',
+      'name': 'Ada Lovelace',
+      'album': [
+        {
+          'id': 'al-1',
+          'name': 'Album One',
+          'song': [
+            {'id': 't1', 'title': 'Song A'},
+            {'id': 't2', 'title': 'Song B'},
           ],
         },
-      });
-    });
+      ],
+    },
+  });
+});
 
 /// The album-level star icon (the app bar one), not a track row's.
-Finder _albumStar(IconData icon) => find.descendant(
-      of: find.byType(AppBar),
-      matching: find.byIcon(icon),
-    );
+Finder _albumStar(IconData icon) =>
+    find.descendant(of: find.byType(AppBar), matching: find.byIcon(icon));
 
 _FakeSubsonicClient _albumClient({Dio? dio}) =>
     _FakeSubsonicClient((method, params) {
@@ -612,60 +613,60 @@ _FakeSubsonicClient _albumClient({Dio? dio}) =>
     }, dio: dio);
 
 _FakeSubsonicClient _folderClient() => _FakeSubsonicClient((method, params) {
-      expect(method, 'getMusicDirectory');
-      switch (params?['id']) {
-        case 'root':
-          return _ok({
-            'directory': {
-              'id': 'root',
-              'name': 'Music',
-              'child': [
-                {'id': 'sub', 'title': 'Subfolder', 'isDir': true},
-                {'id': 'a1', 'title': 'Alpha', 'duration': 60},
-              ],
-            },
-          });
-        case 'sub':
-          return _ok({
-            'directory': {
-              'id': 'sub',
-              'name': 'Subfolder',
-              'child': [
-                {'id': 's1', 'title': 'Slow Song', 'duration': 90},
-              ],
-            },
-          });
-        default:
-          return _ok({
-            'directory': {'id': '${params?['id']}', 'name': ''},
-          });
-      }
-    });
+  expect(method, 'getMusicDirectory');
+  switch (params?['id']) {
+    case 'root':
+      return _ok({
+        'directory': {
+          'id': 'root',
+          'name': 'Music',
+          'child': [
+            {'id': 'sub', 'title': 'Subfolder', 'isDir': true},
+            {'id': 'a1', 'title': 'Alpha', 'duration': 60},
+          ],
+        },
+      });
+    case 'sub':
+      return _ok({
+        'directory': {
+          'id': 'sub',
+          'name': 'Subfolder',
+          'child': [
+            {'id': 's1', 'title': 'Slow Song', 'duration': 90},
+          ],
+        },
+      });
+    default:
+      return _ok({
+        'directory': {'id': '${params?['id']}', 'name': ''},
+      });
+  }
+});
 
 // --- fixtures (playlist) ------------------------------------------------------
 
 /// An album client that also answers the playlist calls of the
 /// Add-to-playlist sheet and flow.
 _FakeSubsonicClient _addToListClient() => _FakeSubsonicClient((method, params) {
-      switch (method) {
-        case 'getPlaylists':
-          return _ok({
-            'playlists': {
-              'playlist': [
-                {'id': 'pl-1', 'name': 'Morning Mix', 'songCount': 5},
-              ],
-            },
-          });
-        case 'createPlaylist':
-          return _ok({
-            'playlist': {'id': 'pl-new', 'name': '${params?['name']}'},
-          });
-        case 'updatePlaylist':
-          return _ok({});
-        default:
-          return _albumResponder(method, params);
-      }
-    });
+  switch (method) {
+    case 'getPlaylists':
+      return _ok({
+        'playlists': {
+          'playlist': [
+            {'id': 'pl-1', 'name': 'Morning Mix', 'songCount': 5},
+          ],
+        },
+      });
+    case 'createPlaylist':
+      return _ok({
+        'playlist': {'id': 'pl-new', 'name': '${params?['name']}'},
+      });
+    case 'updatePlaylist':
+      return _ok({});
+    default:
+      return _albumResponder(method, params);
+  }
+});
 
 Map<String, dynamic> _albumResponder(
   String method,
@@ -697,16 +698,17 @@ Map<String, dynamic> _albumResponder(
 /// `dio` still works for real requests (cover art), via an injected adapter.
 class _FakeSubsonicClient extends SubsonicClient {
   _FakeSubsonicClient(this._responder, {Dio? dio})
-      : super(
-          _FakeSettingsController('http://server.example.com'),
-          _FakeLoginController(),
-          dio: dio ?? Dio(),
-        );
+    : super(
+        _FakeSettingsController('http://server.example.com'),
+        _FakeLoginController(),
+        dio: dio ?? Dio(),
+      );
 
   final Map<String, dynamic> Function(
     String method,
     Map<String, dynamic>? params,
-  ) _responder;
+  )
+  _responder;
 
   /// Every `call` method name, in order.
   final List<String> calls = [];
@@ -716,9 +718,9 @@ class _FakeSubsonicClient extends SubsonicClient {
 
   /// The ids (or whatever param) seen for one method, in order.
   List<Object?> callsOf(String method) => [
-        for (var i = 0; i < calls.length; i++)
-          if (calls[i] == method) callParams[i]?['id'],
-      ];
+    for (var i = 0; i < calls.length; i++)
+      if (calls[i] == method) callParams[i]?['id'],
+  ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -809,8 +811,7 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) =>
-      false;
+  }) => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

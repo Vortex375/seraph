@@ -68,9 +68,9 @@ void main() {
     dir = Directory.systemTemp.createTempSync('seraph_history_view_test');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (call) async => dir.path,
-    );
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (call) async => dir.path,
+        );
     Get.put<FileService>(_FakeFileService());
     Get.put<ShareController>(FakeShareController());
     player = _RecordingAudioPlayerController();
@@ -119,8 +119,9 @@ void main() {
   /// Lets a tap's save-to-disk chain (real file IO) run to completion.
   Future<void> settleSaved(WidgetTester tester) async {
     await tester.pumpAndSettle();
-    await tester
-        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -131,59 +132,67 @@ void main() {
   }
 
   testWidgets(
-      'tapping a track of an archived entry plays it from 0:00 and promotes it',
-      (tester) async {
-    final handler = await seed(tester);
+    'tapping a track of an archived entry plays it from 0:00 and promotes it',
+    (tester) async {
+      final handler = await seed(tester);
 
-    await pumpView(tester, handler);
-    await expand(tester, '3 tracks'); // the archived x entry
+      await pumpView(tester, handler);
+      await expand(tester, '3 tracks'); // the archived x entry
 
-    await tester.tap(find.text('x2.mp3')); // track index 1
-    await settleSaved(tester);
+      await tester.tap(find.text('x2.mp3')); // track index 1
+      await settleSaved(tester);
 
-    // The promoted entry is current, reset to the tapped track at position 0.
-    final current = handler.history.value.current!;
-    expect(current.paths, ['x/x1.mp3', 'x/x2.mp3', 'x/x3.mp3']);
-    expect(current.index, 1);
-    expect(current.positionMs, 0);
-    // Promoted like Play does: the archive holds the displaced entries once,
-    // with no duplicate of x.
-    expect(handler.history.value.archive.map((e) => e.paths), [
-      ['y/y1.mp3', 'y/y2.mp3'],
-      ['w/w1.mp3'],
-    ]);
-    // The whole playlist became the queue, in its stored order.
-    expect(handler.queue.value.map((e) => e.extras!['path']),
-        ['x/x1.mp3', 'x/x2.mp3', 'x/x3.mp3']);
-  });
+      // The promoted entry is current, reset to the tapped track at position 0.
+      final current = handler.history.value.current!;
+      expect(current.paths, ['x/x1.mp3', 'x/x2.mp3', 'x/x3.mp3']);
+      expect(current.index, 1);
+      expect(current.positionMs, 0);
+      // Promoted like Play does: the archive holds the displaced entries once,
+      // with no duplicate of x.
+      expect(handler.history.value.archive.map((e) => e.paths), [
+        ['y/y1.mp3', 'y/y2.mp3'],
+        ['w/w1.mp3'],
+      ]);
+      // The whole playlist became the queue, in its stored order.
+      expect(handler.queue.value.map((e) => e.extras!['path']), [
+        'x/x1.mp3',
+        'x/x2.mp3',
+        'x/x3.mp3',
+      ]);
+    },
+  );
 
   testWidgets(
-      'tapping a track of the current entry re-arms it without a new entry',
-      (tester) async {
-    final handler = await seed(tester);
+    'tapping a track of the current entry re-arms it without a new entry',
+    (tester) async {
+      final handler = await seed(tester);
 
-    await pumpView(tester, handler);
-    await expand(tester, '2 tracks'); // the current y entry
+      await pumpView(tester, handler);
+      await expand(tester, '2 tracks'); // the current y entry
 
-    await tester.tap(find.text('y1.mp3')); // track index 0
-    await settleSaved(tester);
+      await tester.tap(find.text('y1.mp3')); // track index 0
+      await settleSaved(tester);
 
-    final state = handler.history.value;
-    expect(state.current!.paths, ['y/y1.mp3', 'y/y2.mp3']);
-    expect(state.current!.index, 0);
-    expect(state.current!.positionMs, 0);
-    // No new entry was created and nothing moved: same archive, still 2+1
-    // entries in total.
-    expect(state.archive.map((e) => e.paths), [
-      ['w/w1.mp3'],
-      ['x/x1.mp3', 'x/x2.mp3', 'x/x3.mp3'],
-    ]);
-    expect(handler.queue.value.map((e) => e.extras!['path']),
-        ['y/y1.mp3', 'y/y2.mp3']);
-  });
+      final state = handler.history.value;
+      expect(state.current!.paths, ['y/y1.mp3', 'y/y2.mp3']);
+      expect(state.current!.index, 0);
+      expect(state.current!.positionMs, 0);
+      // No new entry was created and nothing moved: same archive, still 2+1
+      // entries in total.
+      expect(state.archive.map((e) => e.paths), [
+        ['w/w1.mp3'],
+        ['x/x1.mp3', 'x/x2.mp3', 'x/x3.mp3'],
+      ]);
+      expect(handler.queue.value.map((e) => e.extras!['path']), [
+        'y/y1.mp3',
+        'y/y2.mp3',
+      ]);
+    },
+  );
 
-  testWidgets('Play still restores the stored track and position',
-      (tester) async {
+  testWidgets('Play still restores the stored track and position', (
+    tester,
+  ) async {
     final handler = await seed(tester);
 
     await pumpView(tester, handler);
@@ -197,8 +206,11 @@ void main() {
     // The stored resume point survives Play untouched.
     expect(current.index, 2);
     expect(current.positionMs, 9000);
-    expect(handler.queue.value.map((e) => e.extras!['path']),
-        ['x/x1.mp3', 'x/x2.mp3', 'x/x3.mp3']);
+    expect(handler.queue.value.map((e) => e.extras!['path']), [
+      'x/x1.mp3',
+      'x/x2.mp3',
+      'x/x3.mp3',
+    ]);
     expect(handler.mediaItem.value?.extras!['path'], 'x/x3.mp3');
   });
 
@@ -215,8 +227,7 @@ void main() {
     expect(player.playCalls, 1);
   });
 
-  testWidgets(
-      'Save as playlist opens the sheet and saves the entry without '
+  testWidgets('Save as playlist opens the sheet and saves the entry without '
       'touching the history or the queue (FR-011)', (tester) async {
     final handler = await seed(tester);
     final client = _FakeSubsonicClient(
@@ -230,8 +241,9 @@ void main() {
 
     // The state FR-011 promises stays untouched.
     final stateBefore = handler.history.value;
-    final queueBefore =
-        handler.queue.value.map((e) => e.extras!['path']).toList();
+    final queueBefore = handler.queue.value
+        .map((e) => e.extras!['path'])
+        .toList();
 
     expect(find.text('Save as playlist'), findsOneWidget);
     await tester.tap(find.text('Save as playlist'));
@@ -257,14 +269,15 @@ void main() {
     expect(stateAfter.current!.paths, stateBefore.current!.paths);
     expect(stateAfter.current!.index, stateBefore.current!.index);
     expect(stateAfter.current!.positionMs, stateBefore.current!.positionMs);
-    expect(stateAfter.archive.map((e) => e.paths),
-        stateBefore.archive.map((e) => e.paths));
+    expect(
+      stateAfter.archive.map((e) => e.paths),
+      stateBefore.archive.map((e) => e.paths),
+    );
     expect(handler.queue.value.map((e) => e.extras!['path']), queueBefore);
     expect(player.playCalls, 0);
   });
 
-  testWidgets(
-      'Save as playlist prefills the new-playlist name with the '
+  testWidgets('Save as playlist prefills the new-playlist name with the '
       'entry label; cancelling creates nothing', (tester) async {
     final handler = await seed(tester);
     final client = _FakeSubsonicClient(
@@ -283,10 +296,7 @@ void main() {
 
     // Prefilled with the entry's label: folder name, track count, age.
     final field = tester.widget<TextField>(find.byType(TextField));
-    expect(
-      field.controller?.text,
-      matches(r'^y · 2 tracks · '),
-    );
+    expect(field.controller?.text, matches(r'^y · 2 tracks · '));
 
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
@@ -301,37 +311,36 @@ void main() {
 
 /// Wraps [payload] into the envelope contents `SubsonicClient.call` returns.
 Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
-      'status': 'ok',
-      ...payload,
-    };
+  'status': 'ok',
+  ...payload,
+};
 
 /// The one library playlist the fake server lists.
 Map<String, dynamic> _okOnePlaylist() => _ok({
-      'playlists': {
-        'playlist': [
-          {'id': 'pl-1', 'name': 'Road Trip', 'songCount': 0, 'duration': 0},
-        ],
-      },
-    });
+  'playlists': {
+    'playlist': [
+      {'id': 'pl-1', 'name': 'Road Trip', 'songCount': 0, 'duration': 0},
+    ],
+  },
+});
 
 /// A [SubsonicClient] whose `call` is answered by [responder] and recorded;
 /// the typed playlist methods run for real on top of the override.
 ///
 /// [songsByPath] answers `getSongsByPath` and records the requested paths.
 class _FakeSubsonicClient extends SubsonicClient {
-  _FakeSubsonicClient(
-    this._responder, {
-    this.songsByPath = const {},
-  }) : super(
-          _FakeSettingsController('http://server.example.com'),
-          _FakeLoginController(),
-          dio: Dio(),
-        );
+  _FakeSubsonicClient(this._responder, {this.songsByPath = const {}})
+    : super(
+        _FakeSettingsController('http://server.example.com'),
+        _FakeLoginController(),
+        dio: Dio(),
+      );
 
   final Map<String, dynamic> Function(
     String method,
     Map<String, dynamic>? params,
-  ) _responder;
+  )
+  _responder;
 
   /// The path → id map `getSongsByPath` answers with.
   final Map<String, String> songsByPath;
@@ -344,9 +353,9 @@ class _FakeSubsonicClient extends SubsonicClient {
 
   /// The params of the calls to [method], in order.
   List<Map<String, dynamic>?> paramsOf(String method) => [
-        for (final (m, p) in calls)
-          if (m == method) p,
-      ];
+    for (final (m, p) in calls)
+      if (m == method) p,
+  ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -418,8 +427,7 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) =>
-      false;
+  }) => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

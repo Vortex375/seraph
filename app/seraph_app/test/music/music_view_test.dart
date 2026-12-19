@@ -16,9 +16,9 @@ import 'fake_share_controller.dart';
 
 /// Wraps [payload] into the envelope contents `SubsonicClient.call` returns.
 Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
-      'status': 'ok',
-      ...payload,
-    };
+  'status': 'ok',
+  ...payload,
+};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -96,10 +96,7 @@ void main() {
 
       // The Starred tab is the initial one; it fetches starred + recent.
       expect(client.callsOf('getStarred2'), hasLength(1));
-      expect(
-        client.callParamsOf('getAlbumList2').single?['type'],
-        'recent',
-      );
+      expect(client.callParamsOf('getAlbumList2').single?['type'], 'recent');
 
       // Switching tabs issues the matching call and renders its list.
       await tester.tap(find.text('Artists'));
@@ -140,8 +137,9 @@ void main() {
   });
 
   group('MusicView search', () {
-    testWidgets('typing shows debounced search3 results while typing',
-        (tester) async {
+    testWidgets('typing shows debounced search3 results while typing', (
+      tester,
+    ) async {
       final client = _FakeSubsonicClient((method, params) {
         switch (method) {
           case 'getMusicFolders':
@@ -274,8 +272,9 @@ void main() {
       }
     }
 
-    testWidgets('is the default and lists starred and recently played items',
-        (tester) async {
+    testWidgets('is the default and lists starred and recently played items', (
+      tester,
+    ) async {
       final client = _FakeSubsonicClient(respond);
       await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
       await tester.pumpAndSettle();
@@ -293,8 +292,9 @@ void main() {
       expect(client.callsOf('getAlbum'), ['al-9']);
     });
 
-    testWidgets('shows the empty state when nothing is starred or played',
-        (tester) async {
+    testWidgets('shows the empty state when nothing is starred or played', (
+      tester,
+    ) async {
       final client = _FakeSubsonicClient((method, params) {
         if (method == 'getMusicFolders') {
           return _ok({
@@ -316,8 +316,9 @@ void main() {
   });
 
   group('MusicView search navigation', () {
-    testWidgets('artist and album results open their detail pages',
-        (tester) async {
+    testWidgets('artist and album results open their detail pages', (
+      tester,
+    ) async {
       final client = _FakeSubsonicClient((method, params) {
         switch (method) {
           case 'getMusicFolders':
@@ -374,74 +375,75 @@ void main() {
 
   group('MusicView playback', () {
     testWidgets(
-        'playing an album hands Space paths and the index to the player',
-        (tester) async {
-      final client = _FakeSubsonicClient((method, params) {
-        switch (method) {
-          case 'getMusicFolders':
-            return _ok({
-              'musicFolders': {
-                'musicFolder': [
-                  {'id': 1, 'name': 'Music'},
-                ],
-              },
-            });
-          case 'getAlbumList2':
-            return _ok({
-              'albumList2': {
-                'album': [
-                  {'id': 'al-1', 'name': 'Greatest', 'artist': 'Ada'},
-                ],
-              },
-            });
-          case 'getAlbum':
-            return _ok({
-              'album': {
-                'id': 'al-1',
-                'name': 'Greatest',
-                'song': [
-                  {
-                    'id': 't1',
-                    'title': 'First',
-                    'path': 'spc-1/music/first.flac'
-                  },
-                  {
-                    'id': 't2',
-                    'title': 'Second',
-                    'path': 'spc-1/music/second.flac'
-                  },
-                ],
-              },
-            });
-          default:
-            return _ok({});
-        }
-      });
-      Get.put<SubsonicClient>(client);
+      'playing an album hands Space paths and the index to the player',
+      (tester) async {
+        final client = _FakeSubsonicClient((method, params) {
+          switch (method) {
+            case 'getMusicFolders':
+              return _ok({
+                'musicFolders': {
+                  'musicFolder': [
+                    {'id': 1, 'name': 'Music'},
+                  ],
+                },
+              });
+            case 'getAlbumList2':
+              return _ok({
+                'albumList2': {
+                  'album': [
+                    {'id': 'al-1', 'name': 'Greatest', 'artist': 'Ada'},
+                  ],
+                },
+              });
+            case 'getAlbum':
+              return _ok({
+                'album': {
+                  'id': 'al-1',
+                  'name': 'Greatest',
+                  'song': [
+                    {
+                      'id': 't1',
+                      'title': 'First',
+                      'path': 'spc-1/music/first.flac',
+                    },
+                    {
+                      'id': 't2',
+                      'title': 'Second',
+                      'path': 'spc-1/music/second.flac',
+                    },
+                  ],
+                },
+              });
+            default:
+              return _ok({});
+          }
+        });
+        Get.put<SubsonicClient>(client);
 
-      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Albums'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Greatest'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Second'));
-      await tester.pump();
+        await tester.tap(find.text('Albums'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Greatest'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Second'));
+        await tester.pump();
 
-      const paths = ['spc-1/music/first.flac', 'spc-1/music/second.flac'];
-      expect(player.playlists, hasLength(1));
-      expect(player.playlists.single.$1, paths);
-      expect(player.playlists.single.$2, 1);
+        const paths = ['spc-1/music/first.flac', 'spc-1/music/second.flac'];
+        expect(player.playlists, hasLength(1));
+        expect(player.playlists.single.$1, paths);
+        expect(player.playlists.single.$2, 1);
 
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Play album'));
-      await tester.pump();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Play album'));
+        await tester.pump();
 
-      expect(player.playlists.last.$1, paths);
-      expect(player.playlists.last.$2, 0);
-    });
+        expect(player.playlists.last.$1, paths);
+        expect(player.playlists.last.$2, 0);
+      },
+    );
   });
 
   group('MusicView browsing', () {
@@ -512,8 +514,9 @@ void main() {
       expect(calls.last?['size'], 50);
     });
 
-    testWidgets('Years sends explicit bounds and groups albums by year',
-        (tester) async {
+    testWidgets('Years sends explicit bounds and groups albums by year', (
+      tester,
+    ) async {
       final client = _FakeSubsonicClient((method, params) {
         if (method == 'getAlbumList2' && params?['type'] == 'byYear') {
           return _ok({
@@ -543,8 +546,9 @@ void main() {
       expect(find.text('1999'), findsNWidgets(1 + 1));
     });
 
-    testWidgets('after a failed page only Retry reloads, not scrolling',
-        (tester) async {
+    testWidgets('after a failed page only Retry reloads, not scrolling', (
+      tester,
+    ) async {
       var failing = false;
       final client = _FakeSubsonicClient((method, params) {
         if (method == 'getAlbumList2' &&
@@ -608,14 +612,13 @@ void main() {
   });
 
   group('MusicView empty library', () {
-    testWidgets('prompts to add a Music Folder when there are none',
-        (tester) async {
-      final client = _FakeSubsonicClient(
-        (method, params) {
-          expect(method, 'getMusicFolders');
-          return _ok({}); // no musicFolder entries at all
-        },
-      );
+    testWidgets('prompts to add a Music Folder when there are none', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient((method, params) {
+        expect(method, 'getMusicFolders');
+        return _ok({}); // no musicFolder entries at all
+      });
 
       await tester.pumpWidget(
         MaterialApp(
@@ -646,14 +649,17 @@ void main() {
 /// mirrors the fake in `test/music/music_detail_views_test.dart`.
 class _FakeSubsonicClient extends SubsonicClient {
   _FakeSubsonicClient(this._responder, {Dio? dio})
-      : super(
-          _FakeSettingsController('http://server.example.com'),
-          _FakeLoginController(),
-          dio: dio ?? Dio(),
-        );
+    : super(
+        _FakeSettingsController('http://server.example.com'),
+        _FakeLoginController(),
+        dio: dio ?? Dio(),
+      );
 
   final Map<String, dynamic> Function(
-      String method, Map<String, dynamic>? params) _responder;
+    String method,
+    Map<String, dynamic>? params,
+  )
+  _responder;
 
   /// Every `call` method name, in order.
   final List<String> calls = [];
@@ -663,15 +669,15 @@ class _FakeSubsonicClient extends SubsonicClient {
 
   /// The ids (or whatever param) seen for one method, in order.
   List<Object?> callsOf(String method) => [
-        for (var i = 0; i < calls.length; i++)
-          if (calls[i] == method) callParams[i]?['id'],
-      ];
+    for (var i = 0; i < calls.length; i++)
+      if (calls[i] == method) callParams[i]?['id'],
+  ];
 
   /// The full params seen for one method, in order.
   List<Map<String, dynamic>?> callParamsOf(String method) => [
-        for (var i = 0; i < calls.length; i++)
-          if (calls[i] == method) callParams[i],
-      ];
+    for (var i = 0; i < calls.length; i++)
+      if (calls[i] == method) callParams[i],
+  ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -699,10 +705,7 @@ class _FakeSettingsController implements SettingsController {
 /// Fakes just enough of [LoginController] for the `AuthHeaders` extension to
 /// hand out a Bearer header, mirroring `test/music/subsonic_client_test.dart`.
 class _FakeLoginController extends GetxController implements LoginController {
-  _FakeLoginController()
-      : _currentUser = Rx<OidcUser?>(
-          _FakeUser('token-abc'),
-        );
+  _FakeLoginController() : _currentUser = Rx<OidcUser?>(_FakeUser('token-abc'));
 
   final Rx<OidcUser?> _currentUser;
   final Rx<bool> _isInitialized = true.obs;
@@ -741,8 +744,7 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) =>
-      false;
+  }) => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
