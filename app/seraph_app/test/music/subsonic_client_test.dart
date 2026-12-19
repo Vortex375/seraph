@@ -77,7 +77,12 @@ void main() {
       request.headers['content-type'],
       contains('application/x-www-form-urlencoded'),
     );
-    expect(_parseForm(adapter.lastBody!), {'x': ['42'], 'f': ['json']});
+    expect(_parseForm(adapter.lastBody!), {
+      'x': ['42'],
+      'f': ['json'],
+      'v': ['1.16.1'],
+      'c': ['seraph-app'],
+    });
     expect(
       request.headers['Authorization'],
       contains('Bearer '),
@@ -243,7 +248,9 @@ class _FakeAdapter implements HttpClientAdapter {
     lastRequest = options;
     lastBody = requestStream == null
         ? null
-        : (await requestStream.toList()).join();
+        : utf8.decode(
+            (await requestStream.toList()).expand((chunk) => chunk).toList(),
+          );
     return ResponseBody.fromString(
       jsonEncode(body),
       200,
