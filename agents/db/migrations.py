@@ -58,6 +58,28 @@ _MIGRATIONS: list[tuple[str, str]] = [
         $$;
         """,
     ),
+    (
+        # 0003's constraint treats NULLs as distinct, and file/folder links store target_id NULL, so it never
+        # rejected a duplicate file link. Recreate it NULLS NOT DISTINCT (Postgres 15+) where it is not yet.
+        "0004_chat_turn_source_link_nulls_not_distinct",
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM pg_index i JOIN pg_constraint c ON c.conindid = i.indexrelid
+                WHERE c.conrelid = 'chat_turn_sources'::regclass
+                  AND c.conname = 'uq_chat_turn_sources_message_link'
+                  AND NOT i.indnullsnotdistinct
+            ) THEN
+                ALTER TABLE chat_turn_sources DROP CONSTRAINT uq_chat_turn_sources_message_link;
+                ALTER TABLE chat_turn_sources
+                ADD CONSTRAINT uq_chat_turn_sources_message_link
+                UNIQUE NULLS NOT DISTINCT (session_id, assistant_message_id, kind, provider_id, path, target_id);
+            END IF;
+        END
+        $$;
+        """,
+    ),
 ]
 
 

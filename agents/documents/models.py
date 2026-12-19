@@ -72,6 +72,8 @@ class ChatTurnSource(Base):
             "path",
             "target_id",
             name="uq_chat_turn_sources_message_link",
+            # file/folder links store target_id NULL; without this Postgres would never see two equal
+            postgresql_nulls_not_distinct=True,
         ),
     )
 

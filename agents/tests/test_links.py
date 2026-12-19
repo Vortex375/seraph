@@ -434,6 +434,23 @@ async def test_migration_adds_link_columns_to_an_existing_table_and_widens_the_u
                 )
             )
 
+        # The same file link (target_id NULL) twice in one message is rejected too.
+        async with async_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO chat_turn_sources (id, session_id, assistant_message_id, provider_id, path, kind) "
+                    "VALUES ('source-file', 'session-1', 'msg-3', 'space-a', '/a.md', 'file')"
+                )
+            )
+        with pytest.raises(IntegrityError):
+            async with async_engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO chat_turn_sources (id, session_id, assistant_message_id, provider_id, path, kind) "
+                        "VALUES ('source-file-2', 'session-1', 'msg-3', 'space-a', '/a.md', 'file')"
+                    )
+                )
+
         # The same link twice in one message is still rejected.
         with pytest.raises(IntegrityError):
             async with async_engine.begin() as conn:
