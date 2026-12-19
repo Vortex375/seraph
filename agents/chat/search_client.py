@@ -17,6 +17,7 @@ SEARCH_TYPE_FILES = "files"
 class SearchFileHit:
     provider_id: str
     path: str
+    is_dir: bool = False
 
 
 class AgentSearchClient:
@@ -69,7 +70,7 @@ class AgentSearchClient:
                 if not provider_id or not path_value:
                     continue
                 path = "/" + path_value.lstrip("/")
-                hits.append(SearchFileHit(provider_id=provider_id, path=path))
+                hits.append(SearchFileHit(provider_id=provider_id, path=path, is_dir=bool(data.get("isDir", False))))
         finally:
             await ack_sub.unsubscribe()
             await reply_sub.unsubscribe()

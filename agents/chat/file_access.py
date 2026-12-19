@@ -1,14 +1,34 @@
+"""Space-coordinate file access for the agent's file tools (US1).
+
+The agent works in Space coordinates (data-model.md ``Space location``): every path names a
+Space (a ``spaceProviderId`` the file browser's top level shows) and a space-relative path.
+Each Space resolves once per turn (per service instance) over ``seraph.spaces.resolve`` to
+the real provider and mount path — which is what fixes the R1 mount bug, a Space whose
+``spaceProviderId`` differs from its ``providerId`` — and the two are joined the same way
+``api-gateway/webdav/delegating_fs.go`` does.
+"""
+
 from __future__ import annotations
 
 import os
+import posixpath
 from itertools import islice
 from typing import Any, Callable
 
-from chat.file_models import FileCitation, FileEntry, FileReadExcerpt
-from spaces.access import _normalize_path, _path_allowed
+from spaces.access import _normalize_path
+from spaces.client import NoSpaceAccess, ResolvedSpace  # noqa: F401  (NoSpaceAccess is the tools' error contract)
+
+# Folder listing pages (data-model.md `Folder listing page`): at most 200 entries, folders first.
+PAGE_SIZE = 200
 
 
 class AgentFileAccessService:
+    """Read-only file access in Space coordinates.
+
+    One instance per chat turn: the resolve cache (:meth:`_authorize`) then lives exactly one
+    turn, so a Space resolved for one turn is resolved again for the next.
+    """
+
     def __init__(
         self,
         *,
@@ -23,118 +43,109 @@ class AgentFileAccessService:
         self._search_client = search_client
         self._max_read_bytes = max_read_bytes
         self._max_inline_file_size = max_inline_file_size
+        self._resolved: dict[str, ResolvedSpace] = {}
 
-    async def search_files(self, *, user_id: str, query: str) -> list[dict[str, str]]:
+    async def list_spaces(self, *, user_id: str) -> list[str]:
+        """The user's Spaces' names, sorted — the file browser's top level."""
+        return await self._spaces_client.list_space_names(user_id)
+
+    async def search_files(self, *, user_id: str, query: str) -> list[dict[str, Any]]:
+        """The file browser's search: the same hits it shows, in Space coordinates."""
         if self._search_client is None:
             return []
         hits = await self._search_client.search_files(user_id=user_id, query=query)
-        return [self._citation(hit.provider_id, hit.path).to_dict() for hit in hits]
+        return [{"space": hit.provider_id, "path": hit.path, "is_dir": hit.is_dir} for hit in hits]
 
-    async def list_directory(self, *, user_id: str, provider_id: str, path: str) -> list[dict[str, Any]]:
-        normalized = await self._authorize(user_id=user_id, provider_id=provider_id, path=path)
-        client = self._file_provider_factory(provider_id)
-        handle = await client.open_file(normalized, os.O_RDONLY, 0)
-        try:
-            entries = await handle.readdir(0)
-        finally:
-            await handle.close()
+    async def list_folder(self, *, user_id: str, space: str, path: str = "/", page: int = 1) -> dict[str, Any]:
+        """One page of a folder listing: folders first, then by name, at most ``PAGE_SIZE`` entries."""
+        resolved, relative = await self._authorize(user_id=user_id, space=space, path=path)
+        client = self._file_provider_factory(resolved.provider_id)
+        entries = await self._readdir(client, self._join(resolved, relative))
 
-        return [
-            FileEntry(
-                provider_id=provider_id,
-                path=_normalize_path(f"{normalized.rstrip('/')}/{entry.name}"),
-                name=entry.name,
-                size=entry.size,
-                mod_time=entry.mod_time,
-                is_dir=entry.is_dir,
-            ).to_dict()
-            for entry in entries
-        ]
+        ordered = sorted(entries, key=lambda entry: (not entry.is_dir, entry.name))
+        total = len(ordered)
+        page = max(page, 1)
+        start = (page - 1) * PAGE_SIZE
+        window = ordered[start : start + PAGE_SIZE]
 
-    async def stat_file(self, *, user_id: str, provider_id: str, path: str) -> dict[str, Any]:
-        normalized = await self._authorize(user_id=user_id, provider_id=provider_id, path=path)
-        client = self._file_provider_factory(provider_id)
-        info = await client.stat(normalized)
-        return FileEntry(
-            provider_id=provider_id,
-            path=normalized,
-            name=info.name,
-            size=info.size,
-            mod_time=info.mod_time,
-            is_dir=info.is_dir,
-        ).to_dict()
+        return {
+            "space": space,
+            "entries": [
+                {
+                    "name": entry.name,
+                    "path": _join_relative(relative, entry.name),
+                    "is_dir": entry.is_dir,
+                    "size": entry.size,
+                    "modified": entry.mod_time,
+                }
+                for entry in window
+            ],
+            "page": page,
+            "total": total,
+            "has_more": page * PAGE_SIZE < total,
+        }
 
-    async def read_file_excerpt(
+    async def file_info(self, *, user_id: str, space: str, path: str) -> dict[str, Any]:
+        """A file's or folder's details: whether it is a folder, its size and modification time."""
+        resolved, relative = await self._authorize(user_id=user_id, space=space, path=path)
+        client = self._file_provider_factory(resolved.provider_id)
+        info = await self._stat(client, self._join(resolved, relative))
+        return {
+            "space": space,
+            "path": relative,
+            "is_dir": info.is_dir,
+            "size": info.size,
+            "modified": info.mod_time,
+        }
+
+    async def read_file(
         self,
         *,
         user_id: str,
-        provider_id: str,
+        space: str,
         path: str,
         start_line: int = 1,
         max_lines: int = 80,
         max_chars: int = 12000,
     ) -> dict[str, Any]:
-        normalized = await self._authorize(user_id=user_id, provider_id=provider_id, path=path)
-        client = self._file_provider_factory(provider_id)
-        info = await client.stat(normalized)
-        reference = self._citation(provider_id, normalized)
+        """A window of lines of a text file; raises naming ``list_folder``/``file_info`` when the
+        path is a folder or not readable as text."""
+        resolved, relative = await self._authorize(user_id=user_id, space=space, path=path)
+        client = self._file_provider_factory(resolved.provider_id)
+        info = await self._stat(client, self._join(resolved, relative))
 
+        start_line = max(start_line, 1)
+        max_lines = max(max_lines, 1)
         if info.is_dir:
-            return FileReadExcerpt(
-                reference=reference,
-                content=None,
-                message="That path is a directory.",
-                start_line=max(start_line, 1),
-                end_line=None,
-                truncated=False,
-            ).to_dict()
+            raise ValueError(f"'{relative}' is a folder; use list_folder to list it")
         if info.size > self._max_inline_file_size:
-            return FileReadExcerpt(
-                reference=reference,
-                content=None,
-                message="That file is too large to read inline.",
-                start_line=max(start_line, 1),
-                end_line=None,
-                truncated=False,
-            ).to_dict()
+            raise ValueError(f"'{relative}' is too large to read inline; use file_info for its metadata")
 
-        handle = await client.open_file(normalized, os.O_RDONLY, 0)
+        handle = await self._open(client, self._join(resolved, relative))
         try:
-            text, truncated_by_window = await self._read_text_window(
+            text, truncated = await self._read_text_window(
                 handle,
-                start_line=max(start_line, 1),
-                max_lines=max(max_lines, 1),
+                start_line=start_line,
+                max_lines=max_lines,
             )
         finally:
             await handle.close()
 
         if text is None:
-            return FileReadExcerpt(
-                reference=reference,
-                content=None,
-                message="I can inspect metadata but can't read that file as text.",
-                start_line=max(start_line, 1),
-                end_line=None,
-                truncated=False,
-            ).to_dict()
+            raise ValueError(f"'{relative}' is not a text file; use file_info for its metadata")
 
-        excerpt_start = max(start_line, 1)
-        excerpt_lines = text.splitlines()
         excerpt = text
-        truncated = truncated_by_window
         if len(excerpt) > max_chars:
             excerpt = excerpt[:max_chars].rstrip()
             truncated = True
-            excerpt_lines = excerpt.splitlines()
-        end_line = excerpt_start + len(excerpt_lines) - 1 if excerpt_lines else None
-        return FileReadExcerpt(
-            reference=reference,
-            content=excerpt,
-            message=None,
-            start_line=excerpt_start,
-            end_line=end_line,
-            truncated=truncated,
-        ).to_dict()
+        lines = excerpt.splitlines()
+        end_line = start_line + len(lines) - 1 if lines else None
+        return {
+            "text": excerpt,
+            "start_line": start_line,
+            "end_line": end_line,
+            "truncated": truncated,
+        }
 
     async def _read_text_window(self, handle: Any, *, start_line: int, max_lines: int) -> tuple[str | None, bool]:
         skipped = 0
@@ -187,15 +198,51 @@ class AgentFileAccessService:
 
         return "\n".join(islice(buffered_lines, 0, max_lines)), truncated
 
-    async def _authorize(self, *, user_id: str, provider_id: str, path: str) -> str:
-        normalized = _normalize_path(path)
-        scopes = await self._spaces_client.get_scopes_for_user(user_id)
-        for scope in scopes:
-            if scope.provider_id != provider_id:
-                continue
-            if _path_allowed(scope.path_prefix, normalized):
-                return normalized
-        raise PermissionError("requested path is outside accessible scopes")
+    async def _authorize(self, *, user_id: str, space: str, path: str) -> tuple[ResolvedSpace, str]:
+        """Resolve ``space`` (cached once per Space per instance) and normalize the space-relative
+        path, rejecting ``..`` segments that would escape the Space."""
+        resolved = self._resolved.get(space)
+        if resolved is None:
+            resolved = await self._spaces_client.resolve(user_id, space)
+            self._resolved[space] = resolved
+        try:
+            relative = _normalize_path(path)
+        except ValueError as exc:
+            raise ValueError(f"the path '{path}' escapes the space '{space}'") from exc
+        return resolved, relative
 
-    def _citation(self, provider_id: str, path: str) -> FileCitation:
-        return FileCitation(provider_id=provider_id, path=path, label=path)
+    @staticmethod
+    def _join(resolved: ResolvedSpace, relative: str) -> str:
+        """Join the mount path and the space-relative path, as api-gateway's delegating_fs.go does."""
+        base = resolved.path if resolved.path else "/"
+        joined = posixpath.normpath(posixpath.join(base.rstrip("/") + "/", relative.lstrip("/") or ""))
+        if not joined.startswith("/"):
+            joined = "/" + joined
+        return joined
+
+    async def _readdir(self, client: Any, provider_path: str) -> list[Any]:
+        handle = await self._open(client, provider_path)
+        try:
+            return await handle.readdir(0)
+        finally:
+            await handle.close()
+
+    async def _open(self, client: Any, provider_path: str) -> Any:
+        try:
+            return await client.open_file(provider_path, os.O_RDONLY, 0)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError("not found") from exc
+
+    async def _stat(self, client: Any, provider_path: str) -> Any:
+        try:
+            return await client.stat(provider_path)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError("not found") from exc
+
+
+def _join_relative(base: str, name: str) -> str:
+    """The space-relative path of an entry listed at ``base``."""
+    joined = posixpath.normpath(posixpath.join(base.rstrip("/") + "/", name))
+    if not joined.startswith("/"):
+        joined = "/" + joined
+    return joined

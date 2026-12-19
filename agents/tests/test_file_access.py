@@ -26,13 +26,10 @@ from tests.support import (  # noqa: E402
 )
 
 
-def make_service(spaces: StubSpaces, provider_factory=lambda provider_id: None, search_client=None, **kwargs):
-    return AgentFileAccessService(
-        spaces_client=spaces,
-        file_provider_factory=provider_factory,
-        search_client=search_client,
-        **kwargs,
-    )
+def make_service(spaces: StubSpaces, **kwargs):
+    kwargs.setdefault("file_provider_factory", lambda provider_id: None)
+    kwargs.setdefault("search_client", None)
+    return AgentFileAccessService(spaces_client=spaces, **kwargs)
 
 
 RESOLVED_MOUNT = ResolvedSpace(provider_id="real-provider", path="/wallpaper", read_only=False)
@@ -161,6 +158,7 @@ async def test_resolve_is_cached_once_per_space_per_service_instance() -> None:
     provider = StubFileProvider(
         paths={"/wallpaper/a.txt": make_file_info("a.txt", 1, 1, False)},
         dirs={"/wallpaper": [make_file_info("a.txt", 1, 1, False)]},
+        files={"/wallpaper/a.txt": StubFile(b"a.txt\n")},
     )
     service = make_service(spaces, file_provider_factory=lambda pid: provider)
 
