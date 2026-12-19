@@ -1,17 +1,19 @@
 import 'package:get/get.dart';
 import 'package:seraph_app/src/chat/chat_models.dart';
-import 'package:seraph_app/src/file_viewer/file_viewer_view.dart';
 import 'package:seraph_app/src/gallery/gallery_grid_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_photo_viewer.dart';
 import 'package:seraph_app/src/gallery/gallery_view.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror.dart';
 
-void openChatCitation(ChatCitation citation) {
-  if (!citation.isNavigable) {
+/// Opens the page a chat link points at (FR-008): the link's
+/// [ChatLink.destination] already carries the encoded path and the right
+/// route (file viewer, file browser, or the Music deep-link routes), so
+/// navigation is a plain `Get.toNamed`.
+void openChatLink(ChatLink link) {
+  if (!link.isNavigable) {
     return;
   }
-  final path = Uri.encodeQueryComponent(citation.viewerPath);
-  Get.toNamed('${FileViewerView.routeName}?path=$path');
+  Get.toNamed(link.destination);
 }
 
 /// The label the gallery's filter pill carries for a result set that came
@@ -27,7 +29,7 @@ const String fromChatFilterLabel = 'From chat';
 /// mix photos and documents). The viewer opens on the tapped photo's index
 /// in the FILTERED grid - Capture Date order, not the reply's order - so the
 /// position is computed from the mirror before navigating.
-Future<void> openChatPhoto(List<ChatCitation> citations, int index) async {
+Future<void> openChatPhoto(List<ChatLink> citations, int index) async {
   if (index < 0 || index >= citations.length) {
     return;
   }

@@ -298,6 +298,53 @@ class ChatMessageCard extends StatelessWidget {
   final ChatMessage message;
   final bool showGeneratingIndicator;
 
+  /// An inline markdown link `[label](ref:TOKEN)` - the answer's link to one
+  /// of the message's own [ChatLink]s (contracts/app.md Inline links).
+  static final _inlineRefPattern = RegExp(r'\[([^\]]*)\]\(ref:([^)]*)\)');
+
+  /// The message's markdown with unresolved `ref:` links stripped down to
+  /// their label: an unknown reference renders as plain text instead of a
+  /// link that leads nowhere (T016). Resolved refs keep their link syntax.
+  String _renderableContent() {
+    final refs = message.citations
+        .map((link) => link.ref)
+        .whereType<String>()
+        .toSet();
+    return message.content.replaceAllMapped(_inlineRefPattern, (match) {
+      final label = match.group(1)!;
+      return refs.contains(match.group(2)) ? match.group(0)! : label;
+    });
+  }
+
+  /// The icon a link list row shows for the link's kind (T016).
+  static IconData _iconFor(String kindName) {
+    switch (kindName) {
+      case 'folder':
+        return Icons.folder_outlined;
+      case 'album':
+        return Icons.album_outlined;
+      case 'track':
+        return Icons.music_note_outlined;
+      case 'playlist':
+        return Icons.queue_music_outlined;
+      default:
+        return Icons.insert_drive_file_outlined;
+    }
+  }
+
+  /// Opens [link] the way the message's links open: photos go through
+  /// Gallery Mode (US3), everything else to its [ChatLink.destination].
+  void _open(ChatLink link) {
+    if (!link.isNavigable) {
+      return;
+    }
+    if (link.isPhoto) {
+      openChatPhoto(message.citations, message.citations.indexOf(link));
+    } else {
+      openChatLink(link);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isAssistant = message.role == 'assistant';
@@ -342,7 +389,23 @@ class ChatMessageCard extends StatelessWidget {
                 const SizedBox(height: 8),
                 if (isAssistant && message.content.isNotEmpty)
                   MarkdownBody(
-                    data: message.content,
+                    data: _renderableContent(),
+                    // Only `ref:` links against THIS message's own links are
+                    // followed (contracts/app.md); every other scheme
+                    // (`http:`, `file:`, ...) is ignored, and an unresolved
+                    // `ref:` never reaches here - it rendered as plain text.
+                    onTapLink: (text, href, title) {
+                      if (href == null || !href.startsWith('ref:')) {
+                        return;
+                      }
+                      final ref = href.substring('ref:'.length);
+                      for (final link in message.citations) {
+                        if (link.ref == ref) {
+                          _open(link);
+                          return;
+                        }
+                      }
+                    },
                     styleSheet: MarkdownStyleSheet(
                       p: Theme.of(context).textTheme.bodyMedium,
                       code: TextStyle(
@@ -396,16 +459,13 @@ class ChatMessageCard extends StatelessWidget {
                         .map(
                           (index) => ListTile(
                             contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                                _iconFor(message.citations[index].kindName)),
                             title: Text(message.citations[index].label),
                             dense: true,
                             enabled: message.citations[index].isNavigable,
                             onTap: () {
-                              final citation = message.citations[index];
-                              if (citation.isPhoto && citation.isNavigable) {
-                                openChatPhoto(message.citations, index);
-                              } else if (citation.isNavigable) {
-                                openChatCitation(citation);
-                              }
+                              _open(message.citations[index]);
                             },
                           ),
                         )
@@ -433,7 +493,7 @@ class ChatPhotoCitationStrip extends StatelessWidget {
     required this.onOpen,
   });
 
-  final List<ChatCitation> citations;
+  final List<ChatLink> citations;
 
   /// Positions in [citations] of the photo citations to show - already
   /// capped at 50 by the caller.
@@ -472,7 +532,7 @@ class ChatPhotoThumbnail extends StatefulWidget {
     required this.onTap,
   });
 
-  final ChatCitation citation;
+  final ChatLink citation;
   final VoidCallback onTap;
 
   @override

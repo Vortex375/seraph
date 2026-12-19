@@ -166,8 +166,8 @@ void main() {
           content: 'See the referenced notes.',
           createdAt: DateTime.parse('2026-04-12T00:00:03Z'),
           citations: const [
-            ChatCitation(path: 'RFC-101', label: 'RFC-101'),
-            ChatCitation(path: 'Meeting notes', label: 'Meeting notes'),
+            ChatLink(path: 'RFC-101', label: 'RFC-101'),
+            ChatLink(path: 'Meeting notes', label: 'Meeting notes'),
           ],
         ),
       ]);
@@ -198,7 +198,7 @@ void main() {
           content: 'See the referenced notes.',
           createdAt: DateTime.parse('2026-04-12T00:00:03Z'),
           citations: const [
-            ChatCitation(
+            ChatLink(
               providerId: 'space-a',
               path: '/team/spec.md',
               label: '/team/spec.md',
@@ -239,7 +239,7 @@ void main() {
           content: 'See the referenced notes.',
           createdAt: DateTime.parse('2026-04-12T00:00:03Z'),
           citations: const [
-            ChatCitation(
+            ChatLink(
               path: '/legacy/path.txt',
               label: '/legacy/path.txt',
             ),
