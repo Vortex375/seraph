@@ -139,9 +139,14 @@ Agents structure:
   `FunctionModel`.
 - `chat/`: the agent. `agent_factory.py` builds the Pydantic AI `Agent` per turn (`ChatAgent` = agent + deps +
   message history, `ChatAgent.stream()` yields text deltas) plus history (de)serialization; `turns.py` runs one
-  turn on one DB session, yielding typed `TurnEvent`s and persisting turn state, citations, failures and
-  history; `tools.py` holds the tools and `ChatDeps`; `prompts.py` the system prompt; `session_service.py`
-  reads sessions and history for the API.
+  turn on one DB session, yielding typed `TurnEvent`s and persisting turn state, links, failures and
+  history; `tools.py` holds the file tools and `ChatDeps`; `music_tools.py` the read-only music tools
+  (`search_music`, `artist_albums`, `album_tracks`, `list_playlists`, `playlist_tracks`); `links.py` the
+  `AgentLink` and `LinkCollector` behind the answer's links; `prompts.py` the system prompt;
+  `session_service.py` reads sessions and history for the API.
+- `music/`: the async NATS client for the music service's read-only Subsonic surface (`music/client.py`).
+  It sends only the allowlisted methods from `specs/003-helpful-chat-agent/contracts/nats.md` and raises
+  anything else before sending it, so no conversation can change the player's state or any playlist (SC-004).
 - `knowledge/`, `retrieval/`: spaces-aware semantic search over pgvector chunks.
 - `ingestion/`, `documents/`: consume `SERAPH_FILE_CHANGED` events and index documents/chunks.
 - `fileprovider/`, `spaces/`: NATS clients for file providers and space scopes.
@@ -324,8 +329,10 @@ Typing:
 Pydantic AI patterns:
 - Tools are plain async functions taking `RunContext[ChatDeps]`, registered in `BASE_TOOLS` / `FILE_TOOLS`
   in `chat/tools.py`. The docstring (with an `Args:` section) becomes the tool and parameter descriptions.
-- Tools that surface files append them to `ctx.deps.citations`; `chat/turns.py` de-duplicates and persists
-  those. Never trust citations from the model's text.
+- Tools that surface items add them to `ctx.deps.links` (the `LinkCollector` in `chat/links.py`) as
+  `AgentLink`s; the collector assigns each its `ref` (`L1`, `L2`, …) and `chat/turns.py` de-duplicates and
+  persists them. The model links an item as `[text](ref:Ln)` with the `ref` the tool returned; links exist
+  only from what tools returned, never from the model's text.
 - Tools are wrapped with `_errors_to_model`, which turns any exception into `ToolFailed(str(exc))`: the model
   gets a failed tool result (`outcome='failed'`) it can explain, instead of the user's turn aborting (Pydantic AI
   aborts the run on any other exception raised inside a tool). Raise `ToolFailed` yourself for expected

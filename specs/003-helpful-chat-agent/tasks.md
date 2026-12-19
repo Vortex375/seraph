@@ -135,9 +135,9 @@ playlist" are declined and change nothing.
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T031 [P] Update the agents section of `AGENTS.md` (chat/ structure: `links.py`, `music_tools.py`, the `music/` client; the Pydantic AI patterns: tools add to `ctx.deps.links`, not `citations`; inline `ref:` links) per the writing-for-agents rules
-- [ ] T032 Run the constitution III gates and report each result: `uv run ruff check . && uv run mypy . && uv run pytest` in `agents/`; `go build ./... && go test ./...` in `file-indexer/`; `flutter analyze` (zero issues), `flutter test` and `flutter build web --release --base-href=/app/` in `app/seraph_app/`. No `android/` change, so no APK build
-- [ ] T033 Run [quickstart.md](quickstart.md) §2–§5 on the dev stack (web in Chrome, plus Android for SC-003) and record the results in `specs/003-helpful-chat-agent/quickstart-run.md`
+- [x] T031 [P] Update the agents section of `AGENTS.md` (chat/ structure: `links.py`, `music_tools.py`, the `music/` client; the Pydantic AI patterns: tools add to `ctx.deps.links`, not `citations`; inline `ref:` links) per the writing-for-agents rules
+- [x] T032 Run the constitution III gates and report each result: `uv run ruff check . && uv run mypy . && uv run pytest` in `agents/`; `go build ./... && go test ./...` in `file-indexer/`; `flutter analyze` (zero issues), `flutter test` and `flutter build web --release --base-href=/app/` in `app/seraph_app/`. No `android/` change, so no APK build
+- [x] T033 Run [quickstart.md](quickstart.md) §2–§5 on the dev stack (web in Chrome, plus Android for SC-003) and record the results in `specs/003-helpful-chat-agent/quickstart-run.md`
 
 ---
 
