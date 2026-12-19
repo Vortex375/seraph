@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/chat/chat_session_view.dart';
 import 'package:seraph_app/src/chat/chat_view.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_browser_view.dart';
@@ -130,6 +131,10 @@ class MyApp extends StatelessWidget {
         GetPage(
           name: ChatView.routeName,
           page: () => const ChatView(),
+        ),
+        GetPage(
+          name: ChatSessionView.routeName,
+          page: () => const ChatSessionView(),
         ),
         GetPage(
           name: ApiKeysView.routeName,
