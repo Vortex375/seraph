@@ -464,7 +464,7 @@ func TestSearchCapturedDateWallDays(t *testing.T) {
 		return call[galleryai.SearchResponse](t, e, galleryai.SearchTopic, req).Error
 	}
 	assert.NotEmpty(t, bad(galleryai.SearchRequest{CapturedFrom: "15.06.2026"}))
-	assert.NotEmpty(t, bad(galleryai.SearchRequest{CapturedTo: "2026-06-15"}))
+	assert.NotEmpty(t, bad(galleryai.SearchRequest{CapturedTo: "15-06-2026"}))
 	assert.NotEmpty(t, bad(galleryai.SearchRequest{CapturedFrom: "2026-06-16", CapturedTo: "2026-06-15"}))
 }
 
