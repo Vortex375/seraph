@@ -54,9 +54,10 @@ async def test_agent_factory_registers_file_tools_only_with_file_access() -> Non
     without_files = await _agent_info(_factory())
     with_files = await _agent_info(_factory(file_access=object()))
 
-    assert {tool.name for tool in without_files.function_tools} == {"search_knowledge_base"}
+    assert {tool.name for tool in without_files.function_tools} == {"search_knowledge_base", "search_photos"}
     assert {tool.name for tool in with_files.function_tools} == {
         "search_knowledge_base",
+        "search_photos",
         "search_files",
         "list_directory",
         "stat_file",

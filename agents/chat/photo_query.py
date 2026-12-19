@@ -11,16 +11,16 @@ it. Wire formats: ``specs/002-ask-your-photos/contracts/http.md``.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.models import Model
 
-from chat.gallery_client import GalleryPlace, GalleryPerson
+from chat.gallery_client import GalleryHit, GalleryPlace, GalleryPerson
 from chat.prompts import PHOTO_QUERY_PROMPT
 
 PlaceLevel = Literal["country", "admin1", "locality"]
@@ -125,6 +125,24 @@ class GalleryDirectory(Protocol):
     async def places(self, user_id: str) -> list[GalleryPlace]: ...
 
     async def tags(self, user_id: str) -> list[str]: ...
+
+
+class PhotoSearchDirectory(GalleryDirectory, Protocol):
+    """A :class:`GalleryDirectory` plus the photo search the chat tool needs."""
+
+    async def search(
+        self,
+        user_id: str,
+        *,
+        text: str = "",
+        tag: str = "",
+        person_ids: Sequence[str] | None = None,
+        place: Mapping[str, Any] | None = None,
+        captured_from: str | None = None,
+        captured_to: str | None = None,
+        utc_offset: int = 0,
+        limit: int = 50,
+    ) -> list[GalleryHit]: ...
 
 
 @dataclass(frozen=True)

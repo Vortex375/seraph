@@ -112,6 +112,7 @@ class FakeGalleryClient:
     ) -> list[GalleryHit]:
         self.search_calls.append(
             {
+                "user_id": user_id,
                 "text": text,
                 "tag": tag,
                 "person_ids": list(person_ids or []),
