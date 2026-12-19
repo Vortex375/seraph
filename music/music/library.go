@@ -653,3 +653,82 @@ func (m *MusicProvider) subsonicGetSong(ctx context.Context, userId, client stri
 
 	return &spec.Response{Track: child}, nil
 }
+
+// maxSongsByPaths is the number of path values one getSongsByPath request
+// may carry (contracts/subsonic-get-songs-by-path.md).
+const maxSongsByPaths = 5000
+
+// subsonicGetSongsByPath answers the Seraph extension method
+// getSongsByPath (contracts/subsonic-get-songs-by-path.md): the requested
+// space paths - the same "<spaceProviderId>/<path in space>" strings
+// TrackChild.path returns - resolve to the songs of the caller's library.
+// One entry comes back per distinct requested path that is a visible song
+// under one of the caller's freshly resolved Music Folders; a path that is
+// malformed, unknown, foreign, tombstoned or outside the caller's folders is
+// simply omitted, and the omission never distinguishes those cases. Order is
+// unspecified; no path at all is error 10, more than 5000 paths is error 0
+// "too many paths", and a request without matches is an empty list, not an
+// error.
+func (m *MusicProvider) subsonicGetSongsByPath(ctx context.Context, userId, client string, p params.Params) (*spec.Response, *spec.Error) {
+	paths := p.GetOrList("path", nil)
+	if len(paths) == 0 {
+		return nil, subsonicMissingParam("path")
+	}
+	if len(paths) > maxSongsByPaths {
+		return nil, &spec.Error{Code: 0, Message: "too many paths"}
+	}
+
+	folders, _, err := m.visibleBrowse(ctx, userId)
+	if err != nil {
+		m.log.Error("while matching songs by path", "error", err, "userId", userId)
+		return nil, subsonicInternal()
+	}
+
+	// Each requested path splits at its first "/" into the space provider id
+	// and the "/"-prefixed Space path; toPhysical maps that to the physical
+	// coordinates of the first folder that contains it, dropping every miss -
+	// a malformed, unknown or foreign path drops exactly like an invisible
+	// track.
+	pairs := make(bson.A, 0, len(paths))
+	for _, raw := range paths {
+		spaceProviderId, spacePath, ok := strings.Cut(raw, "/")
+		if !ok || spaceProviderId == "" || spacePath == "" {
+			continue
+		}
+		providerId, filePath, ok := toPhysical(folders, spaceProviderId, "/"+spacePath)
+		if !ok {
+			continue
+		}
+		pairs = append(pairs, bson.M{"providerId": providerId, "path": filePath})
+	}
+
+	scope := newBrowseScope(userId, folders)
+	list := make([]*spec.TrackChild, 0, len(pairs))
+	if len(pairs) > 0 {
+		// One query: the requested (providerId, path) pairs composed with the
+		// visibility rule, so a track that exists but is not visible matches
+		// nothing and is indistinguishable from one that does not.
+		var tracks []Track
+		cur, err := m.db.Collection(tracksCollection).Find(ctx, andFilter(scope.tracks, bson.M{"$or": pairs}))
+		if err != nil {
+			m.log.Error("while matching songs by path", "error", err, "userId", userId)
+			return nil, subsonicInternal()
+		}
+		if err := cur.All(ctx, &tracks); err != nil {
+			m.log.Error("while decoding songs by path", "error", err, "userId", userId)
+			return nil, subsonicInternal()
+		}
+
+		// Clients match entries by path, and duplicate requested paths yield
+		// one entry: dedupe by the rendered Space path.
+		seen := make(map[string]bool, len(tracks))
+		for _, child := range m.songChildren(ctx, scope, tracks) {
+			if !seen[child.Path] {
+				seen[child.Path] = true
+				list = append(list, child)
+			}
+		}
+	}
+
+	return &spec.Response{SongsByPath: &spec.SongsByPath{List: list}}, nil
+}

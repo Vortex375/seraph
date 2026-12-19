@@ -79,16 +79,16 @@ tracks in order; a playlist with an out-of-library track reports 1 skipped.
 
 ### Tests for User Story 2
 
-- [ ] T004 [P] [US2] In `music/music/library_integration_test.go`, add `TestGetSongsByPath` covering
+- [x] T004 [P] [US2] In `music/music/library_integration_test.go`, add `TestGetSongsByPath` covering
   contracts/subsonic-get-songs-by-path.md: visible paths return their songs with `path` equal to the request;
   a path outside the caller's folders, another user's path, a tombstoned track and a malformed path are all
   omitted; a duplicated path yields one entry; no `path` → error 10; 5001 paths → error 0 `too many paths`.
   Follow the existing helpers in that file (`libraryTrackId`, request via NATS). Run with `DOCKER_HOST` set to
   the Rancher socket and confirm the test ran (not skipped) and failed.
-- [ ] T005 [P] [US2] In `app/seraph_app/test/music/subsonic_client_test.dart`, add tests that
+- [x] T005 [P] [US2] In `app/seraph_app/test/music/subsonic_client_test.dart`, add tests that
   `getSongsByPath` sends a form-encoded POST with one `path` field per path and returns a path → id map, and
   that `updatePlaylist` now sends its `songIdToAdd` list as a form-encoded POST.
-- [ ] T006 [P] [US2] In `app/seraph_app/test/music/music_playlists_view_test.dart` (extend its
+- [x] T006 [P] [US2] In `app/seraph_app/test/music/music_playlists_view_test.dart` (extend its
   `_FakeSubsonicClient` with `getSongsByPath`), add sheet tests for the `paths` source: ids passed to
   `updatePlaylist` follow the source order with duplicates kept (data-model.md `Path match.songIds`); the
   success snack bar reports the skipped count (data-model.md `Path match.skipped`); no match → "None of these
@@ -98,22 +98,22 @@ tracks in order; a playlist with an out-of-library track reports 1 skipped.
 
 ### Implementation for User Story 2
 
-- [ ] T007 [P] [US2] In `subsonic/spec/spec.go`, add `type SongsByPath struct { List []*TrackChild
+- [x] T007 [P] [US2] In `subsonic/spec/spec.go`, add `type SongsByPath struct { List []*TrackChild
   \`xml:"song" json:"song"\` }` and `Response.SongsByPath *SongsByPath` with tags
   `xml:"songsByPath" json:"songsByPath,omitempty"` (contracts/subsonic-get-songs-by-path.md "Spec change").
-- [ ] T008 [US2] In `music/music/library.go`, add `subsonicGetSongsByPath` per
+- [x] T008 [US2] In `music/music/library.go`, add `subsonicGetSongsByPath` per
   contracts/subsonic-get-songs-by-path.md: read `path` values (`p.GetOrList`), error 10 if none, error 0
   `too many paths` above 5000; `visibleBrowse`; split each path at the first `/` into spaceProviderId and
   `/`-prefixed Space path; `toPhysical` each (drop misses); one `Find` with the visibility filter `andFilter`ed
   with `$or` of `{providerId, path}` pairs; render with `songChildren` (needs a `browseScope` with the folders
   and userId, as `scopeOf` builds); dedupe by path. Register it as `table["getSongsByPath"]` in
   `music/music/subsonic.go`. Depends on T007. Make T004 pass; `gofmt`.
-- [ ] T009 [US2] In `app/seraph_app/lib/src/music/subsonic_client.dart`: give `call` a named `post` flag that
+- [x] T009 [US2] In `app/seraph_app/lib/src/music/subsonic_client.dart`: give `call` a named `post` flag that
   sends the same parameters as a form-encoded `dio.post` body (repeated keys for lists) instead of query
   parameters (research.md R3); send `updatePlaylist` with `post: true`; add
   `Future<Map<String, String>> getSongsByPath(List<String> paths)` (POST, parses `songsByPath.song` into
   path → id, ignoring entries without both). Make T005 pass.
-- [ ] T010 [US2] In `app/seraph_app/lib/src/music/music_playlists_view.dart`: add `String initialName = ''`
+- [x] T010 [US2] In `app/seraph_app/lib/src/music/music_playlists_view.dart`: add `String initialName = ''`
   to `showPlaylistNameDialog` (prefills the field); add `List<String>? paths` and `String initialName` to
   `showAddToPlaylistSheet`/`_AddToPlaylistSheet`; for paths, `_songIds()` calls `getSongsByPath` and builds
   the ordered ids and skipped count (data-model.md `Path match.songIds`, `Path match.skipped`); with no ids

@@ -63,6 +63,10 @@ func buildSubsonicHandlers(m *MusicProvider) map[string]subsonicHandler {
 	table["getIndexes"] = m.subsonicGetIndexes
 	table["getMusicDirectory"] = m.subsonicGetMusicDirectory
 	table["getSong"] = m.subsonicGetSong
+	// The Seraph extension method (contracts/subsonic-get-songs-by-path.md):
+	// repeated path parameters resolve to visible songs, every other path is
+	// omitted.
+	table["getSongsByPath"] = m.subsonicGetSongsByPath
 	table["search2"] = m.subsonicSearch2
 	table["search3"] = m.subsonicSearch3
 
