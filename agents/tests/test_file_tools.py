@@ -240,6 +240,26 @@ async def test_refs_are_assigned_in_order_of_first_appearance_across_tools() -> 
 
 
 @pytest.mark.asyncio
+async def test_relative_model_supplied_paths_normalize_and_dedup_against_listing_links() -> None:
+    """A relative path the model supplies must produce the same link (and ref) as the normalized one."""
+    returns, links = await _run(
+        [
+            ("list_folder", {"space": "documents", "path": "/taxes"}),
+            ("file_info", {"space": "documents", "path": "taxes/report.txt"}),
+            ("read_file", {"space": "documents", "path": "taxes/report.txt"}),
+        ]
+    )
+
+    # The listing linked /taxes/report.txt as L1; file_info and read_file reuse that ref.
+    assert [item.ref for item in links] == ["L1"]
+    assert links[0].link.path == "/taxes/report.txt"
+    info_content, read_content = returns[1].content, returns[2].content
+    assert isinstance(info_content, dict) and isinstance(read_content, dict)
+    assert info_content["path"] == "/taxes/report.txt"
+    assert read_content["ref"] == "L1"
+
+
+@pytest.mark.asyncio
 async def test_read_file_on_a_folder_fails_naming_list_folder() -> None:
     spaces = _spaces_double()
     provider = StubFileProvider(paths={"/wallpaper/taxes": make_file_info("taxes", 0, 10, True)})

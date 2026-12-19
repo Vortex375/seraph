@@ -166,10 +166,13 @@ async def file_info(ctx: RunContext[ChatDeps], space: str, path: str) -> Any:
         path: Space-relative file or folder path.
     """
     info = await ctx.deps.files().file_info(user_id=ctx.deps.user_id, space=space, path=path)
-    ref = _space_link(ctx.deps.links, space, path, info["is_dir"], path)
+    # The service normalized the model-supplied path; the link and the answer carry that, so a
+    # relative "taxes/report.txt" dedups against the "/taxes/report.txt" link of the same file.
+    normalized = info["path"]
+    ref = _space_link(ctx.deps.links, space, normalized, info["is_dir"], normalized)
     return {
         "space": space,
-        "path": path,
+        "path": normalized,
         "is_dir": info["is_dir"],
         "size": info["size"],
         "modified": info["modified"],
@@ -202,7 +205,9 @@ async def read_file(
         start_line=start_line,
         max_lines=max_lines,
     )
-    ref = _space_link(ctx.deps.links, space, path, False, path)
+    # The service normalized the model-supplied path; see file_info.
+    normalized = excerpt["path"]
+    ref = _space_link(ctx.deps.links, space, normalized, False, normalized)
     return {
         "text": excerpt["text"],
         "start_line": excerpt["start_line"],

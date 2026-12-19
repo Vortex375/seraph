@@ -237,6 +237,7 @@ async def test_read_file_returns_the_requested_line_window() -> None:
 
     result = await service.read_file(user_id="alice", space="test", path="/spec.txt", start_line=2, max_lines=2)
 
+    assert result["path"] == "/spec.txt"
     assert result["text"] == "line2\nline3"
     assert result["start_line"] == 2
     assert result["end_line"] == 3

@@ -141,6 +141,7 @@ class AgentFileAccessService:
         lines = excerpt.splitlines()
         end_line = start_line + len(lines) - 1 if lines else None
         return {
+            "path": relative,
             "text": excerpt,
             "start_line": start_line,
             "end_line": end_line,
