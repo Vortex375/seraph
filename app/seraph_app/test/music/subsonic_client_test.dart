@@ -9,6 +9,24 @@ import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 
+/// Parses a captured form-encoded request body into query-parameter style
+/// maps, keeping repeated keys (one per list item) in order.
+Map<String, List<String>> _parseForm(String body) {
+  final form = <String, List<String>>{};
+  for (final pair in body.split('&')) {
+    if (pair.isEmpty) continue;
+    final split = pair.indexOf('=');
+    final key = Uri.decodeComponent(
+      split < 0 ? pair : pair.substring(0, split),
+    );
+    final value = Uri.decodeComponent(
+      split < 0 ? '' : pair.substring(split + 1),
+    );
+    form.putIfAbsent(key, () => []).add(value);
+  }
+  return form;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -26,7 +44,7 @@ void main() {
     });
     final client = buildClient(adapter);
 
-    await client.call('ping', {'x': '42'});
+    await client.call('ping', params: {'x': '42'});
 
     final request = adapter.lastRequest!;
     expect(request.uri.path, '/subsonic/rest/ping');
@@ -42,22 +60,103 @@ void main() {
     );
   });
 
-  test('updatePlaylist sends the Subsonic parameter names', () async {
+  test('call with post sends the parameters form-encoded in the body',
+      () async {
+    final adapter = _FakeAdapter({
+      'subsonic-response': {'status': 'ok', 'v': '1.16.1'},
+    });
+    final client = buildClient(adapter);
+
+    await client.call('ping', params: {'x': '42'}, post: true);
+
+    final request = adapter.lastRequest!;
+    expect(request.method, 'POST');
+    expect(request.uri.path, '/subsonic/rest/ping');
+    expect(request.uri.queryParameters, isEmpty);
+    expect(
+      request.headers['content-type'],
+      contains('application/x-www-form-urlencoded'),
+    );
+    expect(_parseForm(adapter.lastBody!), {'x': ['42'], 'f': ['json']});
+    expect(
+      request.headers['Authorization'],
+      contains('Bearer '),
+    );
+  });
+
+  test('updatePlaylist sends its parameters as a form-encoded POST',
+      () async {
     final adapter = _FakeAdapter({
       'subsonic-response': {'status': 'ok', 'v': '1.16.1'},
     });
     final client = buildClient(adapter);
 
     await client.updatePlaylist(id: 'pl-1', songIdsToAdd: ['t1', 't2']);
-    var query = adapter.lastRequest!.uri.queryParametersAll;
-    expect(query['playlistId'], ['pl-1']);
-    expect(query['songIdToAdd'], ['t1', 't2'],
+    expect(adapter.lastRequest!.method, 'POST');
+    var form = _parseForm(adapter.lastBody!);
+    expect(form['playlistId'], ['pl-1']);
+    expect(form['songIdToAdd'], ['t1', 't2'],
         reason: 'one repeated songIdToAdd per song, as the server reads it');
 
     await client.updatePlaylist(id: 'pl-1', songIndexToRemove: 2);
-    query = adapter.lastRequest!.uri.queryParametersAll;
-    expect(query['songIndexToRemove'], ['2']);
-    expect(query.containsKey('songIdToAdd'), isFalse);
+    form = _parseForm(adapter.lastBody!);
+    expect(form['songIndexToRemove'], ['2']);
+    expect(form.containsKey('songIdToAdd'), isFalse);
+  });
+
+  test('getSongsByPath POSTs one path field per path', () async {
+    final adapter = _FakeAdapter({
+      'subsonic-response': {
+        'status': 'ok',
+        'v': '1.16.1',
+        'songsByPath': {
+          'song': [
+            {'id': 's1', 'path': 'sp1/Music/A.flac'},
+            {'id': 's2', 'path': 'sp1/Music/B.mp3'},
+          ],
+        },
+      },
+    });
+    final client = buildClient(adapter);
+
+    final result = await client.getSongsByPath([
+      'sp1/Music/A.flac',
+      'sp1/Music/B.mp3',
+      'sp1/Music/A.flac',
+    ]);
+
+    expect(result, {'sp1/Music/A.flac': 's1', 'sp1/Music/B.mp3': 's2'});
+    final request = adapter.lastRequest!;
+    expect(request.method, 'POST');
+    expect(request.uri.path, '/subsonic/rest/getSongsByPath');
+    final form = _parseForm(adapter.lastBody!);
+    expect(form['path'], [
+      'sp1/Music/A.flac',
+      'sp1/Music/B.mp3',
+      'sp1/Music/A.flac',
+    ], reason: 'one repeated path field per requested path');
+  });
+
+  test('getSongsByPath ignores song entries missing id or path', () async {
+    final adapter = _FakeAdapter({
+      'subsonic-response': {
+        'status': 'ok',
+        'v': '1.16.1',
+        'songsByPath': {
+          'song': [
+            {'id': 's1', 'path': 'sp1/Music/A.flac'},
+            {'id': 's2'},
+            {'path': 'sp1/Music/B.mp3'},
+            'not a map',
+          ],
+        },
+      },
+    });
+    final client = buildClient(adapter);
+
+    final result = await client.getSongsByPath(['sp1/Music/A.flac']);
+
+    expect(result, {'sp1/Music/A.flac': 's1'});
   });
 
   test('ok envelope returns the unwrapped response map', () async {
@@ -91,7 +190,7 @@ void main() {
     final client = buildClient(adapter);
 
     expect(
-      () => client.call('getAlbum', {'id': 'missing'}),
+      () => client.call('getAlbum', params: {'id': 'missing'}),
       throwsA(isA<SubsonicException>()
           .having((e) => e.code, 'code', 40)
           .having((e) => e.message, 'message', "Couldn't find album")),
@@ -132,6 +231,9 @@ class _FakeAdapter implements HttpClientAdapter {
   final Map<String, dynamic> body;
   RequestOptions? lastRequest;
 
+  /// The request body as a string, when the request carried one.
+  String? lastBody;
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -139,6 +241,9 @@ class _FakeAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     lastRequest = options;
+    lastBody = requestStream == null
+        ? null
+        : (await requestStream.toList()).join();
     return ResponseBody.fromString(
       jsonEncode(body),
       200,
