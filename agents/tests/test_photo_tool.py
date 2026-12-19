@@ -26,6 +26,8 @@ from tests.support import FakeGalleryClient, StubRetrieval, StubSpaces
 
 ANNA = GalleryPerson(id="6f1c", name="Anna", photo_count=40)
 BEN = GalleryPerson(id="a90e", name="Ben", photo_count=12)
+ANNA_SMITH = GalleryPerson(id="c440", name="Anna Smith", photo_count=40)
+ANNA_JONES = GalleryPerson(id="b210", name="Anna Jones", photo_count=12)
 LISBON = GalleryPlace(
     country_code="PT",
     country="Portugal",
@@ -118,6 +120,7 @@ async def test_search_photos_resolves_names_and_calls_search_with_user_id() -> N
             {"provider_id": "space-b", "path": "/Photos/2026/b.jpg", "ref": "L2"},
         ],
         "unresolved": {"people": [], "place": None},
+        "ambiguous": [],
     }
     assert deps.links.to_dicts() == [_citation(HIT_A, "L1"), _citation(HIT_B, "L2")]
 
@@ -133,6 +136,30 @@ async def test_result_reports_unresolved_people_and_place() -> None:
     call = gallery.search_calls[0]
     assert call["person_ids"] == ["6f1c"]
     assert call["place"] is None
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_name_searches_every_match_and_reports_them() -> None:
+    """FR-018a: "Anna" with Anna Smith and Anna Jones searches both ids and lists them."""
+    gallery = FakeGalleryClient(people=[ANNA_SMITH, ANNA_JONES], places=[LISBON], hits=[HIT_A])
+
+    part, _deps = await _run_tool(gallery, {"people": ["Anna"]})
+
+    content: Any = part.content
+    assert gallery.search_calls[0]["person_ids"] == ["c440", "b210"]
+    assert content["ambiguous"] == [{"name": "Anna", "matched": ["Anna Smith", "Anna Jones"]}]
+
+
+@pytest.mark.asyncio
+async def test_single_person_match_is_not_ambiguous() -> None:
+    """FR-018a: one matching group is never ambiguous, even when another Person shares the name."""
+    gallery = FakeGalleryClient(people=[ANNA_SMITH, ANNA_JONES], places=[LISBON], hits=[HIT_A])
+
+    part, _deps = await _run_tool(gallery, {"people": ["Anna Smith"]})
+
+    content: Any = part.content
+    assert gallery.search_calls[0]["person_ids"] == ["c440"]
+    assert content["ambiguous"] == []
 
 
 @pytest.mark.asyncio
