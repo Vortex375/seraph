@@ -7,8 +7,11 @@ from pydantic_ai import ModelMessage, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall
 
 from chat.gallery_client import GalleryHit, GalleryPerson, GalleryPlace
+from chat.search_client import SearchFileHit
+from music.client import Album, Artist, MusicClient, MusicFolder, Playlist, SearchResult, Track
 from retrieval.repository import RetrievalResult
 from spaces.access import SpaceScope
+from spaces.client import NoSpaceAccess, ResolvedSpace
 
 
 SPEC_CITATION = {
@@ -54,11 +57,108 @@ class StubRetrieval:
 
 
 class StubSpaces:
-    def __init__(self, scopes: list[SpaceScope] | None = None) -> None:
+    """Spaces double: knowledge scopes plus Space-coordinate resolution (US1 file tools)."""
+
+    def __init__(
+        self, scopes: list[SpaceScope] | None = None, spaces: dict[str, ResolvedSpace] | None = None
+    ) -> None:
         self.scopes = scopes or [SpaceScope(provider_id="space-a", path_prefix="/")]
+        self.spaces = spaces or {}
+        self.resolve_calls: list[tuple[str, str]] = []
 
     async def get_scopes_for_user(self, user_id: str) -> list[SpaceScope]:
         return self.scopes
+
+    async def resolve(self, user_id: str, space: str) -> ResolvedSpace:
+        self.resolve_calls.append((user_id, space))
+        resolved = self.spaces.get(space)
+        if resolved is None:
+            raise NoSpaceAccess(space)
+        return resolved
+
+    async def list_space_names(self, user_id: str) -> list[str]:
+        del user_id
+        return sorted(self.spaces)
+
+
+class StubFile:
+    """File handle double: yields ``payload`` once, then end of file."""
+
+    def __init__(self, payload: bytes = b"") -> None:
+        self._payload = payload
+        self._done = False
+
+    async def read(self, size: int) -> bytes:
+        del size
+        if self._done:
+            return b""
+        self._done = True
+        return self._payload
+
+    async def close(self) -> None:
+        return None
+
+
+class StubDirHandle:
+    """Directory handle double: returns the configured entries."""
+
+    def __init__(self, entries: list[Any]) -> None:
+        self._entries = entries
+
+    async def readdir(self, count: int) -> list[Any]:
+        del count
+        return self._entries
+
+    async def close(self) -> None:
+        return None
+
+
+def make_file_info(name: str, size: int, mod_time: int, is_dir: bool) -> Any:
+    return type("Info", (), {"name": name, "size": size, "mod_time": mod_time, "is_dir": is_dir})()
+
+
+class StubFileProvider:
+    """File provider double keyed by provider-space path: ``paths`` for stat, ``dirs`` for readdir,
+    ``files`` for readable handles; ``stat_calls`` records every stat."""
+
+    def __init__(
+        self,
+        paths: dict[str, Any] | None = None,
+        dirs: dict[str, list[Any]] | None = None,
+        files: dict[str, StubFile] | None = None,
+    ) -> None:
+        self._paths = paths or {}
+        self._dirs = dirs or {}
+        self._files = files or {}
+        self.stat_calls: list[str] = []
+
+    async def stat(self, path: str):
+        self.stat_calls.append(path)
+        info = self._paths.get(path)
+        if info is None:
+            raise FileNotFoundError(path)
+        return info
+
+    async def open_file(self, path: str, flag: int, perm: int):
+        del flag, perm
+        if path in self._dirs:
+            return StubDirHandle(self._dirs[path])
+        handle = self._files.get(path)
+        if handle is None:
+            raise FileNotFoundError(path)
+        return handle
+
+
+class StubSearchClient:
+    """Search client double returning the configured hits."""
+
+    def __init__(self, hits: list[SearchFileHit] | None = None) -> None:
+        self.hits = hits or []
+        self.calls: list[tuple[str, str]] = []
+
+    async def search_files(self, *, user_id: str, query: str) -> list[SearchFileHit]:
+        self.calls.append((user_id, query))
+        return self.hits
 
 
 class FakeGalleryClient:
@@ -134,3 +234,67 @@ class FakeGalleryClient:
         if self.error is not None:
             raise self.error
         return self.search_result
+
+
+class FakeMusicClient(MusicClient):
+    """Stand-in for :class:`music.client.MusicClient` for the music tool tests.
+
+    Returns the configured results, records every call as ``(method, user_id, argument)``, and
+    raises ``error`` from every method when it is set (e.g. ``SubsonicNotFound``). It never
+    touches NATS.
+    """
+
+    def __init__(
+        self,
+        folders: Sequence[MusicFolder] | None = None,
+        search: SearchResult | None = None,
+        artist: Artist | None = None,
+        album: Album | None = None,
+        song: Track | None = None,
+        playlists: Sequence[Playlist] | None = None,
+        playlist: Playlist | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.folders = list(folders or [])
+        self.search = search if search is not None else SearchResult()
+        self.artist = artist
+        self.album = album
+        self.song = song
+        self.playlists = list(playlists or [])
+        self.playlist = playlist
+        self.error = error
+        self.calls: list[tuple[str, str, Any]] = []
+
+    async def _record(self, method: str, user_id: str, argument: Any = None) -> None:
+        self.calls.append((method, user_id, argument))
+        if self.error is not None:
+            raise self.error
+
+    async def get_music_folders(self, user_id: str) -> list[MusicFolder]:
+        await self._record("getMusicFolders", user_id)
+        return self.folders
+
+    async def search3(self, user_id: str, query: str) -> SearchResult:
+        await self._record("search3", user_id, query)
+        return self.search
+
+    async def get_artist(self, user_id: str, artist_id: str) -> Artist | None:
+        await self._record("getArtist", user_id, artist_id)
+        return self.artist
+
+    async def get_album(self, user_id: str, album_id: str) -> Album | None:
+        await self._record("getAlbum", user_id, album_id)
+        return self.album
+
+    async def get_song(self, user_id: str, song_id: str) -> Track | None:
+        await self._record("getSong", user_id, song_id)
+        return self.song
+
+    async def get_playlists(self, user_id: str) -> list[Playlist]:
+        await self._record("getPlaylists", user_id)
+        return self.playlists
+
+    async def get_playlist(self, user_id: str, playlist_id: str) -> Playlist | None:
+        await self._record("getPlaylist", user_id, playlist_id)
+        return self.playlist
+

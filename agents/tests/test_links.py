@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from chat.agent_factory import AgentFactory, ChatAgent
 from chat.links import AgentLink, LinkCollector
+from chat.prompts import DOCUMENT_CHAT_PROMPT
 from chat.session_service import SessionService
 from chat.tools import ChatDeps
 from db import db_url
@@ -198,6 +199,94 @@ def test_persisted_turn_stores_link_fields_and_the_session_api_reads_them_back(
         (turn_id, "track", "", "", "tr-7", "Everything In Its Right Place"),
         (turn_id, "playlist", "", "", "pl-9", "Morning Mix"),
     ]
+
+
+class AlbumRefToolFactory(AgentFactory):
+    """Registers one album link from a tool whose result carries the ref, as US3's music tools do."""
+
+    def create(self, user_id: str, history: list[ModelMessage]) -> ChatAgent:
+        chat_agent = super().create(user_id, history)
+
+        @chat_agent.agent.tool
+        async def find_album(ctx: RunContext[ChatDeps]) -> dict[str, Any]:
+            """Find Kid A as an album whose result carries the link ref.
+
+            Use to store the album link with the ref its tool result returns.
+            Do not use for anything else.
+            """
+            ref = ctx.deps.links.add(AgentLink(kind="album", target_id="al-42", label="Kid A"))
+            return {"results": [{"name": "Kid A", "ref": ref}]}
+
+        return chat_agent
+
+
+def _album_ref_model(seen_refs: list[str]) -> FunctionModel:
+    """Call the demo tool once, then answer with the ref its tool result returned, inline."""
+
+    def tool_returns(messages: list[ModelMessage]) -> list[ToolReturnPart]:
+        return [
+            part
+            for message in messages
+            for part in message.parts
+            if isinstance(part, ToolReturnPart) and part.tool_name == "find_album"
+        ]
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del info
+        returns = tool_returns(messages)
+        if not returns:
+            return ModelResponse(parts=[ToolCallPart("find_album", {})])
+        [last] = returns
+        content: Any = last.content
+        seen_refs.extend(item["ref"] for item in content["results"])
+        return ModelResponse(parts=[TextPart("Listen to [Kid A](ref:L1).")])
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        returns = tool_returns(messages)
+        if not returns:
+            yield {0: DeltaToolCall(name="find_album", json_args="{}")}
+            return
+        [last] = returns
+        content: Any = last.content
+        seen_refs.extend(item["ref"] for item in content["results"])
+        yield "Listen to [Kid A](ref:L1)."
+
+    return FunctionModel(function=respond, stream_function=stream)
+
+
+def test_prompt_links_tool_results_by_ref_and_never_writes_paths_or_urls_as_links() -> None:
+    assert "`[text](ref:Ln)`" in DOCUMENT_CHAT_PROMPT
+    assert "never write paths or URLs as links" in DOCUMENT_CHAT_PROMPT
+
+
+def test_the_refs_in_a_tool_result_match_the_persisted_links(
+    app: Any, client: Any, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    seen_refs: list[str] = []
+    app.state.factory = AlbumRefToolFactory(
+        model=_album_ref_model(seen_refs), retrieval_service=StubRetrieval(), spaces_client=StubSpaces()
+    )
+    created = client.post("/api/v1/chat/sessions", json={"title": "Music"}).json()
+    session_id = created["id"]
+
+    with client.stream(
+        "POST", f"/api/v1/chat/sessions/{session_id}/messages/stream", json={"message": "do I have Kid A?"}
+    ) as response:
+        body = response.read().decode()
+    events = [json.loads(line.removeprefix("data: ")) for line in body.splitlines() if line.startswith("data: ")]
+
+    done = [event for event in events if event["type"] == "done"]
+    assert done
+    citations = done[0]["citations"]
+    # The refs the tool result returned are exactly the refs persisted with the answer.
+    assert seen_refs == ["L1"]
+    assert citations == [ALBUM]
+    assert [citation["ref"] for citation in citations] == seen_refs
+
+    messages = client.get(f"/api/v1/chat/sessions/{session_id}/messages").json()
+    assistant = [message for message in messages if message["role"] == "assistant"]
+    assert [message["citations"] for message in assistant] == [[ALBUM]]
 
 
 LEGACY_CITATION = {

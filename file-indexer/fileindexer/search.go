@@ -197,6 +197,7 @@ func (s *search) handleMessage(msg *nats.Msg) {
 			Reply: map[string]any{
 				"providerId": file.ProviderId,
 				"path":       file.Path,
+				"isDir":      file.IsDir,
 			},
 		}
 		data, _ := json.Marshal(reply)

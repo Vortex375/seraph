@@ -14,6 +14,7 @@ from chat.gallery_client import GalleryAiUnavailable
 from chat.links import AgentLink, LinkCollector
 from chat.photo_query import PhotoQueryDraft, PhotoQueryResolver, PhotoSearchDirectory
 from knowledge.seraph_knowledge import SeraphKnowledgeBase, SeraphKnowledgeDocument
+from music.client import MusicClient
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ class ChatDeps:
     knowledge: SeraphKnowledgeBase
     file_access: AgentFileAccessService | None = None
     gallery: PhotoSearchDirectory | None = None
+    music: MusicClient | None = None
     utc_offset: int = 0
     links: LinkCollector = field(default_factory=LinkCollector)
 
@@ -42,6 +44,11 @@ class ChatDeps:
         if self.gallery is None:
             raise RuntimeError("photo search is not configured")
         return self.gallery
+
+    def music_library(self) -> MusicClient:
+        if self.music is None:
+            raise RuntimeError("music tools are not configured")
+        return self.music
 
 
 def _hit_value(hit: Any, name: str) -> Any:
@@ -73,78 +80,148 @@ def _add_links_from_hits(collector: LinkCollector, hits: list[Any]) -> None:
             collector.add(link)
 
 
-async def search_files(ctx: RunContext[ChatDeps], query: str) -> Any:
-    """Find files whose path contains the given words; returns their paths, not their content.
+def _space_link(collector: LinkCollector, space: str, path: str, is_dir: bool, label: str) -> str:
+    """Add one Space-coordinate link (a folder for ``is_dir``, else a file) and return its ref."""
+    return collector.add(
+        AgentLink(
+            kind="folder" if is_dir else "file",
+            provider_id=space,
+            path=path,
+            label=label,
+        )
+    )
 
-    Use to locate a file by name, or a file that may not be indexed.
+
+async def list_spaces(ctx: RunContext[ChatDeps]) -> Any:
+    """List the Spaces (top-level file providers) the user has, as the file browser shows them.
+
+    Use when the user asks which Spaces exist, or to start walking from the top when the location is unknown.
+    Do not use for questions about document content; use search_knowledge_base.
+    """
+    spaces = await ctx.deps.files().list_spaces(user_id=ctx.deps.user_id)
+    return [
+        {
+            "space": space,
+            "ref": _space_link(ctx.deps.links, space, "/", True, space),
+        }
+        for space in spaces
+    ]
+
+
+async def list_folder(ctx: RunContext[ChatDeps], space: str, path: str = "/", page: int = 1) -> Any:
+    """List one page of a folder in a Space: folders first, then by name, at most 200 entries.
+
+    Use to walk from a Space's top level towards a file, or to answer what a folder contains.
+    Do not use to find a file when its location is unknown; use search_files.
+
+    Args:
+        space: The Space's name, as list_spaces shows it.
+        path: Space-relative folder path; "/" is the Space's top.
+        page: 1-based page number when the listing has more entries.
+    """
+    listing = await ctx.deps.files().list_folder(
+        user_id=ctx.deps.user_id, space=space, path=path, page=page
+    )
+    entries = [
+        {
+            "name": entry["name"],
+            "is_dir": entry["is_dir"],
+            "size": entry["size"],
+            "modified": entry["modified"],
+            "ref": _space_link(ctx.deps.links, space, entry["path"], entry["is_dir"], entry["path"]),
+        }
+        for entry in listing["entries"]
+    ]
+    return {
+        "space": space,
+        "entries": entries,
+        "page": listing["page"],
+        "total": listing["total"],
+        "has_more": listing["has_more"],
+    }
+
+
+async def search_files(ctx: RunContext[ChatDeps], query: str) -> Any:
+    """Search files and folders with the same search the file browser uses; returns locations, not content.
+
+    Use to find a file or folder by name or words from its name.
     Do not use for questions about what documents say; use search_knowledge_base.
 
     Args:
         query: Words from the file or folder name.
     """
     hits = await ctx.deps.files().search_files(user_id=ctx.deps.user_id, query=query)
-    _add_links_from_hits(ctx.deps.links, hits)
-    return hits
+    return [
+        {
+            "space": hit["space"],
+            "path": hit["path"],
+            "is_dir": hit["is_dir"],
+            "ref": _space_link(ctx.deps.links, hit["space"], hit["path"], hit["is_dir"], hit["path"]),
+        }
+        for hit in hits
+    ]
 
 
-async def list_directory(ctx: RunContext[ChatDeps], provider_id: str, path: str) -> Any:
-    """List the files and folders in a directory.
-
-    Use when the user asks what a folder contains, or to browse towards a file.
-    Do not use to find a file whose location is unknown; use search_files.
-
-    Args:
-        provider_id: Space/provider identifier.
-        path: Directory path to list.
-    """
-    return await ctx.deps.files().list_directory(user_id=ctx.deps.user_id, provider_id=provider_id, path=path)
-
-
-async def stat_file(ctx: RunContext[ChatDeps], provider_id: str, path: str) -> Any:
-    """Get a file's or folder's metadata: size, modification time, and whether it is a folder.
+async def file_info(ctx: RunContext[ChatDeps], space: str, path: str) -> Any:
+    """Get a file's or folder's details in a Space: size, modification time, and whether it is a folder.
 
     Use for questions about size, age, or existence of a known path.
-    Do not use to read content; use read_file_excerpt.
+    Do not use to read content; use read_file.
 
     Args:
-        provider_id: Space/provider identifier.
-        path: File or directory path to inspect.
+        space: The Space's name, as list_spaces shows it.
+        path: Space-relative file or folder path.
     """
-    info = await ctx.deps.files().stat_file(user_id=ctx.deps.user_id, provider_id=provider_id, path=path)
-    _add_links_from_hits(ctx.deps.links, [info])
-    return info
+    info = await ctx.deps.files().file_info(user_id=ctx.deps.user_id, space=space, path=path)
+    # The service normalized the model-supplied path; the link and the answer carry that, so a
+    # relative "taxes/report.txt" dedups against the "/taxes/report.txt" link of the same file.
+    normalized = info["path"]
+    ref = _space_link(ctx.deps.links, space, normalized, info["is_dir"], normalized)
+    return {
+        "space": space,
+        "path": normalized,
+        "is_dir": info["is_dir"],
+        "size": info["size"],
+        "modified": info["modified"],
+        "ref": ref,
+    }
 
 
-async def read_file_excerpt(
+async def read_file(
     ctx: RunContext[ChatDeps],
-    provider_id: str,
+    space: str,
     path: str,
     start_line: int = 1,
     max_lines: int = 80,
-    max_chars: int = 12000,
 ) -> Any:
-    """Read lines of text from a file at a known path.
+    """Read lines of text from a file in a Space at a known path.
 
     Use when you need a file's exact wording, or a file that search_knowledge_base does not cover.
-    Do not use to search across documents, or on folders or binary files.
+    Do not use for folders (use list_folder) or binary files (use file_info), and not to search documents; use search_knowledge_base.
 
     Args:
-        provider_id: Space/provider identifier.
-        path: File path to read.
+        space: The Space's name, as list_spaces shows it.
+        path: Space-relative file path.
         start_line: First line to include (1-based).
         max_lines: Maximum number of lines to read.
-        max_chars: Maximum characters to return.
     """
-    excerpt = await ctx.deps.files().read_file_excerpt(
+    excerpt = await ctx.deps.files().read_file(
         user_id=ctx.deps.user_id,
-        provider_id=provider_id,
+        space=space,
         path=path,
         start_line=start_line,
         max_lines=max_lines,
-        max_chars=max_chars,
     )
-    _add_links_from_hits(ctx.deps.links, [excerpt.get("reference", {})])
-    return excerpt
+    # The service normalized the model-supplied path; see file_info.
+    normalized = excerpt["path"]
+    ref = _space_link(ctx.deps.links, space, normalized, False, normalized)
+    return {
+        "text": excerpt["text"],
+        "start_line": excerpt["start_line"],
+        "end_line": excerpt["end_line"],
+        "truncated": excerpt["truncated"],
+        "ref": ref,
+    }
 
 
 async def search_knowledge_base(
@@ -260,5 +337,6 @@ def _errors_to_model(tool: Callable[..., Awaitable[Any]]) -> Callable[..., Await
 
 BASE_TOOLS: list[Callable[..., Any]] = [_errors_to_model(search_knowledge_base), _errors_to_model(search_photos)]
 FILE_TOOLS: list[Callable[..., Any]] = [
-    _errors_to_model(tool) for tool in (search_files, list_directory, stat_file, read_file_excerpt)
+    _errors_to_model(tool)
+    for tool in (list_spaces, list_folder, search_files, file_info, read_file)
 ]
