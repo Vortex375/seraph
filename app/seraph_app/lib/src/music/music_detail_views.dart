@@ -234,10 +234,15 @@ class AlbumDetailView extends StatefulWidget {
     this.onPlayAll,
     this.onPlay,
     this.onPlayNext,
+    this.highlightTrackId,
   });
 
   /// The album id passed to `getAlbum`.
   final String albumId;
+
+  /// The track the deep link (`/music/album?...&track=`) points at: that
+  /// row is highlighted and scrolled into view once the album loads.
+  final String? highlightTrackId;
 
   /// The client to talk to; defaults to the registered [SubsonicClient].
   final SubsonicClient? client;
@@ -261,6 +266,23 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
   Album? _album;
   String? _error;
 
+  /// The album (or the track-only link target) no longer exists on the
+  /// server; the page shows "No longer available" instead (FR-008 edge
+  /// case: the link was removed since the answer).
+  bool _notFound = false;
+
+  /// The key of the highlighted track row, so the list can scroll to it.
+  final GlobalKey _highlightKey = GlobalKey();
+
+  /// The track list's scroll controller, for the deep-link scroll.
+  final ScrollController _trackScroll = ScrollController();
+
+  @override
+  void dispose() {
+    _trackScroll.dispose();
+    super.dispose();
+  }
+
   /// Mirrors `album.starred != null` so the toggle can flip locally without
   /// refetching; null on the model means unstarred.
   bool _starred = false;
@@ -277,6 +299,7 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
     setState(() {
       _album = null;
       _error = null;
+      _notFound = false;
     });
     try {
       final result = await _client.call('getAlbum', {'id': widget.albumId});
@@ -285,12 +308,46 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
       if (!mounted) return;
       setState(() {
         _album = album;
+        _notFound = album == null;
         _starred = album != null && album.starred != null;
+      });
+      if (album != null && widget.highlightTrackId != null) {
+        _scrollToHighlight();
+      }
+    } on SubsonicException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _notFound = e.code == subsonicDataNotFoundCode;
+        _error = _notFound ? null : describeSubsonicError(e);
       });
     } on Exception catch (e) {
       if (!mounted) return;
       setState(() => _error = describeSubsonicError(e));
     }
+  }
+
+  /// Scrolls the highlighted track row into view once the album is up.
+  ///
+  /// The list builds only its visible rows, so the target row does not
+  /// exist yet: first jump near it (a row is roughly 80px), then place it
+  /// exactly with [Scrollable.ensureVisible] once it is built.
+  void _scrollToHighlight() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_trackScroll.hasClients) return;
+      final songs = _album?.songs ?? const <TrackChild>[];
+      final index =
+          songs.indexWhere((track) => track.id == widget.highlightTrackId);
+      if (index < 0) return;
+      _trackScroll.jumpTo(
+        (index * 80.0 - 100).clamp(0.0, _trackScroll.position.maxScrollExtent),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final context = _highlightKey.currentContext;
+        if (context != null) {
+          Scrollable.ensureVisible(context, alignment: 0.1);
+        }
+      });
+    });
   }
 
   Future<void> _toggleStar() async {
@@ -366,6 +423,9 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
     if (error != null) {
       return SubsonicErrorBody(message: error, onRetry: _load);
     }
+    if (_notFound) {
+      return const Center(child: Text('No longer available'));
+    }
     if (album == null) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -394,6 +454,7 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
           child: album.songs.isEmpty
               ? const Center(child: Text('No tracks'))
               : ListView.builder(
+                  controller: _trackScroll,
                   itemCount: album.songs.length,
                   itemBuilder: (context, i) =>
                       _trackTile(context, album.songs, i),
@@ -411,7 +472,12 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
       if (track.artist.isNotEmpty) track.artist,
       if (track.duration > 0) formatSubsonicDuration(track.duration),
     ].join(' · ');
+    final highlighted = widget.highlightTrackId != null &&
+        track.id == widget.highlightTrackId;
     return ListTile(
+      key: highlighted ? _highlightKey : null,
+      selected: highlighted,
+      selectedTileColor: Theme.of(context).colorScheme.secondaryContainer,
       leading: Text(
         track.trackNumber != null ? '${track.trackNumber}' : '${index + 1}',
         textAlign: TextAlign.center,

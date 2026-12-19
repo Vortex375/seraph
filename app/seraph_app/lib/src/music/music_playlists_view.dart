@@ -243,6 +243,11 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
   Playlist? _playlist;
   String? _error;
 
+  /// The playlist no longer exists on the server (error 70, or an empty
+  /// reply); the page shows "No longer available" instead (FR-008 edge
+  /// case: the link was removed since the answer).
+  bool _notFound = false;
+
   @override
   void initState() {
     super.initState();
@@ -254,11 +259,21 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
     setState(() {
       _playlist = null;
       _error = null;
+      _notFound = false;
     });
     try {
       final playlist = await _client.getPlaylist(widget.playlistId);
       if (!mounted) return;
-      setState(() => _playlist = playlist);
+      setState(() {
+        _playlist = playlist;
+        _notFound = playlist == null;
+      });
+    } on SubsonicException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _notFound = e.code == subsonicDataNotFoundCode;
+        _error = _notFound ? null : describeSubsonicError(e);
+      });
     } on Exception catch (e) {
       if (!mounted) return;
       setState(() => _error = describeSubsonicError(e));
@@ -357,6 +372,9 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
     final error = _error;
     if (error != null) {
       return SubsonicErrorBody(message: error, onRetry: _load);
+    }
+    if (_notFound) {
+      return const Center(child: Text('No longer available'));
     }
     if (_playlist == null) {
       return const Center(child: CircularProgressIndicator());
