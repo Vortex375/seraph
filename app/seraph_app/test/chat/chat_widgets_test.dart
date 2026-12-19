@@ -7,6 +7,7 @@ import 'package:get/get.dart' hide Response;
 import 'package:seraph_app/src/chat/chat_models.dart';
 import 'package:seraph_app/src/chat/chat_widgets.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
+import 'package:seraph_app/src/file_browser/file_browser_view.dart';
 import 'package:seraph_app/src/file_viewer/file_viewer_view.dart';
 import 'package:seraph_app/src/gallery/gallery_grid_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_image_loader.dart';
@@ -17,6 +18,7 @@ import 'package:seraph_app/src/gallery/mirror/gallery_erase_service.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror_database.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
+import 'package:seraph_app/src/music/music_routes.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
 
@@ -353,4 +355,203 @@ void main() {
       expect(find.text('Sources'), findsOneWidget);
     });
   });
+
+  // T014 (US2): links in the answer open the matching page. An inline
+  // `[x](ref:L2)` resolves against the message's own links and nothing
+  // else: unknown refs render as plain text, other schemes are not
+  // followed, every kind shows its icon and opens its destination, and a
+  // legacy citation without a kind keeps opening the file viewer.
+  group('answer links', () {
+    late _RecordingObserver observer;
+
+    setUp(() {
+      Get.testMode = true;
+      Get.reset();
+      observer = _RecordingObserver();
+    });
+
+    tearDown(() {
+      Get.reset();
+    });
+
+    Widget wrap(ChatMessage message) {
+      return GetMaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: ChatMessageCard(message: message)),
+        ),
+        getPages: [
+          for (final route in [
+            FileViewerView.routeName,
+            FileBrowserView.routeName,
+            kMusicAlbumRouteName,
+            kMusicPlaylistRouteName,
+          ])
+            GetPage(name: route, page: () => const Scaffold(body: SizedBox.shrink())),
+        ],
+        navigatorObservers: [observer],
+      );
+    }
+
+    ChatMessage assistant(String content, List<ChatLink> links) => ChatMessage(
+          id: 'msg-links',
+          role: 'assistant',
+          content: content,
+          createdAt: DateTime.parse('2026-04-12T00:00:00Z'),
+          citations: links,
+        );
+
+    testWidgets('a resolved ref: link is tappable and opens its destination',
+        (tester) async {
+      final message = assistant('[Kid A](ref:L2)', [
+        const ChatLink(
+            label: 'Kid A', kind: 'album', targetId: 'al-42', ref: 'L2'),
+      ]);
+
+      await tester.pumpWidget(wrap(message));
+      await tester.pump();
+
+      expect(find.text('Kid A'), findsOneWidget);
+      await tester.tap(find.text('Kid A'));
+      await tester.pumpAndSettle();
+
+      expect(observer.pushedRoutes, contains('/music/album?id=al-42'));
+    });
+
+    testWidgets('an unknown ref: renders as plain text and opens nothing',
+        (tester) async {
+      final message = assistant('[ghost](ref:L9)', [
+        const ChatLink(
+            label: 'Kid A', kind: 'album', targetId: 'al-42', ref: 'L2'),
+      ]);
+
+      await tester.pumpWidget(wrap(message));
+      await tester.pump();
+
+      // The unresolved link collapsed to its plain label.
+      expect(find.text('ghost'), findsOneWidget);
+      await tester.tap(find.text('ghost'));
+      await tester.pumpAndSettle();
+
+      expect(observer.pushedRoutes.where((r) => r != '/'), isEmpty);
+    });
+
+    testWidgets('http: and file: links in an answer are not followed',
+        (tester) async {
+      final message = assistant('[site](https://example.com)', const []);
+
+      await tester.pumpWidget(wrap(message));
+      await tester.pump();
+      await tester.tap(find.text('site'));
+      await tester.pumpAndSettle();
+      expect(observer.pushedRoutes.where((r) => r != '/'), isEmpty);
+
+      final fileMessage = assistant('[local](file:/tmp/secret.txt)', const []);
+      await tester.pumpWidget(wrap(fileMessage));
+      await tester.pump();
+      await tester.tap(find.text('local'));
+      await tester.pumpAndSettle();
+      expect(observer.pushedRoutes.where((r) => r != '/'), isEmpty);
+    });
+
+    testWidgets('every kind shows its icon and opens its destination',
+        (tester) async {
+      final message = assistant('Links:', const [
+        ChatLink(
+            providerId: 'space-a',
+            path: '/docs/spec.md',
+            label: 'spec.md'),
+        ChatLink(
+            providerId: 'space-a',
+            path: '/docs',
+            label: 'docs',
+            kind: 'folder'),
+        ChatLink(label: 'Kid A', kind: 'album', targetId: 'al-42'),
+        ChatLink(
+            label: 'Tree in the Field',
+            kind: 'track',
+            targetId: 'tr-7',
+            contextId: 'al-42'),
+        ChatLink(label: 'Road trip', kind: 'playlist', targetId: 'pl-3'),
+      ]);
+
+      await tester.pumpWidget(wrap(message));
+      await tester.pump();
+
+      // The link list shows one icon per kind next to each label.
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+      expect(
+          find.byIcon(Icons.insert_drive_file_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.folder_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.album_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.music_note_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.queue_music_outlined), findsOneWidget);
+      expect(find.text('Road trip'), findsOneWidget);
+
+      // Each row opens its destination.
+      final expectations = <String, String>{
+        'spec.md': '/view?path=space-a%2Fdocs%2Fspec.md',
+        'docs': '/files?path=%2Fspace-a%2Fdocs',
+        'Kid A': '/music/album?id=al-42',
+        'Tree in the Field': '/music/album?id=al-42&track=tr-7',
+        'Road trip': '/music/playlist?id=pl-3',
+      };
+      for (final entry in expectations.entries) {
+        await tester.tap(find.text(entry.key));
+        await tester.pumpAndSettle();
+        expect(observer.pushedRoutes.last, entry.value);
+        Get.back();
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('a legacy citation without kind opens the file viewer',
+        (tester) async {
+      final message = assistant('Links:', const [
+        ChatLink(
+            providerId: 'space-a',
+            path: '/team/spec.md',
+            label: '/team/spec.md'),
+      ]);
+
+      await tester.pumpWidget(wrap(message));
+      await tester.pump();
+
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('/team/spec.md'));
+      await tester.pumpAndSettle();
+
+      expect(observer.pushedRoutes, contains('/view?path=space-a%2Fteam%2Fspec.md'));
+      expect(Get.currentRoute, startsWith(FileViewerView.routeName));
+      expect(Get.parameters['path'], 'space-a/team/spec.md');
+    });
+
+    testWidgets('a legacy citation without a Space renders but does not navigate',
+        (tester) async {
+      final message = assistant('Links:', const [
+        ChatLink(path: '/legacy/path.txt', label: '/legacy/path.txt'),
+      ]);
+
+      await tester.pumpWidget(wrap(message));
+      await tester.pump();
+
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('/legacy/path.txt'));
+      await tester.pumpAndSettle();
+
+      expect(observer.pushedRoutes.where((r) => r != '/'), isEmpty);
+    });
+  });
+}
+
+class _RecordingObserver extends NavigatorObserver {
+  final List<String?> pushedRoutes = <String?>[];
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPush(route, previousRoute);
+    pushedRoutes.add(route.settings.name);
+  }
 }
