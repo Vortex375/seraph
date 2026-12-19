@@ -253,7 +253,10 @@ func (g *GalleryProvider) sweepReextract(ctx context.Context, photo GalleryPhoto
 	}
 
 	if feedVisibleExtractionChanged(photo, meta, capturedAt, offset, source, lat, lon, place) {
+		var stampedSeq int64
+		var matched bool
 		err = g.withSequence(ctx, func(seq int64) error {
+			stampedSeq = seq
 			update := bson.M{"$set": bson.M{
 				"capturedAt":       capturedAt,
 				"capturedAtOffset": offset,
@@ -272,11 +275,21 @@ func (g *GalleryProvider) sweepReextract(ctx context.Context, photo GalleryPhoto
 				"geoVersion":       geoVersionFor(place),
 				"seq":              seq,
 			}}
-			_, err := g.photos.UpdateOne(ctx, filter, update)
-			return err
+			res, err := g.photos.UpdateOne(ctx, filter, update)
+			if err != nil {
+				return err
+			}
+			matched = res.MatchedCount > 0
+			return nil
 		})
 		if err != nil {
 			return fmt.Errorf("sweep upsert %s/%s: %w", photo.ProviderId, photo.Path, err)
+		}
+		if matched {
+			// the Capture Date (and anything else feed-visible) changed:
+			// publish the metadata just written with the new seq, so
+			// gallery-ai updates without re-analysing (research R3).
+			g.dispatchPhotoChanged(ctx, photo.ProviderId, photo.Path, events.GalleryPhotoMetadata, stampedSeq, photoMetaFor(capturedAt, offset, place))
 		}
 		return nil
 	}
@@ -339,15 +352,30 @@ func (g *GalleryProvider) sweepGeoResolvePass(ctx context.Context) error {
 			}
 
 			if !placeEqual(photo.Place, place) {
+				var stampedSeq int64
+				var matched bool
 				err = g.withSequence(ctx, func(seq int64) error {
+					stampedSeq = seq
 					update := bson.M{"$set": bson.M{
 						"place":      place,
 						"geoVersion": geo.Version,
 						"seq":        seq,
 					}}
-					_, err := g.photos.UpdateOne(ctx, writeFilter, update)
-					return err
+					res, err := g.photos.UpdateOne(ctx, writeFilter, update)
+					if err != nil {
+						return err
+					}
+					matched = res.MatchedCount > 0
+					return nil
 				})
+				if matched {
+					// the Place changed: publish the metadata as it now
+					// stands - the photo's stored Capture Date plus the
+					// freshly resolved Place - with the new seq, so
+					// gallery-ai updates without re-analysing (research
+					// R3).
+					g.dispatchPhotoChanged(ctx, photo.ProviderId, photo.Path, events.GalleryPhotoMetadata, stampedSeq, photoMetaFor(photo.CapturedAt, photo.CapturedAtOffset, place))
+				}
 			} else {
 				update := bson.M{"$set": bson.M{"geoVersion": geo.Version}}
 				_, err = g.photos.UpdateOne(ctx, writeFilter, update)

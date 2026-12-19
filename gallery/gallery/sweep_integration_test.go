@@ -428,14 +428,14 @@ func TestSweepPlaceReresolvePublishesMetadataEvent(t *testing.T) {
 		// coordinates, no place yet, at the current metadata version:
 		// only the geo pass visits this one.
 		insertStalePhoto(t, db, "physical-photos", path, bson.M{
-			"capturedAtSource":   gallery.CaptureDateSourceExif,
-			"capturedAt":         int64(1625492800),
-			"capturedAtOffset":   7200,
-			"metadataVersion":    3,
-			"geoVersion":         0,
-			"lat":                38.7223,
-			"lon":                -9.1393,
-			"seq":                int64(100),
+			"capturedAtSource": gallery.CaptureDateSourceExif,
+			"capturedAt":       int64(1625492800),
+			"capturedAtOffset": 7200,
+			"metadataVersion":  3,
+			"geoVersion":       0,
+			"lat":              38.7223,
+			"lon":              -9.1393,
+			"seq":              int64(100),
 		})
 	})
 
@@ -501,13 +501,13 @@ func TestSweepWithoutSeqBumpPublishesNothing(t *testing.T) {
 		// nothing feed-visible: bookkeeping-only bump, no Seq.
 		writeFixture(t, dir, "/holidays/nothing-changed.png", gallerytest.BuildPNG(t, 7, 5))
 		insertStalePhoto(t, db, "physical-photos", "/holidays/nothing-changed.png", bson.M{
-			"mime":             "image/png",
-			"capturedAt":       int64(1600000000),
-			"width":            7,
-			"height":           5,
-			"orientation":      0,
-			"metadataPending":  false,
-			"metadataVersion":  2,
+			"mime":            "image/png",
+			"capturedAt":      int64(1600000000),
+			"width":           7,
+			"height":          5,
+			"orientation":     0,
+			"metadataPending": false,
+			"metadataVersion": 2,
 		})
 	})
 
@@ -522,8 +522,8 @@ func TestSweepWithoutSeqBumpPublishesNothing(t *testing.T) {
 	// ...and no Seq moved for any of them (nothing-changed.png was seeded
 	// at the insertStalePhoto default of 0)
 	for path, seededSeq := range map[string]int64{
-		"/holidays/ocean.jpg":          100,
-		"/holidays/same-place.jpg":     100,
+		"/holidays/ocean.jpg":           100,
+		"/holidays/same-place.jpg":      100,
 		"/holidays/nothing-changed.png": 0,
 	} {
 		photo := findPhoto(t, db, "physical-photos", path)
