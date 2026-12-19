@@ -568,9 +568,9 @@ void main() {
 
       final result = await c.ask(grid, 'Anna at the beach');
 
-      expect(result.ambiguousPeople, [
-        (name: 'Anna', persons: ['Anna Smith', 'Anna Jones']),
-      ]);
+      expect(result.ambiguousPeople.single.name, 'Anna');
+      expect(result.ambiguousPeople.single.persons,
+          ['Anna Smith', 'Anna Jones']);
       // The warning is not a reason to drop the matches: both are pills.
       expect(grid.filter.value.ai!.persons.map((p) => p.id), ['a1', 'a2']);
     });
@@ -586,9 +586,9 @@ void main() {
       final result = await c.ask(grid, 'Anna or Zoe at the beach');
 
       expect(result.searchedAsPlainText, isTrue);
-      expect(result.ambiguousPeople, [
-        (name: 'Anna', persons: ['Anna Smith', 'Anna Jones']),
-      ]);
+      expect(result.ambiguousPeople.single.name, 'Anna');
+      expect(result.ambiguousPeople.single.persons,
+          ['Anna Smith', 'Anna Jones']);
     });
 
     test('a newer ask wins over a slower older one', () async {
@@ -705,9 +705,9 @@ void main() {
 
       final result = await service.parseQuery('Anna at the beach');
 
-      expect(result.ambiguousPeople, [
-        (name: 'Anna', persons: ['Anna Smith', 'Anna Jones']),
-      ]);
+      expect(result.ambiguousPeople.single.name, 'Anna');
+      expect(result.ambiguousPeople.single.persons,
+          ['Anna Smith', 'Anna Jones']);
       expect(result.persons.map((p) => p.name), ['Anna Smith', 'Anna Jones']);
     });
 

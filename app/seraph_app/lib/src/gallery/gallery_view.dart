@@ -569,38 +569,42 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('Searched as plain text')));
     }
-    // US4 / FR-002: whatever the server could not resolve is told back by
-    // the name the user typed, in ONE message - never dropped in silence.
-    // The rest of the search has already applied as pills above.
-    final unresolved = _unresolvedMessage(
-        result.unresolvedPeople, result.unresolvedPlace);
+    // US4 / FR-002: whatever the server could not resolve - and every
+    // typed name that matched more than one Person - is told back in ONE
+    // message - never dropped in silence. The rest of the search, including
+    // the ambiguous Persons' pills, has already applied above.
+    final unresolved = _unresolvedMessage(result.unresolvedPeople,
+        result.unresolvedPlace, result.ambiguousPeople);
     if (unresolved != null) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(unresolved)));
     }
   }
 
-  /// The US4 report for the names [GallerySearchController.ask] could not
-  /// resolve: people as `No person called "Zoe"`, a place as `No photos
-  /// taken in a place called "Atlantis"`, and both together in one combined
-  /// message. Null when there is nothing to report.
-  static String? _unresolvedMessage(List<String> people, String? place) {
-    if (people.isEmpty && place == null) {
+  /// The US4 report for everything the search could not resolve cleanly:
+  /// people as `No person called "Zoe"`, a place as `No photos taken in a
+  /// place called "Atlantis"`, and a name that matched several Persons as
+  /// `"Anna" matched Anna Smith and Anna Jones` (FR-002) - all in ONE
+  /// combined message. Null when there is nothing to report.
+  static String? _unresolvedMessage(List<String> people, String? place,
+      List<GalleryAmbiguousName> ambiguous) {
+    final parts = <String>[
+      if (people.isNotEmpty)
+        'No person called ${people.map((p) => '"$p"').join(' and ')}',
+      if (place != null) 'No photos taken in a place called "$place"',
+      for (final a in ambiguous)
+        '"${a.name}" matched ${a.persons.join(' and ')}',
+    ];
+    if (parts.isEmpty) {
       return null;
     }
-    final personPart = people.isEmpty
-        ? null
-        : 'No person called ${people.map((p) => '"$p"').join(' and ')}';
-    final placePart =
-        place == null ? null : 'No photos taken in a place called "$place"';
-    if (personPart != null) {
-      // Joined, the place reads as the second half of one sentence; on its
-      // own it is the whole message and keeps its capital.
-      return placePart == null
-          ? personPart
-          : '$personPart and ${placePart[0].toLowerCase()}${placePart.substring(1)}';
-    }
-    return placePart!;
+    // Joined, the later parts read as continuations of one sentence; each
+    // part keeps its own wording on its own.
+    return [
+      parts.first,
+      for (final part in parts.skip(1))
+        '${part[0].toLowerCase()}${part.substring(1)}',
+    ].join(' and ');
   }
 
   /// Drops one of the plain filters and searches again with what is left, so
