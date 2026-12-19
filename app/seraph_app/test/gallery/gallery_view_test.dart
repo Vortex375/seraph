@@ -1394,6 +1394,38 @@ void main() {
         'Anna at the beach in Lisbon');
   });
 
+  testWidgets('the app bar shows that a query is being understood while it '
+      'waits', (tester) async {
+    await setUpGallery(itemCount: 3);
+    final service = putAskSearch();
+    final parse = Completer<GalleryParsedQuery>();
+    service.parseAnswer = parse.future;
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Search photos'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'dog in the snow');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    // One frame, not a settle: the spinner animates for as long as the query
+    // waits, so pumpAndSettle here would never come back.
+    await tester.pump();
+    expect(
+        find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byType(CircularProgressIndicator)),
+        findsOneWidget,
+        reason: 'FR-016');
+
+    parse.complete(GalleryParsedQuery(text: 'dog'));
+    service.hits = ['/Photos/photo-0.jpg'];
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(controller.filter.value.ai!.text, 'dog');
+    expect(find.byType(TextField), findsNothing, reason: 'the field closes');
+  });
+
   testWidgets('a query that cannot be understood is searched as plain text, '
       'and the user is told so', (tester) async {
     await setUpGallery(itemCount: 3);

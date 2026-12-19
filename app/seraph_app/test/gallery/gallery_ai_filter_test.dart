@@ -523,6 +523,20 @@ void main() {
       expect(grid.filter.value.ai!.persons, isEmpty);
     });
 
+    test('a fallback still reports what could not be resolved', () async {
+      // Nothing usable came back, but both names the user typed did not
+      // resolve either - and those are reported, not dropped (FR-002).
+      service.parseAnswer = const GalleryParsedQuery(
+          unresolvedPeople: ['Zoe'], unresolvedPlace: 'Atlantis');
+
+      final result = await c.ask(grid, 'photos of Zoe in Atlantis');
+
+      expect(result.searchedAsPlainText, isTrue);
+      expect(grid.filter.value.ai!.text, 'photos of Zoe in Atlantis');
+      expect(result.unresolvedPeople, ['Zoe']);
+      expect(result.unresolvedPlace, 'Atlantis');
+    });
+
     test('hand back the unresolved names to the caller', () async {
       service.parseAnswer = const GalleryParsedQuery(
         place: lisbon,

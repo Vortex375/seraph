@@ -698,8 +698,8 @@ class FakeGalleryService extends GalleryService {
     if (answer is Exception) {
       throw answer;
     }
-    throw StateError(
-        'FakeGalleryService.parseAnswer takes a query, a future of one, or an exception');
+    throw StateError('FakeGalleryService.parseAnswer takes a query, a '
+        'future of one, or an exception');
   }
 
   @override

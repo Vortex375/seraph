@@ -137,7 +137,15 @@ class GallerySearchController extends GetxController {
     }
     if (parsed == null || parsed.isEmpty) {
       final ok = await applyAi(grid, text: query, query: query);
-      return GalleryAskResult(searchedAsPlainText: true, succeeded: ok);
+      // An answer with nothing usable in it can still name what could not be
+      // resolved - "photos of Zoe in Atlantis" resolves to nothing at all -
+      // and those names are reported either way (FR-002, US4).
+      return GalleryAskResult(
+        searchedAsPlainText: true,
+        succeeded: ok,
+        unresolvedPeople: parsed?.unresolvedPeople ?? const [],
+        unresolvedPlace: parsed?.unresolvedPlace,
+      );
     }
 
     // Place and dates land on the filter BEFORE the search, because
