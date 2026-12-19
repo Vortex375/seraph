@@ -175,6 +175,10 @@ uv run pytest tests/test_chat_api.py -k test_create_message -v
 Notes:
 - The ingestion integration tests (`test_ingestion_integration.py`) additionally
   require `OPENAI_API_KEY` to be set; they are skipped otherwise.
+- A running dev-stack agents container also consumes `SERAPH_FILE_CHANGED` from the same NATS,
+  stealing messages from `test_ingestion_create_update_delete` (it fails, not skips). Stop
+  `agents-api` before that suite; the `test_chat_docker_integration.py` tests need it up, so run
+  the two suites in separate passes.
 - `test_ingestion_integration.py` and `test_fileprovider_client_integration.py` start the Go
   `file-provider/cmd/fileprovider-testserver` via `go run`, so a Go toolchain must be on `PATH`.
 - `test_retrieval_repository.py` skips itself when Postgres is unreachable.

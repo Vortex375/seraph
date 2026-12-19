@@ -1,0 +1,128 @@
+# Quickstart run: 2026-12-19, branch `factory/002-ask-your-photos/WP12-a1` (attempt 1)
+
+Run of [quickstart.md](quickstart.md) §1–§6 plus the eval, on the dev stack rebuilt from this
+branch (`docker compose -p seraph -f docker-compose.dev.yml up -d --build`; the previously running
+stack was built 2026-12-11 and predated the feature, and its containers were pinned to a stale
+image, so the whole stack was force-recreated from the fresh build). Dev library: 6 test photos
+(`dirtest`, 3 Portugal — 2 Lisbon + 1 Cascais in May 2024 — 1 Kehl/DE June 2024, 2 without Place;
+all analysed; **no named people**, no Paris).
+
+## §1 Build gates (constitution III)
+
+Go (`DOCKER_HOST=unix:///home/vortex/.rd/docker.sock TESTCONTAINERS_RYUK_DISABLED=true`, run
+sequentially; `/tmp/gallery-ai-test-nats` removed before the gallery-ai run):
+
+| Module | `go build ./... && go test ./...` | Integration tests |
+|---|---|---|
+| events | ok | no Testcontainers tests in this module (unit only); all pass |
+| api-gateway | ok | `./e2e ./auth ./subsonic` re-run with `-v`: 60 PASS, **0 SKIP** — Testcontainers integration tests ran |
+| gallery | ok (62s) | `-v` re-run: 127 PASS, **0 SKIP/FAIL** |
+| gallery-ai | ok | `-v` re-run: 45 PASS, 0 FAIL; only `TestMLContract` and `TestTagCalibration` SKIP — the permitted env-gated opt-ins |
+
+Agents (`uv run ruff check . && uv run mypy . && uv run pytest`):
+
+- `ruff check .` — All checks passed.
+- `mypy .` — Success, no issues in 76 source files.
+- `pytest tests/` (with the dev DB/NATS env) — **141 passed, 0 failed**. Two passes were needed:
+  - With the agents container **stopped** (it otherwise consumes `SERAPH_FILE_CHANGED` from the
+    shared dev NATS and the ingestion integration test loses its messages): 141 passed, 4 skipped
+    (only the docker-API tests, skipped because the API was deliberately stopped). With
+    `OPENAI_API_KEY` set, the ingestion integration tests ran, including
+    `test_ingestion_create_update_delete`; without isolation the same test failed twice —
+    environment contention, not a code regression (it passes in isolation).
+  - With the agents container **up** and the key set: `tests/test_chat_docker_integration.py`
+    4/4 passed, including the real end-to-end agent reply with persistence.
+
+Flutter (`app/seraph_app`):
+
+- `flutter analyze` — **No issues found** (zero-issue gate met).
+- `flutter test` — **628 passed**.
+- `flutter build web --release --base-href=/app/` — **✓ Built build/web** (44s).
+- `android/` untouched → no APK build required.
+
+## §2 Metadata reaches gallery-ai (FR-008, SC-007)
+
+Gallery log: `photo replay complete (marker=photoMetadataReplay published=6)`.
+`select count(*) filter (where meta_seq is null) from photos where not deleted` → **0**. ✓
+
+The "restart mid-replay resumes" step was not exercised live: the library has 6 photos and the
+replay finishes in well under a second, so there is no window to interrupt. Resume semantics are
+covered by `gallery/gallery/photo_replay_integration_test.go`, which ran in the §1 gate.
+
+## §3 Server-side filters (FR-006, FR-007)
+
+Through the gateway (`http://localhost:8080`, dev auth off, so no bearer needed):
+
+| Query | Result |
+|---|---|
+| `country=PT&from=2024-05-01&to=2024-05-31` | 3 items — cascais, lisbon-1, lisbon-2 ✓ |
+| `country=PT&from=2024-06-01&to=2024-06-30` | 0 ✓ |
+| `country=DE&from=2024-05-01&to=2024-05-31` | 0 ✓ |
+| `country=DE&from=2024-06-01&to=2024-06-30` | 1 — kehl.jpg ✓ |
+| `country=PT` alone | 3 ✓ |
+| `from=foo` (invalid date) | 400 ✓ |
+
+Counts match the `gallery_ai.photos` rows exactly; the app grid reads the same server search, so
+"same count as the grid" holds. ✓
+
+## §4 Query understanding (FR-001–FR-004)
+
+`POST /api/v1/photos/query` via the gateway (note: the route is `/api/v1/photos/query`, the
+gateway does not strip the prefix):
+
+| q | Result |
+|---|---|
+| "Anna at the beach in Lisbon last summer" | text `beach`, Place Lisbon (PT/PT.14/locality 2267057), `2026-06-01`..`2026-08-31`, unresolved people `["Anna"]` — the dev library has no person Anna, so `unresolved` is correct instead of a resolved person ✓ |
+| "house in winter" | text contains "winter", no dates ✓ |
+| "Zoe in Paris" | `unresolved.people == ["Zoe"]` ✓ (place "Paris" also unresolved — none in the library) |
+
+## §4 Eval (SC-002): ran, but below the ≥ 90% expectation
+
+`uv run python scripts/eval_photo_query.py` with the dev stack's configured model
+(`deepseek/deepseek-v4.1-flash-1214` from the root `.env`): **23/30 (76.7%)** on two consecutive
+runs (pass count stable, individual failures vary with model non-determinism). Typical misses:
+spurious `tag` values ('birthday', 'beach', 'snow') where the expected draft has none, a missed
+place ('Bangkok'), 'grandma reading a book' not resolved to person 'Grandma'. `--offline` mode:
+30/30 (100%) — the parser wiring is correct; the shortfall is model prompt adherence.
+`CHAT_MODEL_NAME=gpt-5.4` (the compose fallback): 15/30 (50%), worse. **The ≥ 90% gate is not met
+with the configured model.** Whether to tune `PHOTO_QUERY_PROMPT`/cases or accept this is a
+product decision; recorded, not fabricated.
+
+## §5 App (US 1, 2, 4) — Chrome (`http://localhost:8080/app/`), not the browser pane
+
+- "Anna in Lisbon" → Place pill "Lisbon, Portugal", **no text pill**, grid shows only the 2 Lisbon
+  photos (May 2024). Person pill impossible here: the library has no named people, so "Anna" is
+  reported unresolved rather than turned into a pill. ✓ (data caveat)
+- Remove the Place pill → grid widens to all 6 photos, no new search request. Reopen search: the
+  field is empty — correct for this query, because nothing the server searches by was resolved
+  (no text/person/tag), and per `gallery_search_controller.ask` such a query is deliberately not
+  remembered. With a query that does resolve ("beach" → text pill), reopening the search field
+  prefills it with the typed query (FR-014 verified live: field reopened showing "beach"). ✓
+- "beach" → one text pill + the sort pill ("Newest first"/"Change sort order"); removing the pill
+  restores the full grid and the sort pill disappears. ("No photos match this filter" — none of
+  the 6 test images score above the CLIP min-score for "beach"; expected for placeholder images.)
+- "Anna and Ben" (two person pills) **not exercised**: the library has no people, so this cannot
+  produce person pills here. Covered by `gallery_view_test.dart` ("a parse result naming two
+  persons shows two person pills and sends both ids"), which ran in §1.
+- Agents container stopped, search "dog in the snow" → exactly one text pill with the whole query
+  and the plain-text fallback ("Searched as plain text" snackbar, `gallery_view.dart:570`; the
+  parse call 502s). ✓ (agents container restarted afterwards)
+- "Zoe in Paris" → whole query as one text pill, snackbar: *No person called "Zoe" and no photos
+  taken in a place called "Paris"*. The quickstart expected a Paris **pill** — that presumes Paris
+  exists in the library; with neither Zoe nor Paris present, unresolved reporting is the correct
+  behaviour (FR-002). ✓ (data caveat)
+
+## §6 Chat (US 3)
+
+- "photos from Portugal in May 2024" (instead of "last year" — the library's photos are from 2024,
+  not 2025) → reply lists exactly the 3 Portugal photos (cascais, lisbon-1, lisbon-2) with
+  thumbnails. ✓
+- Tap a thumbnail → Gallery opens at `#/gallery/photo?index=0` on the tapped photo (12 May 2024,
+  Cascais); behind it the grid carries the **"From chat"** pill filtered to the reply's 3 photos,
+  so the viewer swipes within the reply's set. ✓
+- "only the ones with Ben" → the agent reports Ben as unresolved (no such person in the library)
+  and honestly says the filter did not apply, instead of pretending to narrow. A narrower set is
+  impossible without a named person in the library. ✓ (data caveat)
+- SC-005 (user restricted to one of two Spaces) **not exercised**: the dev stack runs with
+  `SERAPH_AUTH_ENABLED=false` and no second restricted user exists; the scoping path is covered by
+  `agents/tests/test_spaces_access.py` (9 tests, ran in §1). Recorded as not runnable here.
