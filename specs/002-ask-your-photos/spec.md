@@ -11,6 +11,24 @@
 Vocabulary: [CONTEXT.md](../../CONTEXT.md) (Gallery Item, Capture Date, Place, Space). This feature introduces
 one new term, **Photo Query** (see Key Entities), to be added to `CONTEXT.md` before it appears in code.
 
+## Clarifications
+
+### Session 2026-12-19
+
+- Q: When a partial name like "Anna" matches more than one Person (Anna Smith, Anna Jones), which photos
+  should the search return? → A: Every matching Person is added as a required person (one pill each) and
+  the user is warned; they remove the pills of the people they did not mean. No new choosing flow.
+- Q: Which typed names count as a partial match for a Person's name? → A: Whole words, ignoring case:
+  every typed word must equal a whole word of the name, in any order ("anna", "smith", "smith anna" →
+  Anna Smith; "an" matches nothing). When any Person's full name equals the typed name, only those exact
+  matches are used.
+- Q: Should a partial name that matches exactly one Person still warn the user? → A: No. The warning
+  fires only when a name matched more than one Person; a single match just shows the full name on its
+  pill.
+- Q: In the chat, how does the agent handle a name that matched several Persons? → A: It searches the
+  same way as the Gallery (all matches required); the tool result lists the Persons the name matched,
+  and the reply names them and offers to narrow the search to one.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Type one sentence in the Gallery search bar (Priority: P1)
@@ -89,6 +107,9 @@ answer cites matching photos only, shows them as thumbnails, and that each thumb
    screen.
 3. **Given** a previous answer with photos, **When** the user asks "only the ones with Ben", **Then**
    the agent searches again with Ben added and shows the narrower set.
+6. **Given** Persons "Anna Smith" and "Anna Jones", **When** the user asks for "photos of Anna", **Then**
+   the agent searches for photos with both, its reply says "Anna" matched Anna Smith and Anna Jones, and
+   it offers to show only one of them.
 4. **Given** no photo matches, **When** the user asks, **Then** the agent says it found no matching
    photos and shows no thumbnails.
 5. **Given** the user has no access to a Space, **When** they ask for photos, **Then** no photo from
@@ -112,6 +133,9 @@ message names the unknown person.
    is applied and a message says no person called "Zoe" was found.
 2. **Given** no photo was taken in "Atlantis", **When** the user searches "beach in Atlantis", **Then**
    the text pill is applied and a message says no photos were taken in a place called "Atlantis".
+3. **Given** Persons "Anna Smith" and "Anna Jones", **When** the user searches "Anna at the beach",
+   **Then** person pills "Anna Smith" and "Anna Jones" are both applied and a message says "Anna"
+   matched Anna Smith and Anna Jones; removing one pill shows the photos of the other.
 
 ### Edge Cases
 
@@ -136,6 +160,9 @@ message names the unknown person.
 - Photos whose Capture Date or Place changes after the fact (a re-read of the photo, a new place
   dataset) are found under the new value from then on.
 - Two Persons with the same name count as one person, as they already do in search today.
+- A typed name that matches several differently named Persons ("Anna" → Anna Smith, Anna Jones) adds
+  all of them as required people, one pill each, and a warning names them; this usually narrows the
+  results to few or no photos until the user removes the pills of the people they did not mean.
 - The query understanding returns something unusable (empty, malformed, names a person not in the
   library): unusable parts are dropped, unknown names and places are reported (User Story 4), and if
   nothing usable is left the whole query is searched as text.
@@ -152,7 +179,13 @@ message names the unknown person.
   most one content tag.
 - **FR-002**: System MUST resolve people named in the query only against the user's own named Persons,
   and Places only against Places of photos the user can see; anything it cannot resolve MUST be reported
-  to the user by the name they typed, not silently dropped.
+  to the user by the name they typed, not silently dropped. A typed name matches a Person when, ignoring
+  case, it equals the Person's full name, or else when every typed word equals a whole word of the
+  Person's name, in any order (so a first or last name alone is enough); when any full name equals the
+  typed name, only those exact matches count. A name that matches more than one Person
+  MUST add every matching Person as a required person, and the user MUST be warned which Persons the
+  name matched; a name that matches exactly one Person (partially or exactly) raises no warning, its
+  pill shows the Person's full name.
 - **FR-003**: System MUST resolve relative dates against the current date and return them as a range of
   whole days, inclusive, in capture wall time (ADR 0003). A season, month or time of day MUST only become
   a date range when it is tied to a specific year or a relative time ("last summer", "March 2021");
@@ -196,6 +229,8 @@ message names the unknown person.
 
 - **FR-018**: The chat agent MUST be able to search photos with a Photo Query when the user asks for
   photos, and refine an earlier photo search in follow-up turns.
+- **FR-018a**: When a name in the agent's photo search matched more than one Person (FR-002), the agent's
+  reply MUST name the Persons it matched and offer to narrow the search to one of them.
 - **FR-019**: Photos the agent found MUST be attached to its reply as photo citations, taken only from
   what the search returned, never from the model's own text.
 - **FR-020**: The chat MUST show photo citations as thumbnails; tapping one MUST open the photo full
@@ -210,7 +245,8 @@ message names the unknown person.
 - **Photo Query**: What a user is looking for in their photos, in structured form: an optional visual
   description, a set of required people, an optional Place, an optional Capture Date range and an
   optional content tag. Produced by understanding a typed query, or chosen directly by the agent; shown
-  in the Gallery as filter pills. Also carries the names that could not be resolved, for reporting.
+  in the Gallery as filter pills. Also carries, for reporting, the names that could not be resolved and
+  the names that matched more than one Person (with the Persons each matched).
 - **Gallery Item** (existing): searched by the Photo Query; for searching, the server keeps each item's
   Capture Date wall day and Place alongside its visual and face analysis.
 - **Person** (existing): a named face cluster; a Photo Query names one or more Persons.
@@ -244,6 +280,8 @@ message names the unknown person.
   Gallery does not cache parsed queries.
 - Seasons tied to a specific time use northern-hemisphere months; the date pill shows the exact range so
   users can correct it. Seasons on their own are visual (FR-003).
+- Partial (whole-word) name matching applies to people only; Places and tags still match the full name,
+  ignoring case. Typos are not corrected.
 - A Photo Query holds at most one Place and one date range; "Lisbon or Porto", "2019 and 2021" and
   negations ("without Ben") are out of scope.
 - The existing search result cap (1000 photos per search) stays; because Place and date are now applied

@@ -21,10 +21,11 @@ What a user is looking for in their photos, in structured form. Two shapes:
 | Field | Type | Rule |
 |---|---|---|
 | `text`, `tag`, `capturedFrom`, `capturedTo` | as above | |
-| `persons` | `{id, name}[]` | one entry per resolved name (same-name Persons collapse to one) |
+| `persons` | `{id, name}[]` | every Person a typed name matched (exact full name wins, else all whole-word matches; R5); same-name Persons collapse to one; no Person twice |
 | `place` | `PlaceFilter?` | see below, with `label` e.g. "Paris, France" |
 | `unresolved.people` | string[] | names with no matching Person (User Story 4) |
 | `unresolved.place` | string? | place name with no matching Place |
+| `ambiguous` | `{name, persons: {id, name}[]}[]` | typed names that matched more than one Person, for the warning (FR-002); each listed person is also in `persons` |
 
 Empty query (all null/empty, nothing unresolved) → the app falls back to plain text (FR-015).
 
@@ -70,3 +71,6 @@ png, heic, heif, webp, gif, avif, dng and the gallery's other supported raw type
 `person: GalleryPerson?` → `persons: List<GalleryPerson>` (all required); adds `query: String?` (the typed
 query, refills the search field) and `label: String?` ("From chat" for a chat result set, which has no
 text/tag/persons but has keys). `activeCount` counts each person.
+
+The parsed answer (`GalleryParsedQuery` in `gallery_mirror.dart`) adds `ambiguousPeople`: the typed name and
+the matched Persons' names, read from `ambiguous`, for the snackbar.

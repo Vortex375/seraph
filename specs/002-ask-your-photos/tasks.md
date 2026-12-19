@@ -179,6 +179,7 @@ found.
 - **US3 (T032–T037)**: after Phase 2; T037 needs T026 (`label`). Independent of US1's parse endpoint.
 - **US4 (T038–T039)**: after T027.
 - **Polish (T040–T043)**: after the stories being shipped.
+- **Convergence (T044–T052)**: after T043. T044 → T045; T046 → T047 (needs T045); T048 → T049 (app half, parallel with the agents half, they meet only through contracts/http.md); T050 any time; T051 after T045, T047 and T049; T052 after T051.
 
 ### User Story Dependencies
 
@@ -240,3 +241,21 @@ Task: "T033 + T035 + T036 photo thumbnails in app/seraph_app/lib/src/chat/chat_w
 - Each test task is written first and must fail before its implementation task.
 - Commit per task or logical group, Conventional Commits scoped by module (`gallery-ai:`, `gallery:`, `agents:`, `app:`, `api-gateway:`, `events:`).
 - Never edit generated files. These contracts are hand-written JSON structs (plan Complexity Tracking).
+
+---
+
+## Phase 8: Convergence
+
+**Purpose**: The 2026-12-19 amendment (spec Clarifications): whole-word person matching, `ambiguous` names,
+FR-018a. Agents and app only; no Go, NATS or schema change, `android/` untouched. Each test task comes
+before the task it covers and must fail first.
+
+- [ ] T044 [P] Extend `agents/tests/test_photo_query_resolver.py` per research R5: `"anna"` and `"smith anna"` resolve to Anna Smith with `ambiguous == []`; `"an"` lands in `unresolved.people`; with Persons "Anna" and "Anna Smith", `"Anna"` gives only "Anna" (exact wins); with Anna Smith and Anna Jones, `"Anna"` gives both in `persons` and one `ambiguous` entry `{name: "Anna", persons: [both]}`; two same-name Persons still collapse to one and raise no ambiguity; a Person reached by two typed names appears once; `ResolvedPhotoQuery` serializes `ambiguous` per contracts/http.md. Also extend `agents/tests/test_photos_api.py`: `POST /api/v1/photos/query` with an ambiguous name returns `ambiguous` in its 200 body in the contracts/http.md shape (Constitution IV: the app↔agents boundary) per FR-002 (missing)
+- [ ] T045 In `agents/chat/photo_query.py`, implement R5 in `PhotoQueryResolver._match_people`: casefold and collapse whitespace; exact full-name matches win; otherwise every typed word must equal a whole word of the name; group matches by full name (most photos represents the group); add every group; dedupe persons by id; add `AmbiguousName {name, persons}` and `ResolvedPhotoQuery.ambiguous` (data-model.md). Update the module docstring. Makes T044 pass per FR-002 (missing)
+- [ ] T046 [P] Extend `agents/tests/test_photo_tool.py`: with Anna Smith and Anna Jones, `search_photos(people=["Anna"])` searches with both ids and returns `ambiguous: [{name: "Anna", matched: ["Anna Smith", "Anna Jones"]}]` (contracts/agent-tool.md); a single match returns `ambiguous: []` per FR-018a (missing)
+- [ ] T047 In `agents/chat/tools.py`, add `ambiguous` to the `search_photos` result per contracts/agent-tool.md and update its `people` docstring line (one line, what/when/when-not rule); in `agents/chat/prompts.py`, add one `DOCUMENT_CHAT_PROMPT` line: when `ambiguous` is non-empty, name the Persons each name matched and offer to search again with one full name. Makes T046 pass per FR-018a, US3/AC6 (missing)
+- [ ] T048 [P] Extend `app/seraph_app/test/gallery/gallery_view_test.dart` (and the `GalleryParsedQuery.fromJson` test): a parse result with two persons and `ambiguous` for "Anna" applies both pills and shows `"Anna" matched Anna Smith and Anna Jones`; with an unresolved name as well, both appear in one snackbar; a missing or empty `ambiguous` shows nothing new per US4/AC3 (missing)
+- [ ] T049 In `app/seraph_app/lib/src/gallery/mirror/gallery_mirror.dart` (data-model.md `GalleryParsedQuery.ambiguousPeople`), `gallery_search_controller.dart` (`GalleryAskResult`) and `gallery_view.dart` (`_unresolvedMessage` → one combined message), read `ambiguous` and show it in the existing snackbar after the pills are applied (research R8). Makes T048 pass per FR-002, US4/AC3 (missing)
+- [ ] T050 [P] Update the `chat/photo_query.py` entry in `AGENTS.md` (agents structure): people match by full name or by whole words, a name matching several Persons adds all of them and is listed in `ambiguous` per plan R5 (partial)
+- [ ] T051 Run the constitution III gates for the touched modules and report each result: `uv run ruff check . && uv run mypy . && uv run pytest` in `agents`; `flutter analyze` (zero issues), `flutter test` and `flutter build web --release --base-href=/app/` in `app/seraph_app`. No Go module or `android/` is touched per Constitution III (missing)
+- [ ] T052 Run the new quickstart checks (§4 Anna Smith/Anna Jones parse checks, §5 step 6, §6 step 5) on the dev stack (web app in Chrome, not the browser pane) and `agents/scripts/eval_photo_query.py` to confirm no regression against the recorded 76.7%; append the results to `specs/002-ask-your-photos/quickstart-run.md` per SC-002, US3/AC6, US4/AC3 (missing)

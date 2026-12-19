@@ -56,6 +56,9 @@ curl -s -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
 
 Expected: `text` ≈ "beach", one person Anna, Place Lisbon, `2026-06-01`..`2026-08-31`. Then
 `"house in winter"` → `text` contains "winter", no dates. `"Zoe in Paris"` → `unresolved.people == ["Zoe"]`.
+With Persons "Anna Smith" and "Anna Jones": `"Anna at the beach"` → both in `persons`, `ambiguous ==
+[{name: "Anna", persons: [both]}]`; `"Anna Smith"` → one person, `ambiguous == []`; with only Anna Smith
+named, `"anna"` → Anna Smith, `ambiguous == []`.
 
 Eval for SC-002 (real model, opt-in): `cd agents && uv run python scripts/eval_photo_query.py` → prints
 the pass rate over the 30-query set; expected ≥ 90%.
@@ -70,6 +73,8 @@ Chrome.
 3. Search "Anna and Ben" → two person pills, only photos with both.
 4. Stop the agents container, search "dog in the snow" → one text pill and "Searched as plain text".
 5. Search "Zoe in Paris" → Paris pill and "No person called Zoe".
+6. With Persons "Anna Smith" and "Anna Jones", search "Anna" → two person pills and a snackbar saying
+   "Anna" matched Anna Smith and Anna Jones; remove one pill → the other's photos.
 
 ## 6. Chat (User Story 3)
 
@@ -77,3 +82,5 @@ Chrome.
 2. Tap a thumbnail → Gallery opens with a "From chat" pill at that photo; swiping stays within the reply's photos.
 3. Ask "only the ones with Ben" → a narrower set.
 4. Log in as a user restricted to one of two Spaces; ask for photos only in the other → none (SC-005).
+5. With Persons "Anna Smith" and "Anna Jones", ask "photos of Anna" → the reply says "Anna" matched both
+   and offers to show only one; answering "Anna Smith" searches again for her alone.

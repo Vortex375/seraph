@@ -15,6 +15,11 @@ filter by date, Place and several people on the server. The app turns the result
 falls back to plain text search, and shows chat photo citations as thumbnails that open Gallery Mode.
 Details: [research.md](research.md).
 
+**Amendment 2026-12-19** (spec Clarifications): person names also match by whole words ("Anna" → Anna
+Smith); a name matching several Persons adds all of them and is reported in a new `ambiguous` field, shown
+by the app in the existing snackbar and named by the agent in its reply (R5, R6, R8). Changes are confined
+to the agents resolver/tool/prompt and the app's parse result and snackbar; no Go, NATS or schema change.
+
 ## Technical Context
 
 **Language/Version**: Go 1.27.4 (events, gallery, gallery-ai, api-gateway); Python 3.12 (agents);
@@ -56,7 +61,8 @@ shown (chat); English only; access only through user-scoped gallery topics.
 | Tech & security | ✅ | Stack unchanged; migration additive; **"Photo Query" goes into `CONTEXT.md` before code**. |
 
 **Post-design re-check (after Phase 1)**: unchanged — the design added no service, dependency or
-non-additive schema change.
+non-additive schema change. The 2026-12-19 amendment adds one optional response field (`ambiguous`) and
+touches only agents and the app: no new gate, and `android/` is still untouched.
 
 ## Project Structure
 
@@ -95,9 +101,9 @@ api-gateway/
 ├── gallery/gallery.go                       # new search params
 └── agents/agents.go                         # proxy /v1/photos/*
 agents/
-├── chat/photo_query.py                      # PhotoQueryDraft, parse agent, PhotoQueryResolver
+├── chat/photo_query.py                      # PhotoQueryDraft, parse agent, PhotoQueryResolver (+ whole-word match, ambiguous)
 ├── chat/gallery_client.py                   # NATS: people, places, search (user-scoped)
-├── chat/tools.py, chat/prompts.py           # search_photos; prompt line; PHOTO_QUERY_PROMPT
+├── chat/tools.py, chat/prompts.py           # search_photos (+ ambiguous); prompt lines; PHOTO_QUERY_PROMPT
 ├── chat/agent_factory.py, app/main.py       # wire gallery client + parse agent
 ├── api/photos.py                            # POST /v1/photos/query
 ├── scripts/eval_photo_query.py              # SC-002 eval (opt-in)
@@ -105,8 +111,8 @@ agents/
 app/seraph_app/lib/src/
 ├── gallery/gallery_service.dart             # parseQuery(); search() new params
 ├── gallery/gallery_search_controller.dart   # ask(); applyAi(persons, place, dates)
-├── gallery/mirror/gallery_mirror.dart       # GalleryAiFilter.persons/query/label
-├── gallery/gallery_view.dart                # search submit → ask; multi-person dialog; messages
+├── gallery/mirror/gallery_mirror.dart       # GalleryAiFilter.persons/query/label; parse + ambiguousPeople
+├── gallery/gallery_view.dart                # search submit → ask; multi-person dialog; messages (+ ambiguous)
 └── chat/chat_widgets.dart, chat_navigation.dart  # photo thumbnails; open in Gallery
 ```
 

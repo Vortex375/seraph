@@ -95,24 +95,37 @@ SC-004) and the 1000 cap applies after them.
 **Decision**: New gallery-ai topic `seraph.gallery.ai.places` (distinct Place triples with photo counts
 under the prefixes), wrapped by gallery as `seraph.gallery.places` (user-scoped). The agents
 `PhotoQueryResolver` fetches the user's people (`seraph.gallery.people`) and places once per call and
-matches case-insensitively and exactly:
-- person: every Person whose name equals the typed name (same-name Persons are one person, R4 keeps that).
+matches case-insensitively:
+- person (amended 2026-12-19, spec Clarifications): names compare casefolded with whitespace collapsed.
+  If any Person's full name equals the typed name, only those count (exact wins). Otherwise a Person
+  matches when every whitespace-separated typed word equals a whole word of its name, in any order
+  (`"anna"`, `"smith anna"` → Anna Smith; `"an"` → nothing; a hyphenated name is one word). Matches are
+  grouped by full name; same-name Persons are one person (R4 keeps that) and the one with the most photos
+  represents the group. Every group becomes a required person. When a typed name yields more than one
+  group, it is also reported in `ambiguous` as `{name, persons}` so the app can warn and the agent can
+  say so (FR-002, FR-018a). A Person reached by two typed names appears once in `persons`.
 - place: `"A, B"` matches A at any level with B equal to an enclosing admin1 or country name; candidates
   are ranked by photo count; the most photos wins (spec edge case). Level = the level A matched at.
 Unmatched names go to `unresolved`.
 
 **Rationale**: Deterministic, testable without a model, scoped by the user's folders.
 
-**Alternatives**: Fuzzy matching (surprising matches; add if real queries show typos matter).
+**Alternatives**: Fuzzy matching (surprising matches; add if real queries show typos matter). For
+several partial matches: most-photos-wins (opinionated, hides the choice) and an "any of these people"
+filter (new search semantics across gallery-ai, NATS and the pills) were rejected in clarification; adding
+all as required people needs no new flow, the user removes the pills they did not mean. Word-prefix and
+substring matching were rejected as too loose now that every match becomes a required person.
 
 ## R6 — Chat tool
 
 **Decision**: `search_photos(ctx, text=None, people=None, place=None, captured_from=None, captured_to=None,
 tag=None)` in `chat/tools.py`, wrapped with `_errors_to_model`, added to `BASE_TOOLS`. It resolves via R5,
 requests `seraph.gallery.search` with `user_id`, appends at most 50 hits to `ctx.deps.citations`, and
-returns `{count, shown, photos: [{provider_id, path}], unresolved}`. `ai-unavailable` raises
+returns `{count, shown, photos: [{provider_id, path}], unresolved, ambiguous}`. `ai-unavailable` raises
 `ToolFailed("photo search is not available")`, so the model explains it (FR-022). The system prompt gets one
-line about photo questions.
+line about photo questions, plus one saying that when `ambiguous` is non-empty the reply names the Persons
+each name matched and offers to search again with one full name (FR-018a); a full name is an exact match,
+so the narrowed search needs no new argument.
 
 **Rationale**: Same parameters as `PhotoQueryDraft` (FR-005); citations come only from tool results.
 
@@ -138,7 +151,8 @@ a chat-only photo viewer (duplicates the gallery viewer).
 (`{q, today, utcOffset}`) with a 5 s timeout, then sets Place/date on the filter and calls `applyAi` with
 text, tag, persons **and** the Place/date (sent to the server too while an AI part exists). On timeout,
 error or an empty result it calls `applyAi(text: query)` and shows "Searched as plain text". Unresolved
-names show as one snackbar. The last query is kept on `GalleryAiFilter.query` to refill the field.
+names and ambiguous names (`"Anna" matched Anna Smith and Anna Jones`) show together as one snackbar;
+the ambiguous persons are already pills, so the user removes the ones they did not mean. The last query is kept on `GalleryAiFilter.query` to refill the field.
 
 **Rationale**: FR-012–FR-016; the existing pills and generation guard are reused.
 

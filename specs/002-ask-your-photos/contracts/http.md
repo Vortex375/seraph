@@ -22,9 +22,15 @@ Request:
   "place": { "level": "locality", "countryCode": "PT", "admin1Code": "14", "localityId": 2267057, "label": "Lisbon, Portugal" },
   "capturedFrom": "2026-06-01",
   "capturedTo": "2026-08-31",
-  "unresolved": { "people": [], "place": null }
+  "unresolved": { "people": [], "place": null },
+  "ambiguous": []
 }
 ```
+
+`ambiguous` (added 2026-12-19, FR-002): one entry per typed name that matched more than one Person, e.g.
+`{ "name": "Anna", "persons": [{ "id": "6f1c…", "name": "Anna Smith" }, { "id": "c3d2…", "name": "Anna Jones" }] }`.
+Every listed person is also in `persons` (all required). A name matching exactly one Person, partially or
+exactly, is never listed. Absent and `[]` mean the same; older apps ignore the field.
 
 Errors: `400` empty `q`; `503 {"error":"ai-unavailable"}` when gallery AI is down; `502` when the model
 fails or returns unusable output. The app treats every non-200, and no answer within 5 s, as "search as
