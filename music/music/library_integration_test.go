@@ -30,6 +30,7 @@ import (
 	"context"
 	"encoding/json"
 	"path"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -958,4 +959,103 @@ func TestLibraryGetStarredV1HasAlbumsAndArtists(t *testing.T) {
 	}
 	require.Len(t, body.Starred.Artists, 1)
 	assert.Equal(t, set.banana.artistId, *body.Starred.Artists[0].ID)
+}
+
+// ---------------------------------------------------------------------------
+// getSongsByPath (Seraph Subsonic extension, contracts/subsonic-
+// get-songs-by-path.md)
+// ---------------------------------------------------------------------------
+
+// songsByPathParams builds the getSongsByPath parameter map: one repeated
+// "path" field per requested path (libraryParams only holds single values).
+func songsByPathParams(paths ...string) map[string][]string {
+	if len(paths) == 0 {
+		return nil
+	}
+	return map[string][]string{"path": paths}
+}
+
+// TestGetSongsByPath covers the Seraph extension getSongsByPath: visible
+// space paths come back as TrackChildren carrying the requested path, while
+// paths that are outside the caller's folders, foreign (another user's),
+// tombstoned or malformed are all silently omitted - omission never
+// distinguishes the cases. A duplicate path yields one entry, no path at all
+// is error 10, and more than 5000 paths is error 0 "too many paths".
+func TestGetSongsByPath(t *testing.T) {
+	requireIntegration(t)
+
+	nc, db, _ := startLibraryProvider(t, libraryAccessibleMusic(), albumsFolder)
+	root := "/mounted/music/albums"
+
+	live := seedLibraryTrack(t, db, libraryMusicProviderId, root+"/Music/A/01.flac", libraryTrackSeed{
+		title: "By Path One", artist: "Mona", album: "Apple", year: 1999,
+	})
+	gone := seedLibraryTrack(t, db, libraryMusicProviderId, root+"/Music/A/02.flac", libraryTrackSeed{
+		title: "By Path Two", artist: "Mona", album: "Apple", year: 1999,
+	})
+	// Another user's track: on a provider no folder of pino's resolves to.
+	seedLibraryTrack(t, db, "physical-lula", "/mounted/lula/Music/B/01.flac", libraryTrackSeed{
+		title: "Lula Song", artist: "Lula", album: "Lula", year: 2000,
+	})
+
+	// Tombstone the second track: deleted tracks are invisible.
+	_, err := db.Collection("tracks").UpdateOne(context.Background(),
+		bson.M{"_id": gone.songId},
+		bson.M{"$set": bson.M{"deleted": true, "deletedAt": time.Now().UnixMilli()}})
+	require.NoError(t, err)
+
+	livePath := "music/albums/Music/A/01.flac"
+
+	t.Run("visible paths resolve and duplicates collapse", func(t *testing.T) {
+		body := libraryCall(t, nc, "pino", "getSongsByPath", songsByPathParams(livePath, livePath))
+		require.NotNil(t, body.SongsByPath, "getSongsByPath must return a songsByPath payload")
+		require.Len(t, body.SongsByPath.List, 1, "a duplicated path must yield exactly one entry")
+
+		song := body.SongsByPath.List[0]
+		assert.Equal(t, live.songId.Hex(), libraryTrackId(song))
+		assert.Equal(t, livePath, song.Path, "the entry must carry back the requested space path")
+	})
+
+	t.Run("invisible, foreign, tombstoned and malformed paths are omitted", func(t *testing.T) {
+		body := libraryCall(t, nc, "pino", "getSongsByPath", songsByPathParams(
+			livePath,
+			"music/Other/x.flac",            // inside the space, outside the caller's folder
+			"lula/Music/B/01.flac",          // another user's path
+			"music/albums/Music/A/02.flac",  // tombstoned
+			"elsewhere/Music/x.flac",        // a provider nobody has a folder on
+			"no-slash-here",                 // malformed: no "/"
+			"/music/albums/Music/A/01.flac", // malformed: leading "/"
+			"music/",                        // malformed: empty path part
+			"",                              // malformed: empty
+		))
+		require.NotNil(t, body.SongsByPath)
+		require.Len(t, body.SongsByPath.List, 1,
+			"only the visible live path may come back; omission never distinguishes the rest")
+		assert.Equal(t, live.songId.Hex(), libraryTrackId(body.SongsByPath.List[0]))
+		assert.Equal(t, livePath, body.SongsByPath.List[0].Path)
+	})
+
+	t.Run("no matching path is an empty list, not an error", func(t *testing.T) {
+		body := libraryCall(t, nc, "pino", "getSongsByPath", songsByPathParams("music/albums/nope.flac"))
+		require.NotNil(t, body.SongsByPath, "a request without matches must still report songsByPath")
+		assert.NotNil(t, body.SongsByPath.List)
+		assert.Empty(t, body.SongsByPath.List)
+	})
+
+	t.Run("missing path is error 10", func(t *testing.T) {
+		res := subsonicCall(t, nc, "pino", "getSongsByPath", nil)
+		require.NotNil(t, res.Error, "a call without any path must fail")
+		assert.Equal(t, 10, res.Error.Code)
+	})
+
+	t.Run("more than 5000 paths is error 0", func(t *testing.T) {
+		paths := make([]string, 0, 5001)
+		for i := 0; i < 5001; i++ {
+			paths = append(paths, "music/albums/Music/A/"+strconv.Itoa(i)+".flac")
+		}
+		res := subsonicCall(t, nc, "pino", "getSongsByPath", songsByPathParams(paths...))
+		require.NotNil(t, res.Error, "more than 5000 paths must fail")
+		assert.Equal(t, 0, res.Error.Code)
+		assert.Equal(t, "too many paths", res.Error.Message)
+	})
 }

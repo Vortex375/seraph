@@ -79,7 +79,7 @@ tracks in order; a playlist with an out-of-library track reports 1 skipped.
 
 ### Tests for User Story 2
 
-- [ ] T004 [P] [US2] In `music/music/library_integration_test.go`, add `TestGetSongsByPath` covering
+- [x] T004 [P] [US2] In `music/music/library_integration_test.go`, add `TestGetSongsByPath` covering
   contracts/subsonic-get-songs-by-path.md: visible paths return their songs with `path` equal to the request;
   a path outside the caller's folders, another user's path, a tombstoned track and a malformed path are all
   omitted; a duplicated path yields one entry; no `path` → error 10; 5001 paths → error 0 `too many paths`.
@@ -98,10 +98,10 @@ tracks in order; a playlist with an out-of-library track reports 1 skipped.
 
 ### Implementation for User Story 2
 
-- [ ] T007 [P] [US2] In `subsonic/spec/spec.go`, add `type SongsByPath struct { List []*TrackChild
+- [x] T007 [P] [US2] In `subsonic/spec/spec.go`, add `type SongsByPath struct { List []*TrackChild
   \`xml:"song" json:"song"\` }` and `Response.SongsByPath *SongsByPath` with tags
   `xml:"songsByPath" json:"songsByPath,omitempty"` (contracts/subsonic-get-songs-by-path.md "Spec change").
-- [ ] T008 [US2] In `music/music/library.go`, add `subsonicGetSongsByPath` per
+- [x] T008 [US2] In `music/music/library.go`, add `subsonicGetSongsByPath` per
   contracts/subsonic-get-songs-by-path.md: read `path` values (`p.GetOrList`), error 10 if none, error 0
   `too many paths` above 5000; `visibleBrowse`; split each path at the first `/` into spaceProviderId and
   `/`-prefixed Space path; `toPhysical` each (drop misses); one `Find` with the visibility filter `andFilter`ed
