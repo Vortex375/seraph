@@ -157,10 +157,10 @@ found.
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T040 [P] Update `.scratch/gallery-search-as-filter/spec.md` "Known ceilings": the 1000-hit cap now applies after Place and date, which the server filters. Point to this spec
-- [ ] T041 [P] Document `POST /v1/photos/query`, the `search_photos` tool and the eval script in `agents/` (the AGENTS.md agents structure list: `chat/photo_query.py`, `chat/gallery_client.py`, `api/photos.py`)
-- [ ] T042 Run the constitution III gates and report each result: `go build ./... && go test ./...` in `events`, `gallery`, `gallery-ai` and `api-gateway` (confirm the integration tests ran, not skipped); `uv run ruff check . && uv run mypy . && uv run pytest` in `agents`; `flutter analyze` (zero issues), `flutter test` and `flutter build web --release --base-href=/app/` in `app/seraph_app`. `android/` is untouched, so no APK build
-- [ ] T043 Run the [quickstart.md](quickstart.md) validation §2–§6 on the dev stack (web app in Chrome, not the browser pane) and `agents/scripts/eval_photo_query.py` (expect ≥ 90%); record the results in `specs/002-ask-your-photos/quickstart-run.md`
+- [x] T040 [P] Update `.scratch/gallery-search-as-filter/spec.md` "Known ceilings": the 1000-hit cap now applies after Place and date, which the server filters. Point to this spec
+- [x] T041 [P] Document `POST /v1/photos/query`, the `search_photos` tool and the eval script in `agents/` (the AGENTS.md agents structure list: `chat/photo_query.py`, `chat/gallery_client.py`, `api/photos.py`)
+- [x] T042 Run the constitution III gates and report each result: `go build ./... && go test ./...` in `events`, `gallery`, `gallery-ai` and `api-gateway` (confirm the integration tests ran, not skipped); `uv run ruff check . && uv run mypy . && uv run pytest` in `agents`; `flutter analyze` (zero issues), `flutter test` and `flutter build web --release --base-href=/app/` in `app/seraph_app`. `android/` is untouched, so no APK build
+- [x] T043 Run the [quickstart.md](quickstart.md) validation §2–§6 on the dev stack (web app in Chrome, not the browser pane) and `agents/scripts/eval_photo_query.py` (expect ≥ 90%); record the results in `specs/002-ask-your-photos/quickstart-run.md`
 
 ---
 

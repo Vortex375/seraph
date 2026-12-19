@@ -127,6 +127,16 @@ Agents structure:
 - `app/settings.py`: settings from env (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CHAT_MODEL_NAME`, `NATS_URL`, ...).
 - `api/`: HTTP routes with typed `Depends` (`get_db_session`, `get_session_factory`, `get_agent_factory`,
   `get_spaces_client`). `api/chat.py` starts each turn as a background task and relays its events as SSE.
+  `api/photos.py` serves `POST /api/v1/photos/query` (the app posts one typed English sentence, the
+  response is the resolved Photo Query); wire formats in `specs/002-ask-your-photos/contracts/http.md`.
+- `chat/photo_query.py`: the Photo Query draft, the model-backed `PhotoQueryParser`, and
+  `PhotoQueryResolver`, which matches people/places against the user's own folders (unmatched names land
+  in `unresolved`). `chat/gallery_client.py`: the async NATS client for `seraph.gallery.people`,
+  `.places` and `.search` — agents always go through the gallery service, never to gallery-ai directly.
+  `chat/tools.py` registers the `search_photos` tool built on these. `scripts/eval_photo_query.py`
+  (with `scripts/photo_query_eval.json`) is the opt-in eval of the parser over a 30-query set: real
+  model needs `OPENAI_API_KEY` (expect ≥ 90%); `--offline` replays expected drafts with a
+  `FunctionModel`.
 - `chat/`: the agent. `agent_factory.py` builds the Pydantic AI `Agent` per turn (`ChatAgent` = agent + deps +
   message history, `ChatAgent.stream()` yields text deltas) plus history (de)serialization; `turns.py` runs one
   turn on one DB session, yielding typed `TurnEvent`s and persisting turn state, citations, failures and
@@ -165,6 +175,10 @@ uv run pytest tests/test_chat_api.py -k test_create_message -v
 Notes:
 - The ingestion integration tests (`test_ingestion_integration.py`) additionally
   require `OPENAI_API_KEY` to be set; they are skipped otherwise.
+- A running dev-stack agents container also consumes `SERAPH_FILE_CHANGED` from the same NATS,
+  stealing messages from `test_ingestion_create_update_delete` (it fails, not skips). Stop
+  `agents-api` before that suite; the `test_chat_docker_integration.py` tests need it up, so run
+  the two suites in separate passes.
 - `test_ingestion_integration.py` and `test_fileprovider_client_integration.py` start the Go
   `file-provider/cmd/fileprovider-testserver` via `go run`, so a Go toolchain must be on `PATH`.
 - `test_retrieval_repository.py` skips itself when Postgres is unreachable.

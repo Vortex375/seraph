@@ -136,9 +136,10 @@ only; tag and person are exact membership already.
 
 ## Known ceilings
 
-- `ponytail:` text and person results are capped at 1000 server-side (`MaxSearchLimit`). They're then
-  intersected locally with Place, date and Availability, so a narrow local filter on a large library can
-  hide matches beyond the first 1000. Fix later by sending the local filter's Space keys to the server,
-  or by paging.
+- `ponytail:` text and person results are capped at 1000 server-side (`MaxSearchLimit`). This ceiling
+  was superseded for Place and date by [002-ask-your-photos](../../specs/002-ask-your-photos/spec.md):
+  the server now filters on Place and capture date too, so the 1000-hit cap applies *after* them
+  instead of after a local intersection. What remains is only paging past 1000 hits when a query's
+  matches genuinely exceed the cap. See that spec (Phase 7: Polish & Cross-Cutting Concerns).
 - The key set is a snapshot taken when the pill was set. Photos analysed later won't appear until the pill
   is set again, the same as the person filter today.
