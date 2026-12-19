@@ -494,7 +494,7 @@ func TestBuildSubsonicHandlersRegistersBrowseMethods(t *testing.T) {
 		}
 	}
 	if len(table) != 39 {
-		t.Errorf("dispatch table has %d entries, want exactly 38", len(table))
+		t.Errorf("dispatch table has %d entries, want exactly 39", len(table))
 	}
 }
 
