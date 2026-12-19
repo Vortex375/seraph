@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -23,6 +24,10 @@ class FileViewerController extends GetxController {
   final Rx<bool> isZoomedIn = false.obs;
   final Rx<bool> isUiVisible = true.obs;
 
+  /// FR-009: true when the opened path no longer exists (WebDAV 404), so
+  /// the view shows "No longer available" instead of an empty error page.
+  final Rx<bool> isMissing = false.obs;
+
   ThemeMode? _themeMode;
 
   @override
@@ -41,7 +46,19 @@ class FileViewerController extends GetxController {
         String? path = Get.parameters['path'];
         if (path != null) {
           developer.log("for path: $path", name: 'seraph.file_viewer');
-          File? file = await fileService.stat(path);
+          File? file;
+          try {
+            file = await fileService.stat(path);
+          } on DioException catch (err) {
+            if (err.response?.statusCode == 404) {
+              // FR-009: the link points at something that is gone.
+              isMissing.value = true;
+              return;
+            }
+            developer.log("stat failed: $err",
+                name: 'seraph.file_viewer', error: err);
+            return;
+          }
           if (file != null) {
             // stat returns broken path, it seems, so fix it
             file.path = path;
@@ -49,6 +66,8 @@ class FileViewerController extends GetxController {
             scheduleMicrotask(() {
               _maybeChangeTheme(initialIndex);
             });
+          } else {
+            isMissing.value = true;
           }
         }
       });

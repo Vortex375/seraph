@@ -9,6 +9,10 @@ import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:webdav_client/webdav_client.dart';
 import 'package:flutter/material.dart';
 
+/// FR-009: the message a link's destination shows when the thing it points
+/// at no longer exists (WebDAV 404), instead of an error page.
+const String kNoLongerAvailable = 'No longer available';
+
 class FileService {
   FileService(this.settingsController, this.loginController, this.shareController) {
     pathPrefix = shareController.shareMode.value ? '/dav/s' : '/dav/p';

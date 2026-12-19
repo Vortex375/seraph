@@ -202,7 +202,10 @@ class FileBrowserView extends StatelessWidget {
 
         bottomNavigationBar: const MediaBottomBar(),
         
-        body: Obx(() => settings.fileBrowserViewMode.value == 'grid'
+        body: Obx(() => controller.isMissing.value
+            // FR-009: the linked folder is gone - a message, not an error.
+            ? const Center(child: Text(kNoLongerAvailable))
+            : settings.fileBrowserViewMode.value == 'grid'
           ? GestureDetector(
             behavior: HitTestBehavior.translucent,
             onScaleStart: (details) {

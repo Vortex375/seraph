@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -18,6 +19,10 @@ class FileBrowserController extends GetxController {
   final Rx<String> _path = ''.obs;
   final RxInt _openItemIndex = RxInt(-1);
   final RxDouble gridViewSize = RxDouble(200);
+
+  /// FR-009: true when the current folder no longer exists (WebDAV 404), so
+  /// the view shows "No longer available" instead of an error state.
+  final Rx<bool> isMissing = false.obs;
 
   double gridViewSizeInitial = 200;
 
@@ -93,6 +98,7 @@ class FileBrowserController extends GetxController {
     final FileService fileService = Get.find();
 
     _status.value = RxStatus.loading();
+    isMissing.value = false;
 
     List<File> files;
     try {
@@ -114,6 +120,15 @@ class FileBrowserController extends GetxController {
       _status.value = files.isEmpty ? RxStatus.empty() : RxStatus.success();
       _restoreScroll();
     } catch (err) {
+      if (err is DioException && err.response?.statusCode == 404) {
+        // FR-009: the linked folder is gone - a message, not an error page.
+        _files.value = [];
+        isMissing.value = true;
+        _status.value = RxStatus.empty();
+        developer.log("Folder not found: ${_path.value}",
+            name: 'seraph.file_browser', error: err);
+        return;
+      }
       _showError(err.toString());
       developer.log("Error: $err", name: 'seraph.file_browser', error: err);
       _status.value = RxStatus.error();

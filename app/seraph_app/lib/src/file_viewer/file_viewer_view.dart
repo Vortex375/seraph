@@ -45,7 +45,12 @@ class FileViewerView extends StatelessWidget{
       ),
       extendBody: true,
       extendBodyBehindAppBar: true,
-      body: Obx(() => PageView.builder(
+      body: Obx(() {
+        if (controller.isMissing.value) {
+          // FR-009: the linked file is gone - a message, not an error page.
+          return const Center(child: Text(kNoLongerAvailable));
+        }
+        return PageView.builder(
         controller: controller.pageController,
         itemCount: controller.files.length,
         // Disable swipe when zoomed
@@ -175,8 +180,9 @@ class FileViewerView extends StatelessWidget{
           } else {
             return Center(child: Text('File Viewer ${file.name}'));
           }
-        }
-      )),
+        },
+      );
+      }),
     ));
   }
 }
