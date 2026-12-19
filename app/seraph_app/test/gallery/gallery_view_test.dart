@@ -1477,6 +1477,84 @@ void main() {
     expect(controller.totalCount.value, 2);
   });
 
+  /// A [GallerySearchController] whose server knows exactly Anna and Ben -
+  /// two distinct named people, so the People… dialog offers two picks (US2).
+  /// Every search it makes is recorded by the base class.
+  TwoNamedPeopleService putTwoPersonSearch() {
+    final service = TwoNamedPeopleService();
+    Get.put(GallerySearchController(service, mirror)
+      ..available.value = true);
+    return service;
+  }
+
+  Future<void> pickPerson(WidgetTester tester, String name) async {
+    await openFilterMenu(tester, 'People…');
+    // The chosen person may also be a pill behind the dialog by now, so
+    // scope the tap to the dialog itself.
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: find.text(name)));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a parse result naming two persons shows two person pills and '
+      'sends both ids', (tester) async {
+    await setUpGallery(itemCount: 5);
+    final service = putAskSearch();
+    service.parseAnswer = GalleryParsedQuery(persons: const [
+      GalleryPerson(id: 'p1', name: 'Anna', photoCount: 2),
+      GalleryPerson(id: 'p2', name: 'Ben', photoCount: 1),
+    ]);
+    service.hits = ['/Photos/photo-0.jpg'];
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await searchFor(tester, 'Anna and Ben');
+
+    expect(controller.filter.value.ai!.persons.map((p) => p.id), ['p1', 'p2']);
+    // One search carries every chosen person; all of them are required.
+    expect(service.lastSearch.personIds, ['p1', 'p2']);
+    expect(find.widgetWithText(Chip, 'Anna'), findsOneWidget);
+    expect(find.widgetWithText(Chip, 'Ben'), findsOneWidget);
+
+    // US2 scenario 2: removing one pill removes only that person and the
+    // search runs again with the other.
+    await tester.tap(find.descendant(
+        of: find.widgetWithText(Chip, 'Ben'),
+        matching: find.byIcon(Icons.cancel)));
+    await tester.pumpAndSettle();
+    expect(controller.filter.value.ai!.persons.map((p) => p.id), ['p1']);
+    expect(service.lastSearch.personIds, ['p1']);
+    expect(find.widgetWithText(Chip, 'Anna'), findsOneWidget);
+    expect(find.widgetWithText(Chip, 'Ben'), findsNothing);
+  });
+
+  testWidgets('picking a second person from People… adds to the required '
+      'set instead of replacing it', (tester) async {
+    await setUpGallery(itemCount: 5);
+    final service = putTwoPersonSearch();
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await pickPerson(tester, 'Anna');
+    expect(controller.filter.value.ai?.persons.map((p) => p.id), ['p1']);
+    expect(service.lastSearch.personIds, ['p1']);
+
+    // US2 scenario 3: picking a second person while one is already chosen
+    // requires BOTH, the same as a typed query naming both.
+    await pickPerson(tester, 'Ben');
+    expect(controller.filter.value.ai?.persons.map((p) => p.id), ['p1', 'p2'],
+        reason: 'People… adds to persons instead of replacing');
+    expect(service.lastSearch.personIds, ['p1', 'p2']);
+    expect(find.widgetWithText(Chip, 'Anna'), findsOneWidget);
+    expect(find.widgetWithText(Chip, 'Ben'), findsOneWidget);
+
+    // Picking an already-chosen person changes nothing: no duplicate pill,
+    // no re-search.
+    await pickPerson(tester, 'Anna');
+    expect(controller.filter.value.ai?.persons.map((p) => p.id), ['p1', 'p2']);
+    expect(service.searches.length, 2, reason: 'nothing changed, no request');
+  });
+
   testWidgets('removing the date pill searches again without the range',
       (tester) async {
     await setUpGallery(itemCount: 5);
@@ -1505,6 +1583,23 @@ void main() {
     expect(service.lastSearch.to, isNull);
     expect(service.lastSearch.q, 'sunset');
   });
+}
+
+/// A fake gallery service that knows exactly two NAMED people (US2 needs
+/// two distinct picks in the People… dialog). The analysis status answers
+/// synchronously so [loadChips] reaches [people] - loadChips bails out of
+/// the whole call when the status throws, which the inherited wire version
+/// would do under the test binding.
+class TwoNamedPeopleService extends FakeGalleryService {
+  @override
+  Future<GalleryAnalysisStatus> analysisStatus() async =>
+      const GalleryAnalysisStatus();
+
+  @override
+  Future<List<GalleryPerson>> people() async => const [
+        GalleryPerson(id: 'p1', name: 'Anna', photoCount: 2),
+        GalleryPerson(id: 'p2', name: 'Ben', photoCount: 1),
+      ];
 }
 
 String _monthName(int month) => const [

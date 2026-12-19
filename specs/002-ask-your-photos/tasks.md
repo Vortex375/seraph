@@ -111,8 +111,8 @@ plain text.
 **Independent Test**: quickstart §5 step 3, plus picking a second person from People… while one is already
 chosen.
 
-- [ ] T030 [P] [US2] Extend `app/seraph_app/test/gallery/gallery_ai_people_test.dart` and `app/seraph_app/test/gallery/gallery_view_test.dart`: a parse result with two persons shows two person pills and sends both ids; removing one pill re-searches with the other; picking a person from People… adds to `GalleryAiFilter.persons` instead of replacing it; picking an already-chosen person changes nothing
-- [ ] T031 [US2] In `app/seraph_app/lib/src/gallery/gallery_view.dart` (`_pickPerson`, the pill bar) and `app/seraph_app/lib/src/gallery/gallery_people_view.dart`, add the picked person to `persons` (data-model.md `GalleryAiFilter.persons`), render one removable pill per person with its avatar, and remove only that person on its pill's close. The People screen's "show photos" keeps its current behaviour: it sets exactly that one person. Makes T030 pass
+- [x] T030 [P] [US2] Extend `app/seraph_app/test/gallery/gallery_ai_people_test.dart` and `app/seraph_app/test/gallery/gallery_view_test.dart`: a parse result with two persons shows two person pills and sends both ids; removing one pill re-searches with the other; picking a person from People… adds to `GalleryAiFilter.persons` instead of replacing it; picking an already-chosen person changes nothing
+- [x] T031 [US2] In `app/seraph_app/lib/src/gallery/gallery_view.dart` (`_pickPerson`, the pill bar) and `app/seraph_app/lib/src/gallery/gallery_people_view.dart`, add the picked person to `persons` (data-model.md `GalleryAiFilter.persons`), render one removable pill per person with its avatar, and remove only that person on its pill's close. The People screen's "show photos" keeps its current behaviour: it sets exactly that one person. Makes T030 pass
 
 **Checkpoint**: US1 and US2 work together. Multi-person search on the server already landed in T013.
 
