@@ -229,8 +229,10 @@ async def test_refs_are_assigned_in_order_of_first_appearance_across_tools() -> 
         ]
     )
 
-    assert returns[0].content[0]["ref"] == "L1"  # documents folder link
-    assert returns[1].content["entries"][0]["ref"] == "L3"  # /taxes/report.txt file link
+    first, second = returns[0].content, returns[1].content
+    assert isinstance(first, list) and isinstance(second, dict)
+    assert first[0]["ref"] == "L1"  # documents folder link
+    assert second["entries"][0]["ref"] == "L3"  # /taxes/report.txt file link
     # search re-uses the /taxes/report.txt link (L3) and adds the /taxes folder link as L4.
     assert [item.ref for item in links] == ["L1", "L2", "L3", "L4"]
     dedup = {(item.link.kind, item.link.provider_id, item.link.path) for item in links}
