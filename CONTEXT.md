@@ -131,6 +131,14 @@ device copy of a Gallery Item. Distinct from deleting on one side, which never
 affects the other.
 _Avoid_: delete, purge, remove everywhere
 
+### Chat agent
+
+**Agent Link**:
+Something the agent's answer points to (a file, folder, album, track or
+playlist), created only from what the agent's tools returned and stored with
+the answer so it keeps working.
+_Avoid_: citation, source, URL
+
 ### Operations
 
 **Job**:
