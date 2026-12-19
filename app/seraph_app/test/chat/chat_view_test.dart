@@ -7,7 +7,9 @@ import 'package:seraph_app/src/app_bar/app_bar.dart';
 import 'package:seraph_app/src/chat/chat_controller.dart';
 import 'package:seraph_app/src/chat/chat_models.dart';
 import 'package:seraph_app/src/chat/chat_service.dart';
+import 'package:seraph_app/src/chat/chat_session_view.dart';
 import 'package:seraph_app/src/chat/chat_view.dart';
+import 'package:seraph_app/src/chat/chat_widgets.dart';
 import 'package:seraph_app/src/file_viewer/file_viewer_view.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/settings/settings_view.dart';
@@ -76,9 +78,22 @@ void main() {
       expect(find.text('Latest answer'), findsWidgets);
       expect(find.byType(VerticalDivider), findsOneWidget);
       expect(find.byTooltip('Send message'), findsOneWidget);
+      // US4: exactly one main bar over the split view, and the session title
+      // shows as an in-pane heading (no second bar under the main one).
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(ChatConversationPane),
+          matching: find.text('Design review'),
+        ),
+        findsOneWidget,
+      );
     });
 
-    testWidgets('small layout opens conversation thread after tapping a session', (tester) async {
+    // US4 scenario 1 (FR-016): on a compact size selecting a session pushes
+    // /chat/session?id= with exactly one top bar (back + title); the main
+    // navigation bar is not shown inside the chat.
+    testWidgets('compact: selecting a session opens /chat/session with its own top bar', (tester) async {
       controller.sessions.assignAll([
         _session(
           id: 'session-1',
@@ -90,21 +105,166 @@ void main() {
         _message(id: 'message-1', role: 'assistant', content: 'Latest answer'),
       ];
 
-      await tester.pumpWidget(_wrapApp(const ChatView(), size: const Size(420, 900)));
+      await tester.pumpWidget(_wrapAppWithRoutes(size: const Size(420, 900)));
       await tester.pumpAndSettle();
 
+      expect(Get.currentRoute, ChatView.routeName);
       expect(find.text('Select a conversation'), findsNothing);
+
       await tester.tap(find.text('Design review'));
       await tester.pumpAndSettle();
 
       expect(controller.activeSessionId.value, 'session-1');
+      expect(Get.currentRoute, startsWith(ChatSessionView.routeName));
+      expect(Get.parameters['id'], 'session-1');
+
+      // Exactly one AppBar (back + title) inside the chat, no main bar.
+      expect(
+        find.descendant(of: find.byType(ChatSessionView), matching: find.byType(AppBar)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: find.byType(ChatSessionView), matching: find.byType(SeraphWordmark)),
+        findsNothing,
+      );
       expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(ChatSessionView), matching: find.text('Design review')),
+        findsOneWidget,
+      );
       expect(find.text('Latest answer'), findsWidgets);
       expect(find.byTooltip('Send message'), findsOneWidget);
     });
 
-    testWidgets('small layout opens conversation pane after tapping New chat', (tester) async {
-      await tester.pumpWidget(_wrapApp(const ChatView(), size: const Size(420, 900)));
+    // US4 scenario 2: the back button returns to the list with the main bar.
+    testWidgets('compact: the back button returns to the chat list with the main bar', (tester) async {
+      controller.sessions.assignAll([
+        _session(id: 'session-1', title: 'Design review', preview: 'Latest answer'),
+      ]);
+      controller.messagesBySession['session-1'] = [
+        _message(id: 'message-1', role: 'assistant', content: 'Latest answer'),
+      ];
+
+      await tester.pumpWidget(_wrapAppWithRoutes(size: const Size(420, 900)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Design review'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+
+      expect(Get.currentRoute, ChatView.routeName);
+      expect(find.byType(SeraphWordmark), findsOneWidget);
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.text('Design review'), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_back), findsNothing);
+    });
+
+    // US4 scenario 2: system back (maybePop) also returns to the list.
+    testWidgets('compact: system back from the chat returns to the chat list', (tester) async {
+      controller.sessions.assignAll([
+        _session(id: 'session-1', title: 'Design review'),
+      ]);
+      controller.messagesBySession['session-1'] = [
+        _message(id: 'message-1', role: 'assistant', content: 'Latest answer'),
+      ];
+
+      await tester.pumpWidget(_wrapAppWithRoutes(size: const Size(420, 900)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Design review'));
+      await tester.pumpAndSettle();
+
+      await _sendSystemBack(tester);
+      await tester.pumpAndSettle();
+
+      expect(Get.currentRoute, ChatView.routeName);
+      expect(find.byType(SeraphWordmark), findsOneWidget);
+      expect(find.text('Design review'), findsOneWidget);
+    });
+
+    // US4 scenario 3 (FR-017): a chat opened directly by its link lands on
+    // the chat list when going back, not outside the app.
+    testWidgets('compact: opening /chat/session?id= directly and going back lands on /chat', (tester) async {
+      controller.sessions.assignAll([
+        _session(id: 'session-1', title: 'Design review'),
+      ]);
+      controller.messagesBySession['session-1'] = [
+        _message(id: 'message-1', role: 'assistant', content: 'Latest answer'),
+      ];
+
+      await tester.pumpWidget(
+        _wrapAppWithRoutes(
+          size: const Size(420, 900),
+          initialRoute: '${ChatSessionView.routeName}?id=session-1',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(controller.activeSessionId.value, 'session-1');
+      expect(find.text('Latest answer'), findsWidgets);
+
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+
+      expect(Get.currentRoute, ChatView.routeName);
+      expect(find.byType(SeraphWordmark), findsOneWidget);
+      expect(find.text('Design review'), findsOneWidget);
+    });
+
+    testWidgets('compact: system back from a directly opened chat lands on /chat', (tester) async {
+      controller.sessions.assignAll([
+        _session(id: 'session-1', title: 'Design review'),
+      ]);
+      controller.messagesBySession['session-1'] = [
+        _message(id: 'message-1', role: 'assistant', content: 'Latest answer'),
+      ];
+
+      await tester.pumpWidget(
+        _wrapAppWithRoutes(
+          size: const Size(420, 900),
+          initialRoute: '${ChatSessionView.routeName}?id=session-1',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await _sendSystemBack(tester);
+      await tester.pumpAndSettle();
+
+      expect(Get.currentRoute, ChatView.routeName);
+      expect(find.byType(SeraphWordmark), findsOneWidget);
+    });
+
+    // US4 scenario 4: the top bar shows the new title after a rename.
+    testWidgets('compact: the top bar title updates when the session is renamed', (tester) async {
+      controller.sessions.assignAll([
+        _session(id: 'session-1', title: 'Design review'),
+      ]);
+      controller.messagesBySession['session-1'] = [
+        _message(id: 'message-1', role: 'assistant', content: 'Latest answer'),
+      ];
+
+      await tester.pumpWidget(_wrapAppWithRoutes(size: const Size(420, 900)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Design review'));
+      await tester.pumpAndSettle();
+
+      controller.sessions.assignAll([
+        _session(id: 'session-1', title: 'Design review v2'),
+      ]);
+      await tester.pump();
+
+      expect(
+        find.descendant(of: find.byType(ChatSessionView), matching: find.text('Design review v2')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: find.byType(ChatSessionView), matching: find.text('Design review')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('compact: New chat opens the created session in /chat/session', (tester) async {
+      await tester.pumpWidget(_wrapAppWithRoutes(size: const Size(420, 900)));
       await tester.pumpAndSettle();
 
       expect(find.text('New chat'), findsOneWidget);
@@ -114,6 +274,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(controller.activeSessionId.value, 'new-session-1');
+      expect(Get.currentRoute, startsWith(ChatSessionView.routeName));
+      expect(Get.parameters['id'], 'new-session-1');
       expect(find.byIcon(Icons.arrow_back), findsOneWidget);
       expect(find.byTooltip('Send message'), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
@@ -122,15 +284,48 @@ void main() {
     testWidgets('small layout stays on session list when New chat creation fails', (tester) async {
       controller.failCreate = true;
 
-      await tester.pumpWidget(_wrapApp(const ChatView(), size: const Size(420, 900)));
+      await tester.pumpWidget(_wrapAppWithRoutes(size: const Size(420, 900)));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('New chat'));
       await tester.pumpAndSettle();
 
+      expect(Get.currentRoute, ChatView.routeName);
       expect(find.byIcon(Icons.arrow_back), findsNothing);
       expect(find.text('Failed to create chat session'), findsOneWidget);
       expect(controller.activeSessionId.value, isNull);
+    });
+
+    // On a large layout the split view already shows the conversation, so
+    // /chat/session redirects to /chat with that session selected.
+    testWidgets('large: /chat/session?id= redirects to /chat with the session selected', (tester) async {
+      controller.sessions.assignAll([
+        _session(id: 'session-1', title: 'Design review', preview: 'Latest answer'),
+      ]);
+      controller.messagesBySession['session-1'] = [
+        _message(id: 'message-1', role: 'assistant', content: 'Latest answer'),
+      ];
+
+      await tester.pumpWidget(
+        _wrapAppWithRoutes(
+          size: const Size(1200, 900),
+          initialRoute: '${ChatSessionView.routeName}?id=session-1',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(Get.currentRoute, ChatView.routeName);
+      expect(controller.activeSessionId.value, 'session-1');
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.byType(VerticalDivider), findsOneWidget);
+      expect(find.text('Latest answer'), findsWidgets);
+      expect(
+        find.descendant(
+          of: find.byType(ChatConversationPane),
+          matching: find.text('Design review'),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('session rows show delete action and confirm before deleting', (tester) async {
@@ -419,6 +614,40 @@ Widget _wrapApp(
       ],
       navigatorObservers: navigatorObservers,
     ),
+  );
+}
+
+/// A GetMaterialApp carrying the real chat routes, so route pushes, direct
+/// opens and the large-layout redirect are exercised end to end.
+Widget _wrapAppWithRoutes({
+  Size size = const Size(1200, 900),
+  String initialRoute = ChatView.routeName,
+  List<NavigatorObserver> navigatorObservers = const [],
+}) {
+  return MediaQuery(
+    data: MediaQueryData(size: size, textScaler: const TextScaler.linear(1.3)),
+    child: GetMaterialApp(
+      initialRoute: initialRoute,
+      getPages: [
+        GetPage(name: ChatView.routeName, page: () => const ChatView()),
+        GetPage(name: ChatSessionView.routeName, page: () => const ChatSessionView()),
+        GetPage(name: FileViewerView.routeName, page: () => const Scaffold(body: SizedBox.shrink())),
+      ],
+      navigatorObservers: navigatorObservers,
+    ),
+  );
+}
+
+/// Simulates the platform back button / browser back: the
+/// `flutter/navigation` popRoute message, which routes through
+/// `Route.maybePop` and therefore the app's PopScope handling.
+Future<void> _sendSystemBack(WidgetTester tester) async {
+  final message =
+      SystemChannels.navigation.codec.encodeMethodCall(const MethodCall('popRoute'));
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    SystemChannels.navigation.name,
+    message,
+    (ByteData? response) {},
   );
 }
 
