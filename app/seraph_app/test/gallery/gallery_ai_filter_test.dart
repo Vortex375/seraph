@@ -552,6 +552,45 @@ void main() {
       expect(grid.filter.value.place, lisbon);
     });
 
+    test('hand back the ambiguous names to the caller', () async {
+      // FR-002: "Anna" matched two Persons - both go in as required
+      // people, and the result carries the warning for the caller.
+      service.parseAnswer = const GalleryParsedQuery(
+        text: 'beach',
+        persons: [
+          GalleryPerson(id: 'a1', name: 'Anna Smith', photoCount: 0),
+          GalleryPerson(id: 'a2', name: 'Anna Jones', photoCount: 0),
+        ],
+        ambiguousPeople: [
+          (name: 'Anna', persons: ['Anna Smith', 'Anna Jones']),
+        ],
+      );
+
+      final result = await c.ask(grid, 'Anna at the beach');
+
+      expect(result.ambiguousPeople.single.name, 'Anna');
+      expect(result.ambiguousPeople.single.persons,
+          ['Anna Smith', 'Anna Jones']);
+      // The warning is not a reason to drop the matches: both are pills.
+      expect(grid.filter.value.ai!.persons.map((p) => p.id), ['a1', 'a2']);
+    });
+
+    test('the plain-text fallback keeps the ambiguous names too', () async {
+      service.parseAnswer = const GalleryParsedQuery(
+        unresolvedPeople: ['Zoe'],
+        ambiguousPeople: [
+          (name: 'Anna', persons: ['Anna Smith', 'Anna Jones']),
+        ],
+      );
+
+      final result = await c.ask(grid, 'Anna or Zoe at the beach');
+
+      expect(result.searchedAsPlainText, isTrue);
+      expect(result.ambiguousPeople.single.name, 'Anna');
+      expect(result.ambiguousPeople.single.persons,
+          ['Anna Smith', 'Anna Jones']);
+    });
+
     test('a newer ask wins over a slower older one', () async {
       final slow = Completer<GalleryParsedQuery>();
       service.parseAnswer = slow.future;
@@ -636,6 +675,53 @@ void main() {
       expect(result.capturedTo, DateTime.utc(2026, 8, 31));
       expect(result.unresolvedPeople, ['Zoe']);
       expect(result.unresolvedPlace, 'Atlantis');
+    });
+
+    test('an ambiguous name parses into the typed name and the Persons it '
+        'matched', () async {
+      final service = _rawService((options) => Response<dynamic>(
+            requestOptions: options,
+            statusCode: 200,
+            data: {
+              'text': 'beach',
+              'persons': [
+                {'id': 'a1', 'name': 'Anna Smith'},
+                {'id': 'a2', 'name': 'Anna Jones'},
+              ],
+              // contracts/http.md: one entry per typed name that matched
+              // more than one Person; every listed person is also in
+              // `persons`.
+              'ambiguous': [
+                {
+                  'name': 'Anna',
+                  'persons': [
+                    {'id': 'a1', 'name': 'Anna Smith'},
+                    {'id': 'a2', 'name': 'Anna Jones'},
+                  ],
+                },
+              ],
+            },
+          ));
+
+      final result = await service.parseQuery('Anna at the beach');
+
+      expect(result.ambiguousPeople.single.name, 'Anna');
+      expect(result.ambiguousPeople.single.persons,
+          ['Anna Smith', 'Anna Jones']);
+      expect(result.persons.map((p) => p.name), ['Anna Smith', 'Anna Jones']);
+    });
+
+    test('a missing or empty ambiguous reads as no ambiguous names', () {
+      // US4/AC3 (missing): an absent field and an empty list mean the same
+      // - nothing to warn about.
+      expect(GalleryParsedQuery.fromJson({'text': 'beach'}).ambiguousPeople,
+          isEmpty);
+      expect(
+          GalleryParsedQuery.fromJson({
+            'text': 'beach',
+            'ambiguous': [],
+          }).ambiguousPeople,
+          isEmpty);
     });
 
     test('an unusable answer parses to an empty query', () {

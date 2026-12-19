@@ -17,6 +17,7 @@ class GalleryAskResult {
     this.superseded = false,
     this.unresolvedPeople = const [],
     this.unresolvedPlace,
+    this.ambiguousPeople = const [],
   });
 
   /// FR-015: the query could not be understood, so the whole of it went in as
@@ -31,6 +32,11 @@ class GalleryAskResult {
   /// (FR-002, US4). Nothing here is dropped in silence.
   final List<String> unresolvedPeople;
   final String? unresolvedPlace;
+
+  /// Typed names that matched more than one Person (FR-002): the Persons
+  /// are already applied as pills, and the caller shows this warning next
+  /// to the unresolved names in the same message.
+  final List<GalleryAmbiguousName> ambiguousPeople;
 }
 
 /// State behind AI search in Gallery Mode: whether the server offers AI, the people and analysis status, and applying the AI filter.
@@ -145,6 +151,7 @@ class GallerySearchController extends GetxController {
         succeeded: ok,
         unresolvedPeople: parsed?.unresolvedPeople ?? const [],
         unresolvedPlace: parsed?.unresolvedPlace,
+        ambiguousPeople: parsed?.ambiguousPeople ?? const [],
       );
     }
 
@@ -174,6 +181,7 @@ class GallerySearchController extends GetxController {
       succeeded: ok,
       unresolvedPeople: parsed.unresolvedPeople,
       unresolvedPlace: parsed.unresolvedPlace,
+      ambiguousPeople: parsed.ambiguousPeople,
     );
   }
 

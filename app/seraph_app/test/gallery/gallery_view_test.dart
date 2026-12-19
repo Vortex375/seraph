@@ -1525,6 +1525,93 @@ void main() {
     expect(find.byType(SnackBar), findsOneWidget);
   });
 
+  // FR-002 / US4 scenario 3: a typed name that matched more than one
+  // Person gets every match applied as a pill, and the warning names the
+  // typed name and the Persons it matched.
+  testWidgets('an ambiguous person name applies every match and warns once',
+      (tester) async {
+    await setUpGallery(itemCount: 3);
+    final service = putAskSearch();
+    service.parseAnswer = GalleryParsedQuery(
+      text: 'beach',
+      persons: const [
+        GalleryPerson(id: 'a1', name: 'Anna Smith', photoCount: 0),
+        GalleryPerson(id: 'a2', name: 'Anna Jones', photoCount: 0),
+      ],
+      ambiguousPeople: const [
+        (name: 'Anna', persons: ['Anna Smith', 'Anna Jones']),
+      ],
+    );
+    service.hits = ['/Photos/photo-0.jpg'];
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await searchFor(tester, 'Anna at the beach');
+
+    // US4 scenario 3: BOTH matches are applied as required people...
+    expect(
+        controller.filter.value.ai!.persons.map((p) => p.id), ['a1', 'a2']);
+    // ...and the warning is shown after the pills are applied.
+    expect(find.text('"Anna" matched Anna Smith and Anna Jones'),
+        findsOneWidget);
+    expect(find.byType(SnackBar), findsOneWidget);
+  });
+
+  testWidgets('an ambiguous name and an unresolved name arrive in one '
+      'combined snackbar', (tester) async {
+    await setUpGallery(itemCount: 3);
+    final service = putAskSearch();
+    service.parseAnswer = GalleryParsedQuery(
+      persons: const [
+        GalleryPerson(id: 'a1', name: 'Anna Smith', photoCount: 0),
+        GalleryPerson(id: 'a2', name: 'Anna Jones', photoCount: 0),
+      ],
+      ambiguousPeople: const [
+        (name: 'Anna', persons: ['Anna Smith', 'Anna Jones']),
+      ],
+      unresolvedPeople: const ['Zoe'],
+    );
+    service.hits = ['/Photos/photo-0.jpg'];
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await searchFor(tester, 'Anna and Zoe at the beach');
+
+    // The matched Persons still apply as pills...
+    expect(
+        controller.filter.value.ai!.persons.map((p) => p.id), ['a1', 'a2']);
+    // ...and both unknowns arrive in ONE snackbar, not two, never dropped.
+    expect(
+        find.text(
+            'No person called "Zoe" and "Anna" matched Anna Smith and '
+            'Anna Jones'),
+        findsOneWidget);
+    expect(find.byType(SnackBar), findsOneWidget);
+  });
+
+  testWidgets('a person with no ambiguous match raises no warning',
+      (tester) async {
+    // US4/AC3 (missing): a name matching exactly one Person - the answer
+    // carries no `ambiguous` - shows nothing new.
+    await setUpGallery(itemCount: 3);
+    final service = putAskSearch();
+    service.parseAnswer = GalleryParsedQuery(
+      text: 'beach',
+      persons: const [
+        GalleryPerson(id: 'a1', name: 'Anna Smith', photoCount: 0),
+      ],
+    );
+    service.hits = ['/Photos/photo-0.jpg'];
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await searchFor(tester, 'Anna at the beach');
+
+    expect(find.byType(SnackBar), findsNothing);
+    expect(
+        controller.filter.value.ai!.persons.map((p) => p.id), ['a1']);
+  });
+
   testWidgets('removing the Place pill searches again without it',
       (tester) async {
     await setUpGallery(

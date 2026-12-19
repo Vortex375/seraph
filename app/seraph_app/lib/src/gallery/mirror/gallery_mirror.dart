@@ -403,6 +403,7 @@ class GalleryParsedQuery {
     this.capturedTo,
     this.unresolvedPeople = const [],
     this.unresolvedPlace,
+    this.ambiguousPeople = const [],
   });
 
   /// The visual description only: people, places and dates are removed, so
@@ -426,6 +427,13 @@ class GalleryParsedQuery {
   final List<String> unresolvedPeople;
   final String? unresolvedPlace;
 
+  /// Typed names that matched more than one Person (FR-002), read from the
+  /// answer's `ambiguous`: the user is warned which Persons a name matched,
+  /// and removes the pills they did not mean. Every listed person is also
+  /// in [persons]. An absent field and an empty list mean the same - older
+  /// answers simply do not carry it (contracts/http.md).
+  final List<GalleryAmbiguousName> ambiguousPeople;
+
   /// True when nothing usable came back - no text, people, Place or dates.
   /// That is the "search the whole query as plain text" case (FR-015); an
   /// answer that only reports unresolved names is equally empty, since there
@@ -441,6 +449,7 @@ class GalleryParsedQuery {
   factory GalleryParsedQuery.fromJson(Map<String, dynamic>? json) {
     final unresolved = json?['unresolved'];
     final rawPersons = json?['persons'];
+    final rawAmbiguous = json?['ambiguous'];
     return GalleryParsedQuery(
       text: _jsonText(json?['text']),
       tag: _jsonText(json?['tag']),
@@ -470,9 +479,29 @@ class GalleryParsedQuery {
             ]
           : const [],
       unresolvedPlace: _jsonText(unresolved is Map ? unresolved['place'] : null),
+      ambiguousPeople: rawAmbiguous is List
+          ? [
+              for (final entry
+                  in rawAmbiguous.whereType<Map<String, dynamic>>())
+                (
+                  name: entry['name'] as String? ?? '',
+                  persons: [
+                    for (final p in (entry['persons'] as List?)
+                            ?.whereType<Map<String, dynamic>>() ??
+                        const <Map<String, dynamic>>[])
+                      p['name'] as String? ?? '',
+                  ],
+                ),
+            ]
+          : const [],
     );
   }
 }
+
+/// One typed name that matched more than one Person (FR-002, US4): the name
+/// as the user typed it, and the full names of the Persons it matched, in
+/// the order the server listed them.
+typedef GalleryAmbiguousName = ({String name, List<String> persons});
 
 String? _jsonText(Object? value) =>
     value is String && value.isNotEmpty ? value : null;
