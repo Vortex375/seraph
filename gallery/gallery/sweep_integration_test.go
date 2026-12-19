@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"umbasa.net/seraph/events"
 	"umbasa.net/seraph/gallery/gallery"
 	"umbasa.net/seraph/gallery/geo"
@@ -43,10 +44,21 @@ import (
 // Start. startSweepProvider wires exactly that sequence.
 func startSweepProvider(t *testing.T, seed func(dir string, nc *nats.Conn, db *mongo.Database)) (*nats.Conn, *mongo.Database) {
 	t.Helper()
+	nc, db, _ := startSweepProviderWatching(t, seed)
+	return nc, db
+}
+
+// startSweepProviderWatching is startSweepProvider plus a changeWatcher
+// installed BEFORE the provider boots: the boot sweep may publish
+// GalleryPhotoChangedEvents the moment it starts, so a watcher subscribed
+// afterwards could miss them.
+func startSweepProviderWatching(t *testing.T, seed func(dir string, nc *nats.Conn, db *mongo.Database)) (*nats.Conn, *mongo.Database, *changeWatcher) {
+	t.Helper()
 
 	provider, nc, db := getGalleryProvider(t)
 	dir := startFileProvider(t, "physical-photos")
 	subscribeSpaceResolve(t, nc, map[string][]string{"pino": {"photos"}})
+	w := watchPhotoChanged(t, nc)
 	if seed != nil {
 		seed(dir, nc, db)
 	}
@@ -58,7 +70,7 @@ func startSweepProvider(t *testing.T, seed func(dir string, nc *nats.Conn, db *m
 		nc.Close()
 	})
 
-	return nc, db
+	return nc, db, w
 }
 
 // insertStalePhoto inserts a galleryPhotos document the way backfill left
@@ -354,4 +366,172 @@ func TestGeoResolvePassReResolvesStoredCoordinates(t *testing.T) {
 		"version advanced for the same place")
 	assert.Equal(t, int64(100), d.Seq, "an unchanged Place must not bump Seq")
 	assert.True(t, math.Abs(*d.Lat-38.7223) < 1e-3)
+}
+
+// silencePhotoReplays marks both one-off replays done so only the sweep's
+// own publishes are observable in these tests (the replays would otherwise
+// publish their own upserted/metadata events for every seeded photo).
+func silencePhotoReplays(t *testing.T, db *mongo.Database) {
+	t.Helper()
+	for _, id := range []string{"photoReplay", "photoMetadataReplay"} {
+		// upsert, not insert: a previous test in this suite may have left
+		// the marker behind (the DB is shared across the whole package run).
+		_, err := db.Collection("gallerySequenceCounters").UpdateOne(context.Background(),
+			bson.M{"_id": id}, bson.M{"$set": bson.M{"done": true}},
+			options.UpdateOne().SetUpsert(true))
+		require.NoError(t, err)
+	}
+}
+
+// TestSweepReextractionPublishesMetadataEvent covers the sweep half of the
+// metadata contract: a re-extraction that changes the Capture Date bumps
+// Seq and publishes exactly one metadata event carrying the new seq and
+// the metadata just written - gallery-ai updates without re-analysing.
+func TestSweepReextractionPublishesMetadataEvent(t *testing.T) {
+	requireIntegration(t)
+	enableAI(t)
+
+	const path = "/holidays/swept-date.jpg"
+	_, db, w := startSweepProviderWatching(t, func(dir string, nc *nats.Conn, db *mongo.Database) {
+		silencePhotoReplays(t, db)
+		writeFixture(t, dir, path, exifLisbonJPEG(t))
+		insertStalePhoto(t, db, "physical-photos", path, nil)
+	})
+
+	photo := waitForPhotoState(t, db, "physical-photos", path,
+		func(p *gallery.GalleryPhoto) bool { return p.MetadataVersion == 3 && p.Seq > 0 },
+		"re-extracted with a bumped Seq")
+
+	got := w.waitForPath(t, path, 1)
+	require.Len(t, got, 1, "the re-extraction publishes exactly one event")
+	ev := got[0]
+	assert.Equal(t, events.GalleryPhotoMetadata, ev.Change)
+	assert.Equal(t, "physical-photos", ev.ProviderID)
+	assert.Equal(t, photo.Seq, ev.Seq, "the event carries the new seq")
+	assert.Equal(t, expectedPhotoMeta(photo), ev.Meta, "the event meta matches the stored document")
+	require.NotNil(t, ev.Meta)
+	assert.Equal(t, 7200, *ev.Meta.CapturedAtOffset, "the changed Capture Date is in the event")
+	require.NotNil(t, ev.Meta.Place)
+	assert.Equal(t, "PT", ev.Meta.Place.CountryCode)
+}
+
+// TestSweepPlaceReresolvePublishesMetadataEvent: a Place re-resolution
+// pass that changes the Place bumps Seq and publishes exactly one
+// metadata event with the new seq and the newly resolved Place.
+func TestSweepPlaceReresolvePublishesMetadataEvent(t *testing.T) {
+	requireIntegration(t)
+	enableAI(t)
+
+	const path = "/holidays/swept-place.jpg"
+	_, db, w := startSweepProviderWatching(t, func(dir string, nc *nats.Conn, db *mongo.Database) {
+		silencePhotoReplays(t, db)
+		// coordinates, no place yet, at the current metadata version:
+		// only the geo pass visits this one.
+		insertStalePhoto(t, db, "physical-photos", path, bson.M{
+			"capturedAtSource":   gallery.CaptureDateSourceExif,
+			"capturedAt":         int64(1625492800),
+			"capturedAtOffset":   7200,
+			"metadataVersion":    3,
+			"geoVersion":         0,
+			"lat":                38.7223,
+			"lon":                -9.1393,
+			"seq":                int64(100),
+		})
+	})
+
+	photo := waitForPhotoState(t, db, "physical-photos", path,
+		func(p *gallery.GalleryPhoto) bool {
+			return p.Place != nil && p.GeoVersion == geo.Version
+		}, "place resolved from stored coordinates")
+	// the sweep stamped a freshly allocated seq over the seeded 100 - what
+	// matters is that the write DID move the feed-visible seq, and that
+	// the event carries exactly the seq now stored
+	assert.NotEqual(t, int64(100), photo.Seq, "a changed Place bumps Seq")
+
+	got := w.waitForPath(t, path, 1)
+	require.Len(t, got, 1, "the re-resolution publishes exactly one event")
+	ev := got[0]
+	assert.Equal(t, events.GalleryPhotoMetadata, ev.Change)
+	assert.Equal(t, photo.Seq, ev.Seq)
+	assert.Equal(t, expectedPhotoMeta(photo), ev.Meta)
+	require.NotNil(t, ev.Meta.Place)
+	assert.Equal(t, "PT", ev.Meta.Place.CountryCode)
+	assert.Equal(t, "Lisbon", ev.Meta.Place.Locality)
+}
+
+// TestSweepWithoutSeqBumpPublishesNothing: a sweep pass whose writes
+// advance only the internal version numbers - no feed-visible field
+// changed, no Seq bumped - publishes nothing at all.
+func TestSweepWithoutSeqBumpPublishesNothing(t *testing.T) {
+	requireIntegration(t)
+	enableAI(t)
+
+	lisbonPlace := &geo.Place{
+		CountryCode: "PT",
+		Country:     "Portugal",
+		Admin1Code:  "PT.14",
+		Admin1:      "Lisbon",
+		LocalityId:  2267057,
+		Locality:    "Lisbon",
+	}
+
+	_, db, w := startSweepProviderWatching(t, func(dir string, nc *nats.Conn, db *mongo.Database) {
+		silencePhotoReplays(t, db)
+		// A: open-ocean coordinates - the re-resolve yields nothing, which
+		// equals the absent stored place: version advances, Seq untouched.
+		insertStalePhoto(t, db, "physical-photos", "/holidays/ocean.jpg", bson.M{
+			"capturedAtSource": gallery.CaptureDateSourceExif,
+			"metadataVersion":  3,
+			"geoVersion":       0,
+			"lat":              47.0,
+			"lon":              -30.0,
+			"seq":              int64(100),
+		})
+		// B: an outdated dataset version resolving the SAME place.
+		insertStalePhoto(t, db, "physical-photos", "/holidays/same-place.jpg", bson.M{
+			"capturedAtSource": gallery.CaptureDateSourceExif,
+			"metadataVersion":  3,
+			"geoVersion":       0,
+			"lat":              38.7223,
+			"lon":              -9.1393,
+			"place":            lisbonPlace,
+			"seq":              int64(100),
+		})
+		// C: a below-current metadata version whose re-extraction changes
+		// nothing feed-visible: bookkeeping-only bump, no Seq.
+		writeFixture(t, dir, "/holidays/nothing-changed.png", gallerytest.BuildPNG(t, 7, 5))
+		insertStalePhoto(t, db, "physical-photos", "/holidays/nothing-changed.png", bson.M{
+			"mime":             "image/png",
+			"capturedAt":       int64(1600000000),
+			"width":            7,
+			"height":           5,
+			"orientation":      0,
+			"metadataPending":  false,
+			"metadataVersion":  2,
+		})
+	})
+
+	// wait until every seeded photo has been through both passes...
+	waitForPhotoState(t, db, "physical-photos", "/holidays/ocean.jpg",
+		func(p *gallery.GalleryPhoto) bool { return p.GeoVersion == geo.Version }, "ocean marked resolved")
+	waitForPhotoState(t, db, "physical-photos", "/holidays/same-place.jpg",
+		func(p *gallery.GalleryPhoto) bool { return p.GeoVersion == geo.Version }, "same place marked resolved")
+	waitForPhotoState(t, db, "physical-photos", "/holidays/nothing-changed.png",
+		func(p *gallery.GalleryPhoto) bool { return p.MetadataVersion == 3 }, "nothing changed re-extracted")
+
+	// ...and no Seq moved for any of them (nothing-changed.png was seeded
+	// at the insertStalePhoto default of 0)
+	for path, seededSeq := range map[string]int64{
+		"/holidays/ocean.jpg":          100,
+		"/holidays/same-place.jpg":     100,
+		"/holidays/nothing-changed.png": 0,
+	} {
+		photo := findPhoto(t, db, "physical-photos", path)
+		require.NotNil(t, photo)
+		assert.Equal(t, seededSeq, photo.Seq, "%s: no Seq bump", path)
+	}
+
+	// give any stray publish time to arrive
+	time.Sleep(300 * time.Millisecond)
+	assert.Empty(t, w.snapshot(), "a sweep pass that bumps no seq publishes nothing")
 }
