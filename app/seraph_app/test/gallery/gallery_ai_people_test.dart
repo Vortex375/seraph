@@ -1,10 +1,12 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/painting.dart';
+import 'package:seraph_app/src/gallery/gallery_grid_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_models.dart';
 import 'package:seraph_app/src/gallery/gallery_people_view.dart';
 import 'package:seraph_app/src/gallery/gallery_search_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_service.dart';
+import 'package:seraph_app/src/gallery/mirror/gallery_erase_service.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror.dart';
 
 import 'gallery_test_support.dart';
@@ -164,6 +166,56 @@ void main() {
     expect(await controller.renamePerson('1', ' Anna '), true);
     expect(sentName, 'Anna');
     expect(controller.people.map((p) => p.name), ['Zoe', 'Anna']);
+  });
+
+  test(
+      'two persons go out as both ids in one search, and removing one '
+          're-searches with the other', () async {
+    final db = openTestMirrorDatabase();
+    addTearDown(db.close);
+    final mirror = GalleryMirror(db);
+    final grid = GalleryGridController(
+      mirror: mirror,
+      eraseService:
+          GalleryEraseService(mirror, FakeGalleryUploadBackend(), null),
+    );
+    await grid.open();
+
+    final sentPersons = <List<String>>[];
+    final controller = GallerySearchController(_service((o) {
+      if (o.path.endsWith('/search')) {
+        sentPersons.add([
+          for (final p in (o.queryParameters['person'] ?? const []) as List)
+            '$p'
+        ]);
+        return _ok(o, {'items': <Map<String, dynamic>>[]});
+      }
+      return _ok(o, {'analysed': 0, 'pending': 0, 'failed': 0, 'tags': []});
+    }), mirror);
+
+    // US2: every chosen person is required - one request carries all of them.
+    expect(
+        await controller.applyAi(grid, persons: const [
+          GalleryPerson(id: 'p1', name: 'Anna', photoCount: 2),
+          GalleryPerson(id: 'p2', name: 'Ben', photoCount: 1),
+        ]),
+        true);
+    expect(sentPersons, [
+      ['p1', 'p2'],
+    ]);
+    expect(grid.filter.value.ai!.persons.map((p) => p.id), ['p1', 'p2']);
+
+    // Removing one person searches again with only the other.
+    expect(
+        await controller.applyAi(grid, persons: const [
+          GalleryPerson(id: 'p2', name: 'Ben', photoCount: 1),
+        ]),
+        true);
+    expect(sentPersons, [
+      ['p1', 'p2'],
+      ['p2'],
+    ]);
+    expect(grid.filter.value.ai!.persons.map((p) => p.id), ['p2']);
   });
 
   test('ai-unavailable on rename hides the entry', () async {
