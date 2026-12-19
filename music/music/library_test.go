@@ -472,7 +472,7 @@ func TestBuildSubsonicHandlersRegistersBrowseMethods(t *testing.T) {
 	table := buildSubsonicHandlers(&MusicProvider{})
 	for _, method := range []string{
 		"getMusicFolders", "getIndexes", "getMusicDirectory",
-		"getSong", "search2", "search3",
+		"getSong", "getSongsByPath", "search2", "search3",
 		// derived views:
 		"getArtists", "getArtist", "getAlbum", "getGenres",
 		"getAlbumList", "getAlbumList2", "getRandomSongs", "getSongsByGenre",
@@ -493,7 +493,7 @@ func TestBuildSubsonicHandlersRegistersBrowseMethods(t *testing.T) {
 			t.Errorf("%s must be registered in the dispatch table", method)
 		}
 	}
-	if len(table) != 38 {
+	if len(table) != 39 {
 		t.Errorf("dispatch table has %d entries, want exactly 38", len(table))
 	}
 }
