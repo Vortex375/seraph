@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:get/get.dart';
 import 'package:seraph_app/src/chat/chat_navigation.dart';
 import 'package:seraph_app/src/chat/chat_models.dart';
+import 'package:seraph_app/src/gallery/gallery_image_loader.dart';
 
 class ChatSessionList extends StatelessWidget {
   const ChatSessionList({
@@ -300,6 +302,23 @@ class ChatMessageCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isAssistant = message.role == 'assistant';
     final colorScheme = Theme.of(context).colorScheme;
+    // Photo citations render as a thumbnail strip (US3); everything else
+    // keeps its text link. The strip is capped at 50 - the photos past the
+    // cap stay reachable as text links.
+    final photoEntries = <int>[];
+    for (var i = 0; i < message.citations.length; i++) {
+      final citation = message.citations[i];
+      if (citation.isPhoto && citation.isNavigable) {
+        photoEntries.add(i);
+      }
+    }
+    final stripIndices = photoEntries.take(50).toList();
+    final overflowIndices = photoEntries.skip(50).toList();
+    final linkIndices = <int>[
+      for (var i = 0; i < message.citations.length; i++)
+        if (!photoEntries.contains(i)) i,
+      ...overflowIndices,
+    ];
     return Align(
       alignment: isAssistant ? Alignment.centerLeft : Alignment.centerRight,
       child: ConstrainedBox(
@@ -358,20 +377,35 @@ class ChatMessageCard extends StatelessWidget {
                     ),
                   ),
                 ],
-                if (message.citations.isNotEmpty) ...[
+                if (isAssistant && stripIndices.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ChatPhotoCitationStrip(
+                    citations: message.citations,
+                    photoIndices: stripIndices,
+                    onOpen: (index) =>
+                        openChatPhoto(message.citations, index),
+                  ),
+                ],
+                if (linkIndices.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   ExpansionTile(
                     tilePadding: EdgeInsets.zero,
                     childrenPadding: EdgeInsets.zero,
                     title: const Text('Sources'),
-                    children: message.citations
+                    children: linkIndices
                         .map(
-                          (citation) => ListTile(
+                          (index) => ListTile(
                             contentPadding: EdgeInsets.zero,
-                            title: Text(citation.label),
+                            title: Text(message.citations[index].label),
                             dense: true,
-                            enabled: citation.isNavigable,
-                            onTap: citation.isNavigable ? () => openChatCitation(citation) : null,
+                            onTap: () {
+                              final citation = message.citations[index];
+                              if (citation.isPhoto && citation.isNavigable) {
+                                openChatPhoto(message.citations, index);
+                              } else if (citation.isNavigable) {
+                                openChatCitation(citation);
+                              }
+                            },
                           ),
                         )
                         .toList(),
@@ -381,6 +415,130 @@ class ChatMessageCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The horizontal thumbnail strip a reply's photo citations render as (US3):
+/// at most 50 thumbnails in the reply's order, each opening its photo in
+/// Gallery Mode via [onOpen] (an index into [citations], which may mix
+/// photos and documents).
+class ChatPhotoCitationStrip extends StatelessWidget {
+  const ChatPhotoCitationStrip({
+    super.key,
+    required this.citations,
+    required this.photoIndices,
+    required this.onOpen,
+  });
+
+  final List<ChatCitation> citations;
+
+  /// Positions in [citations] of the photo citations to show - already
+  /// capped at 50 by the caller.
+  final List<int> photoIndices;
+
+  final ValueChanged<int> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final index in photoIndices)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChatPhotoThumbnail(
+                citation: citations[index],
+                onTap: () => onOpen(index),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One photo citation's thumbnail: loaded through the gallery's cloud
+/// thumbnail loader with the citation's Space coordinates, so the same cache
+/// and token recovery the gallery grid uses backs it. Falls back to a
+/// placeholder when no loader is registered (or the bytes never arrive).
+class ChatPhotoThumbnail extends StatefulWidget {
+  const ChatPhotoThumbnail({
+    super.key,
+    required this.citation,
+    required this.onTap,
+  });
+
+  final ChatCitation citation;
+  final VoidCallback onTap;
+
+  @override
+  State<ChatPhotoThumbnail> createState() => _ChatPhotoThumbnailState();
+}
+
+class _ChatPhotoThumbnailState extends State<ChatPhotoThumbnail> {
+  static const double _extent = 88;
+
+  /// Requested at 256 px so the tile stays crisp on high-DPI screens; the
+  /// thumbnailer snaps the size up to its own ladder.
+  static const int _thumbSize = 256;
+
+  late final Future<Uint8List>? _thumbnail = _load();
+
+  Future<Uint8List>? _load() {
+    if (!Get.isRegistered<GalleryImageLoader>()) {
+      return null;
+    }
+    final loader = Get.find<GalleryImageLoader>();
+    return loader.thumbnail(
+      widget.citation.providerId!,
+      widget.citation.path,
+      _thumbSize,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final thumbnail = _thumbnail;
+    return GestureDetector(
+      onTap: widget.onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: SizedBox(
+          width: _extent,
+          height: _extent,
+          child: thumbnail == null
+              ? _placeholder(context)
+              : FutureBuilder<Uint8List>(
+                  future: thumbnail,
+                  builder: (context, snapshot) {
+                    final bytes = snapshot.data;
+                    if (bytes == null) {
+                      return _placeholder(context);
+                    }
+                    return Image.memory(
+                      bytes,
+                      width: _extent,
+                      height: _extent,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                    );
+                  },
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _placeholder(BuildContext context) {
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Icon(
+        Icons.image_outlined,
+        size: _extent / 2,
+        color: Theme.of(context).colorScheme.outline,
       ),
     );
   }

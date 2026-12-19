@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -181,7 +179,7 @@ void main() {
       }));
 
       Get.put<ShareController>(FakeShareController());
-      Get.put(FakeSettingsController());
+      Get.put<SettingsController>(FakeSettingsController());
       Get.put<LoginController>(FakeLoginController());
       Get.put(FileBrowserController());
       Get.put(GalleryImageLoader(
@@ -321,14 +319,15 @@ void main() {
       );
 
       // The viewer opened on the tapped (oldest, grid-last) photo.
-      final viewer =
-          tester.widget<GalleryPhotoViewerView>(find.byType(GalleryPhotoViewerView));
+      final viewer = tester.widget<GalleryPhotoViewerView>(
+          find.byType(GalleryPhotoViewerView));
       expect(viewer.initialIndex, 2);
 
-      // The pill bar shows the label pill; removing it clears the filter.
-      expect(find.text('From chat'), findsOneWidget);
+      // Back on the gallery: the pill bar shows the label pill; removing it
+      // clears the filter.
       Get.back(); // leave the viewer
       await tester.pumpAndSettle();
+      expect(find.text('From chat'), findsOneWidget);
       await tester.tap(find.byIcon(Icons.cancel).first);
       await tester.pumpAndSettle();
       expect(controller.filter.value.ai, isNull);

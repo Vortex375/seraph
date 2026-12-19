@@ -1303,6 +1303,17 @@ class _FilterChipsBar extends StatelessWidget {
               ]),
         ));
       }
+      // The "From chat" label pill (US3): a result set the chat agent found
+      // carries the keys and a label but no text, tag or people of its own.
+      // Removing the pill clears the whole filter.
+      final label = ai?.label;
+      if (label != null && label.isNotEmpty) {
+        chips.add(_chip(
+          label,
+          onDeleted: () =>
+              controller.setFilter(filter.copyWith(clearAi: true)),
+        ));
+      }
       final pending = search?.status.value.pending ?? 0;
       return Column(children: [
         SizedBox(

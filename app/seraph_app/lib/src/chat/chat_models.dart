@@ -1,3 +1,5 @@
+import 'package:seraph_app/src/gallery/gallery_media.dart';
+
 enum ChatSessionStatus { running, finished }
 
 enum ChatMessageStatus { pending, failed, finished, running }
@@ -14,6 +16,11 @@ class ChatCitation {
   final String label;
 
   bool get isNavigable => providerId != null && providerId!.isNotEmpty;
+
+  /// True when this citation points at a photo the gallery shows: the path
+  /// extension is one of [galleryPhotoExtensions] - the gallery's own list,
+  /// reused through [isGalleryPhotoPath] rather than copied here.
+  bool get isPhoto => isGalleryPhotoPath(path);
 
   factory ChatCitation.fromJson(dynamic json) {
     if (json is String) {
