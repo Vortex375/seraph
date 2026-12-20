@@ -18,6 +18,8 @@ class AudioPlayerController extends GetxController {
   final RxBool playing = false.obs;
   final RxBool buffering = false.obs;
   final RxBool completed = false.obs;
+  final Rx<AudioServiceRepeatMode> repeatMode = Rx(AudioServiceRepeatMode.none);
+  final RxBool shuffle = false.obs;
   final Rx<Duration> position = Rx(const Duration());
   final Rx<Duration> bufferedPosition = Rx(const Duration());
 
@@ -39,6 +41,8 @@ class AudioPlayerController extends GetxController {
 
     subscriptions.add(audioHandler.playbackState.listen((state) {
       playing(state.playing);
+      repeatMode(state.repeatMode);
+      shuffle(state.shuffleMode == AudioServiceShuffleMode.all);
       currentIndex(state.queueIndex);
       open(state.processingState != AudioProcessingState.idle);
       position(state.position);
@@ -125,6 +129,22 @@ class AudioPlayerController extends GetxController {
   Future<void> seek(Duration position) async {
     final MyAudioHandler audioHandler = Get.find();
     await audioHandler.seek(position);
+  }
+
+  /// Cycles no repeat -> repeat queue -> repeat current track.
+  Future<void> cycleRepeat() async {
+    final MyAudioHandler audioHandler = Get.find();
+    await audioHandler.setRepeatMode(switch (repeatMode.value) {
+      AudioServiceRepeatMode.none => AudioServiceRepeatMode.all,
+      AudioServiceRepeatMode.all => AudioServiceRepeatMode.one,
+      _ => AudioServiceRepeatMode.none,
+    });
+  }
+
+  Future<void> toggleShuffle() async {
+    final MyAudioHandler audioHandler = Get.find();
+    await audioHandler.setShuffleMode(
+        shuffle.value ? AudioServiceShuffleMode.none : AudioServiceShuffleMode.all);
   }
 
   Future<void> skipTo(int index) async {

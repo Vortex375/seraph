@@ -1,0 +1,134 @@
+import 'package:audio_service/audio_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:seraph_app/src/media_player/audio_player_controller.dart';
+import 'package:seraph_app/src/media_player/audio_player_view.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late _FakePlayer player;
+
+  setUp(() {
+    Get.testMode = true;
+    Get.reset();
+    player = _FakePlayer();
+    Get.put<AudioPlayerController>(player);
+  });
+
+  tearDown(Get.reset);
+
+  Future<void> pumpPlayer(WidgetTester tester) async {
+    // the player's column needs more height than the default 800x600 surface
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const GetMaterialApp(home: AudioPlayerView()));
+    await tester.pump();
+  }
+
+  IconButton button(WidgetTester tester, String tooltip) =>
+      tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip(tooltip),
+          matching: find.byType(IconButton),
+        ).first,
+      );
+
+  testWidgets('the repeat button follows the mode and asks to cycle it', (
+    tester,
+  ) async {
+    await pumpPlayer(tester);
+
+    expect(find.byTooltip('No repeat'), findsOneWidget);
+    expect(button(tester, 'No repeat').isSelected, isFalse);
+    await tester.tap(find.byTooltip('No repeat'));
+    expect(player.cycles, 1);
+
+    player.repeatMode(AudioServiceRepeatMode.all);
+    await tester.pump();
+    expect(button(tester, 'Repeat queue').isSelected, isTrue);
+
+    player.repeatMode(AudioServiceRepeatMode.one);
+    await tester.pump();
+    expect(button(tester, 'Repeat track').isSelected, isTrue);
+    expect(find.byIcon(Icons.repeat_one), findsOneWidget);
+  });
+
+  testWidgets('the shuffle button shows its state and toggles', (tester) async {
+    await pumpPlayer(tester);
+
+    expect(button(tester, 'Shuffle off').isSelected, isFalse);
+    await tester.tap(find.byTooltip('Shuffle off'));
+    expect(player.toggles, 1);
+
+    player.shuffle(true);
+    await tester.pump();
+    expect(button(tester, 'Shuffle on').isSelected, isTrue);
+  });
+
+  testWidgets('previous and next are disabled at the queue ends unless '
+      'repeat or shuffle is on', (tester) async {
+    player.playlist(['a', 'b']);
+    player.currentIndex(0);
+    await pumpPlayer(tester);
+
+    IconButton prev() => tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, Icons.skip_previous));
+    IconButton next() =>
+        tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.skip_next));
+
+    expect(prev().onPressed, isNull, reason: 'first track, nothing to wrap to');
+    expect(next().onPressed, isNotNull);
+
+    player.currentIndex(1);
+    await tester.pump();
+    expect(next().onPressed, isNull, reason: 'last track, nothing to wrap to');
+
+    player.repeatMode(AudioServiceRepeatMode.all);
+    await tester.pump();
+    expect(next().onPressed, isNotNull);
+
+    player.repeatMode(AudioServiceRepeatMode.none);
+    player.shuffle(true);
+    player.currentIndex(0);
+    await tester.pump();
+    expect(prev().onPressed, isNotNull);
+  });
+}
+
+/// Stands in for [AudioPlayerController]: state is set directly, the commands
+/// are counted.
+class _FakePlayer extends GetxController implements AudioPlayerController {
+  @override
+  final playlist = RxList<String>([]);
+  @override
+  final currentIndex = RxInt(-1);
+  @override
+  final currentMediaItem = Rx<MediaItem?>(null);
+  @override
+  final position = Rx<Duration>(Duration.zero);
+  @override
+  final bufferedPosition = Rx<Duration>(Duration.zero);
+  @override
+  final playing = RxBool(false);
+  @override
+  final buffering = RxBool(false);
+  @override
+  final repeatMode = Rx<AudioServiceRepeatMode>(AudioServiceRepeatMode.none);
+  @override
+  final shuffle = RxBool(false);
+
+  int cycles = 0;
+  int toggles = 0;
+
+  @override
+  Future<void> cycleRepeat() async => cycles++;
+
+  @override
+  Future<void> toggleShuffle() async => toggles++;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

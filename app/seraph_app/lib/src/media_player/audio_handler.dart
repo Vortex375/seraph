@@ -195,6 +195,9 @@ class MyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   AudioPlayer _createPlayer() {
     final player = AudioPlayer();
+    unawaited(player.setLoopMode(_loopMode(playbackState.value.repeatMode)));
+    unawaited(player.setShuffleModeEnabled(
+        playbackState.value.shuffleMode == AudioServiceShuffleMode.all));
     _subscriptions = [
       player.playbackEventStream.listen((_) => _broadcastState(player)),
       player.playingStream.listen((playing) {
@@ -268,7 +271,34 @@ class MyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     await player?.dispose();
 
     mediaItem.add(null);
-    playbackState.add(PlaybackState(processingState: AudioProcessingState.idle));
+    // repeat and shuffle are the user's choice, so they outlive the player
+    playbackState.add(PlaybackState(
+      processingState: AudioProcessingState.idle,
+      repeatMode: playbackState.value.repeatMode,
+      shuffleMode: playbackState.value.shuffleMode,
+    ));
+  }
+
+  static LoopMode _loopMode(AudioServiceRepeatMode mode) => switch (mode) {
+        AudioServiceRepeatMode.one => LoopMode.one,
+        AudioServiceRepeatMode.all || AudioServiceRepeatMode.group => LoopMode.all,
+        AudioServiceRepeatMode.none => LoopMode.off,
+      };
+
+  @override
+  Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
+    playbackState.add(playbackState.value.copyWith(repeatMode: repeatMode));
+    await _player?.setLoopMode(_loopMode(repeatMode));
+  }
+
+  @override
+  Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
+    playbackState.add(playbackState.value.copyWith(shuffleMode: shuffleMode));
+    final on = shuffleMode == AudioServiceShuffleMode.all;
+    await _player?.setShuffleModeEnabled(on);
+    if (on) {
+      await _player?.shuffle();
+    }
   }
 
   Future<void> _load(AudioPlayer player) async {

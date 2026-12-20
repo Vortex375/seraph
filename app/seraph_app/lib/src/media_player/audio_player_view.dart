@@ -1,4 +1,5 @@
 
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
@@ -164,9 +165,15 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                   spacing: 16,
                   children: [
                     Obx(() => IconButton(
+                      icon: const Icon(Icons.shuffle),
+                      tooltip: controller.shuffle.value ? 'Shuffle on' : 'Shuffle off',
+                      isSelected: controller.shuffle.value,
+                      onPressed: controller.toggleShuffle,
+                    )),
+                    Obx(() => IconButton(
                       icon: const Icon(Icons.skip_previous),
                       iconSize: 30,
-                      onPressed: controller.currentIndex.value <= 0 ? null : controller.previous,
+                      onPressed: controller.currentIndex.value <= 0 && !_wraps(controller) ? null : controller.previous,
                     )),
                     Obx(() => IconButton.filledTonal(
                       icon: _playButtonIcon(controller.playing.value, controller.buffering.value),
@@ -176,8 +183,21 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                     Obx(() => IconButton(
                       icon: const Icon(Icons.skip_next),
                       iconSize: 30,
-                      onPressed: controller.currentIndex.value >= controller.playlist.length - 1 ? null : controller.next,
+                      onPressed: controller.currentIndex.value >= controller.playlist.length - 1 && !_wraps(controller) ? null : controller.next,
                     )),
+                    Obx(() {
+                      final mode = controller.repeatMode.value;
+                      return IconButton(
+                        icon: Icon(mode == AudioServiceRepeatMode.one ? Icons.repeat_one : Icons.repeat),
+                        tooltip: switch (mode) {
+                          AudioServiceRepeatMode.one => 'Repeat track',
+                          AudioServiceRepeatMode.all => 'Repeat queue',
+                          _ => 'No repeat',
+                        },
+                        isSelected: mode != AudioServiceRepeatMode.none,
+                        onPressed: controller.cycleRepeat,
+                      );
+                    }),
                   ]
                 )
               ]
@@ -187,6 +207,10 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
       ),
     );
   }
+
+  /// With repeat or shuffle on, previous/next work past the queue's ends.
+  bool _wraps(AudioPlayerController c) =>
+      c.shuffle.value || c.repeatMode.value != AudioServiceRepeatMode.none;
 
   Widget _playButtonIcon(bool playing, bool buffering) {
     if (buffering) {

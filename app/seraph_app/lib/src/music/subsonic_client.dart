@@ -172,6 +172,16 @@ class SubsonicClient {
     );
   }
 
+  /// Replaces the songs of playlist [id] with [songIds], in that order
+  /// (`createPlaylist` with `playlistId`); this is how a reorder is stored.
+  Future<void> setPlaylistSongs(String id, List<String> songIds) async {
+    await call(
+      'createPlaylist',
+      params: {'playlistId': id, 'songId': songIds},
+      post: true,
+    );
+  }
+
   /// Resolves Space paths to library song ids (`getSongsByPath`): returns
   /// a map from each matched path (`<spaceProviderId>/<path in space>`,
   /// the same string `TrackChild.path` returns) to its song id. Paths that

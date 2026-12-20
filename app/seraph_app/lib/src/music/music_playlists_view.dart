@@ -306,6 +306,45 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
     }
   }
 
+  /// Moves the entry at [oldIndex] to [newIndex] (already adjusted by
+  /// `onReorderItem`), shows it at once and stores the new order; the
+  /// server's order is reloaded when saving fails.
+  Future<void> _reorder(int oldIndex, int newIndex) async {
+    final playlist = _playlist;
+    if (playlist == null || oldIndex == newIndex) return;
+    final entries = [...playlist.entries];
+    entries.insert(newIndex, entries.removeAt(oldIndex));
+    final ids = entries.map((e) => e.id).whereType<String>().toList();
+    if (ids.length != entries.length) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _playlist = Playlist(
+        id: playlist.id,
+        name: playlist.name,
+        comment: playlist.comment,
+        owner: playlist.owner,
+        songCount: playlist.songCount,
+        duration: playlist.duration,
+        coverArt: playlist.coverArt,
+        public: playlist.public,
+        created: playlist.created,
+        changed: playlist.changed,
+        entries: entries,
+      );
+    });
+    try {
+      await _client.setPlaylistSongs(widget.playlistId, ids);
+    } on Exception catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Could not reorder: ${describeSubsonicError(e)}'),
+        ),
+      );
+      await _load();
+    }
+  }
+
   Future<void> _deletePlaylist() async {
     final playlist = _playlist;
     if (playlist == null) return;
@@ -380,8 +419,10 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
     if (entries.isEmpty) {
       return const Center(child: Text('No tracks'));
     }
-    return ListView.builder(
+    return ReorderableListView.builder(
+      buildDefaultDragHandles: false,
       itemCount: entries.length,
+      onReorderItem: _reorder,
       itemBuilder: (context, i) => _entryTile(entries, i),
     );
   }
@@ -393,7 +434,12 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
       if (track.artist.isNotEmpty) track.artist,
       if (track.duration > 0) formatSubsonicDuration(track.duration),
     ].join(' · ');
+    var occurrence = 0;
+    for (var i = 0; i < index; i++) {
+      if (entries[i].id == track.id) occurrence++;
+    }
     return ListTile(
+      key: ValueKey('playlist-${track.id}-$occurrence'),
       leading: SubsonicCoverArt(
         client: _client,
         coverArtId: track.coverArt,
@@ -418,6 +464,13 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
             onPlayAll: widget.onPlayAll,
             onPlay: widget.onPlay,
             onPlayNext: widget.onPlayNext,
+          ),
+          ReorderableDragStartListener(
+            index: index,
+            child: const Padding(
+              padding: EdgeInsets.all(8),
+              child: Icon(Icons.drag_handle),
+            ),
           ),
         ],
       ),

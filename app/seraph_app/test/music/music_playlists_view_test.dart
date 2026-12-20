@@ -215,6 +215,83 @@ void main() {
       expect(find.textContaining('1:40'), findsOneWidget);
     });
 
+    Map<String, dynamic> threeTracks() => _ok({
+          'playlist': {
+            ..._playlistJson(id: 'pl-1', name: 'Road Trip', songCount: 3),
+            'entry': [
+              {'id': 't1', 'title': 'First'},
+              {'id': 't2', 'title': 'Second'},
+              {'id': 't3', 'title': 'Third'},
+            ],
+          },
+        });
+
+    Future<void> dragFirstRowToEnd(WidgetTester tester) async {
+      await tester.drag(
+        find.byIcon(Icons.drag_handle).first,
+        const Offset(0, 400),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('dragging a track stores the new order with createPlaylist', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient((method, params) => switch (method) {
+            'getPlaylist' => threeTracks(),
+            _ => _ok({}),
+          });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MusicPlaylistDetailView(playlistId: 'pl-1', client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await dragFirstRowToEnd(tester);
+
+      final idx = client.calls.indexOf('createPlaylist');
+      expect(idx, isNonNegative);
+      expect(client.callParams[idx], {
+        'playlistId': 'pl-1',
+        'songId': ['t2', 't3', 't1'],
+      });
+      // Shown in the new order without reloading from the server.
+      expect(client.calls.where((c) => c == 'getPlaylist').length, 1);
+      expect(
+        tester.getTopLeft(find.text('First')).dy,
+        greaterThan(tester.getTopLeft(find.text('Third')).dy),
+      );
+    });
+
+    testWidgets('a failed reorder says so and reloads the server order', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient((method, params) {
+        if (method == 'createPlaylist') {
+          throw const SubsonicException(0, 'boom');
+        }
+        return threeTracks();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MusicPlaylistDetailView(playlistId: 'pl-1', client: client),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await dragFirstRowToEnd(tester);
+
+      expect(find.textContaining('Could not reorder'), findsOneWidget);
+      expect(client.calls.where((c) => c == 'getPlaylist').length, 2);
+      expect(
+        tester.getTopLeft(find.text('First')).dy,
+        lessThan(tester.getTopLeft(find.text('Second')).dy),
+      );
+    });
+
     testWidgets(
         'removing a track confirms and calls updatePlaylist with '
         'its songIndexToRemove', (tester) async {
