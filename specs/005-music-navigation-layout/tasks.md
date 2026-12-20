@@ -195,11 +195,11 @@ Run Flutter commands from `app/seraph_app/` with `/home/vortex/Development/flutt
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T025 Run `dart format lib/src/music test/music` in `app/seraph_app/`.
-- [ ] T026 Run `flutter analyze` in `app/seraph_app/`. It must report **zero issues**, not just zero errors.
-- [ ] T027 Run `flutter test` in `app/seraph_app/` (the full suite, not only `test/music/`). Everything must pass, and any test that already failed at T001 must be reported as such.
-- [ ] T028 Run `flutter build web --release --base-href=/app/` in `app/seraph_app/`. It must succeed. Nothing under `android/` changes, so no APK build is needed (confirm with `git diff --stat main -- app/seraph_app/android`).
-- [ ] T029 Walk through the manual scenarios 1–7 in `specs/005-music-navigation-layout/quickstart.md` at phone width, and record the results in that file's scenarios or in the PR description.
+- [x] T025 Run `dart format lib/src/music test/music` in `app/seraph_app/`.
+- [x] T026 Run `flutter analyze` in `app/seraph_app/`. It must report **zero issues**, not just zero errors.
+- [x] T027 Run `flutter test` in `app/seraph_app/` (the full suite, not only `test/music/`). Everything must pass, and any test that already failed at T001 must be reported as such.
+- [x] T028 Run `flutter build web --release --base-href=/app/` in `app/seraph_app/`. It must succeed. Nothing under `android/` changes, so no APK build is needed (confirm with `git diff --stat main -- app/seraph_app/android`).
+- [x] T029 Walk through the manual scenarios 1–7 in `specs/005-music-navigation-layout/quickstart.md` at phone width, and record the results in that file's scenarios or in the PR description.
 
 ---
 

@@ -14,9 +14,9 @@ import 'fake_audio_player.dart';
 
 /// Wraps [payload] into the envelope contents `SubsonicClient.call` returns.
 Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
-  'status': 'ok',
-  ...payload,
-};
+      'status': 'ok',
+      ...payload,
+    };
 
 /// A playlist JSON object for the fixtures.
 Map<String, dynamic> _playlistJson({
@@ -24,14 +24,15 @@ Map<String, dynamic> _playlistJson({
   required String name,
   int songCount = 0,
   int duration = 0,
-}) => {'id': id, 'name': name, 'songCount': songCount, 'duration': duration};
+}) =>
+    {'id': id, 'name': name, 'songCount': songCount, 'duration': duration};
 
 /// The `getPlaylists` reply the add-to-playlist sheets list: one playlist.
 Map<String, dynamic> _okOnePlaylist() => _ok({
-  'playlists': {
-    'playlist': [_playlistJson(id: 'pl-1', name: 'Road Trip')],
-  },
-});
+      'playlists': {
+        'playlist': [_playlistJson(id: 'pl-1', name: 'Road Trip')],
+      },
+    });
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -86,7 +87,8 @@ void main() {
       expect(find.text('No playlists'), findsOneWidget);
     });
 
-    testWidgets('creating through the dialog calls createPlaylist and '
+    testWidgets(
+        'creating through the dialog calls createPlaylist and '
         'refreshes the list', (tester) async {
       var listings = 0;
       final client = _FakeSubsonicClient((method, params) {
@@ -213,7 +215,8 @@ void main() {
       expect(find.textContaining('1:40'), findsOneWidget);
     });
 
-    testWidgets('removing a track confirms and calls updatePlaylist with '
+    testWidgets(
+        'removing a track confirms and calls updatePlaylist with '
         'its songIndexToRemove', (tester) async {
       var loads = 0;
       final client = _FakeSubsonicClient((method, params) {
@@ -272,7 +275,8 @@ void main() {
       expect(find.text('Second'), findsNothing);
     });
 
-    testWidgets('an entry menu offers Go to album and Go to folder, and each '
+    testWidgets(
+        'an entry menu offers Go to album and Go to folder, and each '
         'opens its page', (tester) async {
       final client = _FakeSubsonicClient((method, params) {
         switch (method) {
@@ -360,7 +364,8 @@ void main() {
       expect(find.text('First'), findsOneWidget);
     });
 
-    testWidgets('deleting the playlist only happens after confirmation and '
+    testWidgets(
+        'deleting the playlist only happens after confirmation and '
         'pops back', (tester) async {
       var listings = 0;
       final client = _FakeSubsonicClient((method, params) {
@@ -500,11 +505,14 @@ void main() {
         ['sp1/Music/B.mp3', 'sp1/Music/A.flac', 'sp1/Music/B.mp3'],
       ]);
 
-      expect(idsOfUpdate(client), [
-        's2',
-        's1',
-        's2',
-      ], reason: 'source order with duplicates kept (FR-008)');
+      expect(
+          idsOfUpdate(client),
+          [
+            's2',
+            's1',
+            's2',
+          ],
+          reason: 'source order with duplicates kept (FR-008)');
       expect(find.text('Added to "Road Trip"'), findsOneWidget);
     });
 
@@ -596,7 +604,8 @@ void main() {
     });
 
     for (final deleteFails in [false, true]) {
-      testWidgets('a failed add after creating '
+      testWidgets(
+          'a failed add after creating '
           '${deleteFails ? 'says the new playlist is empty' : 'removes it'}', (
         tester,
       ) async {
@@ -692,16 +701,15 @@ class _FakeSubsonicClient extends SubsonicClient {
     this.songsByPath = const {},
     this.pathError,
   }) : super(
-         _FakeSettingsController('http://server.example.com'),
-         _FakeLoginController(),
-         dio: Dio(),
-       );
+          _FakeSettingsController('http://server.example.com'),
+          _FakeLoginController(),
+          dio: Dio(),
+        );
 
   final Map<String, dynamic> Function(
     String method,
     Map<String, dynamic>? params,
-  )
-  _responder;
+  ) _responder;
 
   /// The path → id map `getSongsByPath` answers with.
   final Map<String, String> songsByPath;
@@ -720,9 +728,9 @@ class _FakeSubsonicClient extends SubsonicClient {
 
   /// The ids (or whatever param) seen for one method, in order.
   List<Object?> callsOf(String method) => [
-    for (var i = 0; i < calls.length; i++)
-      if (calls[i] == method) callParams[i]?['id'],
-  ];
+        for (var i = 0; i < calls.length; i++)
+          if (calls[i] == method) callParams[i]?['id'],
+      ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -797,7 +805,8 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) => false;
+  }) =>
+      false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

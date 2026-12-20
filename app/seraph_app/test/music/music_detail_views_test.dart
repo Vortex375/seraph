@@ -24,9 +24,9 @@ const _pngBase64 =
 
 /// Wraps [payload] into the envelope contents `SubsonicClient.call` returns.
 Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
-  'status': 'ok',
-  ...payload,
-};
+      'status': 'ok',
+      ...payload,
+    };
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -269,19 +269,23 @@ void main() {
 
   group('starred state from the server', () {
     _FakeSubsonicClient starredClient() => _FakeSubsonicClient((method, p) {
-      if (method != 'getAlbum') return _ok({});
-      return _ok({
-        'album': {
-          'id': 'al-1',
-          'name': 'Greatest',
-          'starred': '2024-01-02T03:04:05Z',
-          'song': [
-            {'id': 't1', 'title': 'First', 'starred': '2024-01-02T03:04:05Z'},
-            {'id': 't2', 'title': 'Second'},
-          ],
-        },
-      });
-    });
+          if (method != 'getAlbum') return _ok({});
+          return _ok({
+            'album': {
+              'id': 'al-1',
+              'name': 'Greatest',
+              'starred': '2024-01-02T03:04:05Z',
+              'song': [
+                {
+                  'id': 't1',
+                  'title': 'First',
+                  'starred': '2024-01-02T03:04:05Z'
+                },
+                {'id': 't2', 'title': 'Second'},
+              ],
+            },
+          });
+        });
 
     testWidgets('an already starred album opens starred and can be unstarred', (
       tester,
@@ -579,7 +583,8 @@ void main() {
       expect(visibleTracks, greaterThan(0));
     });
 
-    testWidgets('a highlighted track far down the album is scrolled into view', (
+    testWidgets('a highlighted track far down the album is scrolled into view',
+        (
       tester,
     ) async {
       final client = bigAlbumClient();
@@ -631,7 +636,8 @@ void main() {
       expect(find.text('No tracks'), findsOneWidget);
     });
 
-    testWidgets('SC-003: at 360 px, scrolling past the header reveals at '
+    testWidgets(
+        'SC-003: at 360 px, scrolling past the header reveals at '
         'least 50% more track rows', (tester) async {
       tester.view.physicalSize = const Size(360, 640);
       tester.view.devicePixelRatio = 1.0;
@@ -666,7 +672,8 @@ void main() {
       // the header. The info line ends the header; its bottom padding is
       // the 8px of the surrounding Padding.
       final listTop = tester.getRect(find.byType(ListView)).top;
-      final headerBottom = tester.getRect(find.text('$trackCount songs')).bottom + 8;
+      final headerBottom =
+          tester.getRect(find.text('$trackCount songs')).bottom + 8;
       tester
           .state<ScrollableState>(find.byType(Scrollable).last)
           .position
@@ -679,7 +686,8 @@ void main() {
   });
 
   group('phone-width rows (US2)', () {
-    testWidgets('at 360 px an album track row has exactly three trailing '
+    testWidgets(
+        'at 360 px an album track row has exactly three trailing '
         'buttons and a 25-character title is not ellipsized', (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -735,7 +743,8 @@ void main() {
   });
 
   group('track overflow navigation (US1)', () {
-    testWidgets('album row menu offers Go to folder only and opens the folder', (
+    testWidgets('album row menu offers Go to folder only and opens the folder',
+        (
       tester,
     ) async {
       final client = _FakeSubsonicClient((method, params) {
@@ -810,7 +819,8 @@ void main() {
       );
     });
 
-    testWidgets('folder row menu offers Go to album only and opens the album ' 
+    testWidgets(
+        'folder row menu offers Go to album only and opens the album '
         'with the track highlighted', (tester) async {
       final client = _FakeSubsonicClient((method, params) {
         switch (method) {
@@ -846,7 +856,8 @@ void main() {
       });
 
       await tester.pumpWidget(
-        MaterialApp(home: FolderDetailView(directoryId: 'root', client: client)),
+        MaterialApp(
+            home: FolderDetailView(directoryId: 'root', client: client)),
       );
       await tester.pumpAndSettle();
 
@@ -1130,24 +1141,24 @@ void main() {
 // --- fixtures ---------------------------------------------------------------
 
 _FakeSubsonicClient _artistClient() => _FakeSubsonicClient((method, params) {
-  expect(method, 'getArtist');
-  return _ok({
-    'artist': {
-      'id': 'ar-1',
-      'name': 'Ada Lovelace',
-      'album': [
-        {
-          'id': 'al-1',
-          'name': 'Album One',
-          'song': [
-            {'id': 't1', 'title': 'Song A'},
-            {'id': 't2', 'title': 'Song B'},
+      expect(method, 'getArtist');
+      return _ok({
+        'artist': {
+          'id': 'ar-1',
+          'name': 'Ada Lovelace',
+          'album': [
+            {
+              'id': 'al-1',
+              'name': 'Album One',
+              'song': [
+                {'id': 't1', 'title': 'Song A'},
+                {'id': 't2', 'title': 'Song B'},
+              ],
+            },
           ],
         },
-      ],
-    },
-  });
-});
+      });
+    });
 
 /// The album-level star icon (the app bar one), not a track row's.
 Finder _albumStar(IconData icon) =>
@@ -1189,84 +1200,85 @@ _FakeSubsonicClient _albumClient({Dio? dio}) =>
 _FakeSubsonicClient _albumMenuClient({
   String? artistId,
   List<Map<String, String>>? artists,
-}) => _FakeSubsonicClient((method, params) {
-  switch (method) {
-    case 'getAlbum':
-      return _ok({
-        'album': {
-          'id': 'al-1',
-          'name': 'Greatest',
-          if (artistId != null) 'artistId': artistId,
-          if (artists != null) 'artists': artists,
-          'song': [
-            {'id': 't1', 'title': 'First'},
-          ],
-        },
-      });
-    case 'getArtist':
-      return _ok({
-        'artist': {'id': params?['id'], 'name': 'Ada Lovelace'},
-      });
-    default:
-      return _ok({});
-  }
-});
+}) =>
+    _FakeSubsonicClient((method, params) {
+      switch (method) {
+        case 'getAlbum':
+          return _ok({
+            'album': {
+              'id': 'al-1',
+              'name': 'Greatest',
+              if (artistId != null) 'artistId': artistId,
+              if (artists != null) 'artists': artists,
+              'song': [
+                {'id': 't1', 'title': 'First'},
+              ],
+            },
+          });
+        case 'getArtist':
+          return _ok({
+            'artist': {'id': params?['id'], 'name': 'Ada Lovelace'},
+          });
+        default:
+          return _ok({});
+      }
+    });
 
 _FakeSubsonicClient _folderClient() => _FakeSubsonicClient((method, params) {
-  expect(method, 'getMusicDirectory');
-  switch (params?['id']) {
-    case 'root':
-      return _ok({
-        'directory': {
-          'id': 'root',
-          'name': 'Music',
-          'child': [
-            {'id': 'sub', 'title': 'Subfolder', 'isDir': true},
-            {'id': 'a1', 'title': 'Alpha', 'duration': 60},
-          ],
-        },
-      });
-    case 'sub':
-      return _ok({
-        'directory': {
-          'id': 'sub',
-          'name': 'Subfolder',
-          'child': [
-            {'id': 's1', 'title': 'Slow Song', 'duration': 90},
-          ],
-        },
-      });
-    default:
-      return _ok({
-        'directory': {'id': '${params?['id']}', 'name': ''},
-      });
-  }
-});
+      expect(method, 'getMusicDirectory');
+      switch (params?['id']) {
+        case 'root':
+          return _ok({
+            'directory': {
+              'id': 'root',
+              'name': 'Music',
+              'child': [
+                {'id': 'sub', 'title': 'Subfolder', 'isDir': true},
+                {'id': 'a1', 'title': 'Alpha', 'duration': 60},
+              ],
+            },
+          });
+        case 'sub':
+          return _ok({
+            'directory': {
+              'id': 'sub',
+              'name': 'Subfolder',
+              'child': [
+                {'id': 's1', 'title': 'Slow Song', 'duration': 90},
+              ],
+            },
+          });
+        default:
+          return _ok({
+            'directory': {'id': '${params?['id']}', 'name': ''},
+          });
+      }
+    });
 
 // --- fixtures (playlist) ------------------------------------------------------
 
 /// An album client that also answers the playlist calls of the
 /// Add-to-playlist sheet and flow.
 _FakeSubsonicClient _addToListClient() => _FakeSubsonicClient((method, params) {
-  switch (method) {
-    case 'getPlaylists':
-      return _ok({
-        'playlists': {
-          'playlist': [
-            {'id': 'pl-1', 'name': 'Morning Mix', 'songCount': 5},
-          ],
-        },
-      });
-    case 'createPlaylist':
-      return _ok({
-        'playlist': {'id': 'pl-new', 'name': '${params?['name']}'},
-      });
-    case 'updatePlaylist':
-      return _ok({});
-    default:
-      return _albumResponder(method, params);
-  }
-});
+      switch (method) {
+        case 'getPlaylists':
+          return _ok({
+            'playlists': {
+              'playlist': [
+                {'id': 'pl-1', 'name': 'Morning Mix', 'songCount': 5},
+              ],
+            },
+          });
+        case 'createPlaylist':
+          return _ok({
+            'playlist': {'id': 'pl-new', 'name': '${params?['name']}'},
+          });
+        case 'updatePlaylist':
+          return _ok({});
+        default:
+          return _albumResponder(method, params);
+      }
+    });
 
 Map<String, dynamic> _albumResponder(
   String method,
@@ -1298,17 +1310,16 @@ Map<String, dynamic> _albumResponder(
 /// `dio` still works for real requests (cover art), via an injected adapter.
 class _FakeSubsonicClient extends SubsonicClient {
   _FakeSubsonicClient(this._responder, {Dio? dio})
-    : super(
-        _FakeSettingsController('http://server.example.com'),
-        _FakeLoginController(),
-        dio: dio ?? Dio(),
-      );
+      : super(
+          _FakeSettingsController('http://server.example.com'),
+          _FakeLoginController(),
+          dio: dio ?? Dio(),
+        );
 
   final Map<String, dynamic> Function(
     String method,
     Map<String, dynamic>? params,
-  )
-  _responder;
+  ) _responder;
 
   /// Every `call` method name, in order.
   final List<String> calls = [];
@@ -1318,9 +1329,9 @@ class _FakeSubsonicClient extends SubsonicClient {
 
   /// The ids (or whatever param) seen for one method, in order.
   List<Object?> callsOf(String method) => [
-    for (var i = 0; i < calls.length; i++)
-      if (calls[i] == method) callParams[i]?['id'],
-  ];
+        for (var i = 0; i < calls.length; i++)
+          if (calls[i] == method) callParams[i]?['id'],
+      ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -1411,7 +1422,8 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) => false;
+  }) =>
+      false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

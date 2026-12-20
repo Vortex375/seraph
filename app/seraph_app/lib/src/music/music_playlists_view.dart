@@ -572,9 +572,8 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       params: {'id': widget.albumId},
     );
     return [
-      for (final song
-          in SubsonicEnvelope.fromJson(result).album?.songs ??
-              const <TrackChild>[])
+      for (final song in SubsonicEnvelope.fromJson(result).album?.songs ??
+          const <TrackChild>[])
         if (song.id != null) song.id!,
     ];
   }
@@ -602,9 +601,9 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   String _addedText(String name, int skipped) => skipped == 0
       ? 'Added to "$name"'
       : 'Added to "$name"'
-            ' ($skipped track${skipped == 1 ? '' : 's'}'
-            ' not in your music library ${skipped == 1 ? 'was' : 'were'}'
-            ' skipped)';
+          ' ($skipped track${skipped == 1 ? '' : 's'}'
+          ' not in your music library ${skipped == 1 ? 'was' : 'were'}'
+          ' skipped)';
 
   Future<void> _addTo(Playlist playlist) async {
     final name = playlist.name;
@@ -686,7 +685,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
               removed
                   ? 'Could not add to playlist: ${describeSubsonicError(e)}'
                   : 'Created "$name" but could not add the tracks: '
-                        '${describeSubsonicError(e)}',
+                      '${describeSubsonicError(e)}',
             ),
           ),
         );
