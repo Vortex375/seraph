@@ -57,10 +57,13 @@ void main() {
       });
 
       await tester.pumpWidget(
-        MaterialApp(home: MusicPlaylistsView(client: client)),
+        MaterialApp(
+          home: Scaffold(body: MusicPlaylistsView(client: client)),
+        ),
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('New playlist'), findsOneWidget);
       expect(find.text('Road Trip'), findsOneWidget);
       expect(find.text('Chill'), findsOneWidget);
       expect(find.text('3 songs'), findsOneWidget);
@@ -72,10 +75,14 @@ void main() {
       final client = _FakeSubsonicClient((method, params) => _ok({}));
 
       await tester.pumpWidget(
-        MaterialApp(home: MusicPlaylistsView(client: client)),
+        MaterialApp(
+          home: Scaffold(body: MusicPlaylistsView(client: client)),
+        ),
       );
       await tester.pumpAndSettle();
 
+      // The "New playlist" row stays above the empty hint.
+      expect(find.text('New playlist'), findsOneWidget);
       expect(find.text('No playlists'), findsOneWidget);
     });
 
@@ -110,12 +117,14 @@ void main() {
       });
 
       await tester.pumpWidget(
-        MaterialApp(home: MusicPlaylistsView(client: client)),
+        MaterialApp(
+          home: Scaffold(body: MusicPlaylistsView(client: client)),
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.text('No playlists'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('New playlist'));
+      await tester.tap(find.text('New playlist'));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'Road Trip');
@@ -148,7 +157,9 @@ void main() {
       });
 
       await tester.pumpWidget(
-        MaterialApp(home: MusicPlaylistsView(client: client)),
+        MaterialApp(
+          home: Scaffold(body: MusicPlaylistsView(client: client)),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -379,7 +390,9 @@ void main() {
       });
 
       await tester.pumpWidget(
-        MaterialApp(home: MusicPlaylistsView(client: client)),
+        MaterialApp(
+          home: Scaffold(body: MusicPlaylistsView(client: client)),
+        ),
       );
       await tester.pumpAndSettle();
 

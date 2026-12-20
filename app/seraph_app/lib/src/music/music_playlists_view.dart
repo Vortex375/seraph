@@ -27,10 +27,12 @@ import 'package:seraph_app/src/music/subsonic_client.dart';
 
 /// The user's playlists, fetched with `getPlaylists`.
 ///
-/// Each row opens [MusicPlaylistDetailView]; the app-bar action creates a
-/// playlist through a name-entry dialog (`createPlaylist`), and the row's
-/// delete action removes the whole playlist after confirmation
-/// (`deletePlaylist`).
+/// A tab body of the Music page (FR-012): it brings no Scaffold of its
+/// own, so its host provides one. The first row, "New playlist", creates
+/// a playlist through a name-entry dialog (`createPlaylist`); each
+/// playlist row opens [MusicPlaylistDetailView], and the row's delete
+/// action removes the whole playlist after confirmation (`deletePlaylist`).
+/// With no playlists the "New playlist" row sits above "No playlists".
 class MusicPlaylistsView extends StatefulWidget {
   const MusicPlaylistsView({
     super.key,
@@ -142,22 +144,7 @@ class _MusicPlaylistsViewState extends State<MusicPlaylistsView> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      bottomNavigationBar: const MediaBottomBar(),
-      appBar: AppBar(
-        title: const Text('Playlists'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add),
-            tooltip: 'New playlist',
-            onPressed: _createPlaylist,
-          ),
-        ],
-      ),
-      body: _buildBody(),
-    );
-  }
+  Widget build(BuildContext context) => _buildBody();
 
   Widget _buildBody() {
     final error = _error;
@@ -168,12 +155,23 @@ class _MusicPlaylistsViewState extends State<MusicPlaylistsView> {
     if (playlists == null) {
       return const Center(child: CircularProgressIndicator());
     }
+    final newPlaylistRow = ListTile(
+      leading: const Icon(Icons.add),
+      title: const Text('New playlist'),
+      onTap: _createPlaylist,
+    );
     if (playlists.isEmpty) {
-      return const Center(child: Text('No playlists'));
+      return Column(
+        children: [
+          newPlaylistRow,
+          const Expanded(child: Center(child: Text('No playlists'))),
+        ],
+      );
     }
     return ListView.builder(
-      itemCount: playlists.length,
-      itemBuilder: (context, i) => _playlistTile(playlists[i]),
+      itemCount: playlists.length + 1,
+      itemBuilder: (context, i) =>
+          i == 0 ? newPlaylistRow : _playlistTile(playlists[i - 1]),
     );
   }
 
