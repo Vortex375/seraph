@@ -685,23 +685,13 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
         children: [
           _TrackStarButton(client: _client, track: track),
           IconButton(
-            icon: const Icon(Icons.playlist_add),
-            tooltip: 'Add to playlist',
-            onPressed: track.id == null
-                ? null
-                : () => showAddToPlaylistSheet(
-                    context,
-                    client: _client,
-                    songId: track.id,
-                  ),
-          ),
-          IconButton(
             icon: const Icon(Icons.queue_music),
             tooltip: 'Play next',
             onPressed: onPlayNext == null ? null : () => onPlayNext(track),
           ),
-          // An album row never offers "Go to album" (FR-002); it offers
-          // "Go to folder" instead (FR-003). Play next stays inline.
+          // Three buttons at phone width (FR-008): Star, Play next and the
+          // menu. Add to playlist lives in the menu; an album row never
+          // offers "Go to album" (FR-002) but "Go to folder" (FR-003).
           TrackMenuButton(
             track: track,
             client: _client,
@@ -898,23 +888,13 @@ class _FolderDetailViewState extends State<FolderDetailView> {
         children: [
           _TrackStarButton(client: _client, track: track),
           IconButton(
-            icon: const Icon(Icons.playlist_add),
-            tooltip: 'Add to playlist',
-            onPressed: track.id == null
-                ? null
-                : () => showAddToPlaylistSheet(
-                    context,
-                    client: _client,
-                    songId: track.id,
-                  ),
-          ),
-          IconButton(
             icon: const Icon(Icons.queue_music),
             tooltip: 'Play next',
             onPressed: onPlayNext == null ? null : () => onPlayNext(track),
           ),
-          // A folder row never offers "Go to folder" (FR-003); it offers
-          // "Go to album" instead (FR-002). Play next stays inline.
+          // Three buttons at phone width (FR-008): Star, Play next and the
+          // menu. Add to playlist lives in the menu; a folder row never
+          // offers "Go to folder" (FR-003) but "Go to album" (FR-002).
           TrackMenuButton(
             track: track,
             client: _client,

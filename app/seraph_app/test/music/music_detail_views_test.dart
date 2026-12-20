@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:oidc/oidc.dart';
@@ -366,7 +367,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The 'Second' track row's own action button.
+      // The 'Second' track row's overflow menu (FR-007: the action moved
+      // from the inline button into the menu).
       final secondRow = find.ancestor(
         of: find.text('Second'),
         matching: find.byType(ListTile),
@@ -374,9 +376,11 @@ void main() {
       await tester.tap(
         find.descendant(
           of: secondRow,
-          matching: find.byTooltip('Add to playlist'),
+          matching: find.byTooltip('More actions'),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add to playlist'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Morning Mix'));
@@ -406,12 +410,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Through the 'Second' track row's overflow menu, not an inline
+      // button (FR-007).
+      final secondRow = find.ancestor(
+        of: find.text('Second'),
+        matching: find.byType(ListTile),
+      );
       await tester.tap(
         find.descendant(
-          of: find.byType(AppBar),
-          matching: find.byTooltip('Add to playlist'),
+          of: secondRow,
+          matching: find.byTooltip('More actions'),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add to playlist'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('New playlist\u2026'));
@@ -431,9 +443,65 @@ void main() {
       expect(updates, [
         {
           'playlistId': 'pl-new',
-          'songIdToAdd': ['t1', 't2', 't3'],
+          'songIdToAdd': ['t2'],
         },
       ]);
+    });
+  });
+
+  group('phone-width rows (US2)', () {
+    testWidgets('at 360 px an album track row has exactly three trailing '
+        'buttons and a 25-character title is not ellipsized', (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      const title = 'My Very Long Track Title!'; // exactly 25 characters
+      expect(title.length, 25);
+
+      final client = _FakeSubsonicClient((method, params) {
+        if (method == 'getAlbum') {
+          return _ok({
+            'album': {
+              'id': 'al-1',
+              'name': 'Greatest',
+              'song': [
+                {'id': 't1', 'title': title},
+              ],
+            },
+          });
+        }
+        return _ok({});
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      final row = find.ancestor(
+        of: find.text(title),
+        matching: find.byType(ListTile),
+      );
+
+      // FR-008: Star, Play next and the overflow menu, no more.
+      final trailingButtons = find.descendant(
+        of: row,
+        matching: find.byWidgetPredicate(
+          // The PopupMenuButton renders an IconButton inside itself; count
+          // the menu once, as the PopupMenuButton.
+          (w) =>
+              (w is IconButton && w.tooltip != 'More actions') ||
+              w is PopupMenuButton,
+        ),
+      );
+      expect(trailingButtons, findsNWidgets(3));
+
+      // SC-006: the 25-character title is fully rendered, not truncated.
+      final titleRender = tester.renderObject<RenderParagraph>(
+        find.descendant(of: row, matching: find.text(title)),
+      );
+      expect(titleRender.didExceedMaxLines, isFalse);
     });
   });
 

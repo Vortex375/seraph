@@ -462,6 +462,82 @@ void main() {
       expect(client.callsOf('search3'), hasLength(1));
     });
 
+    testWidgets('the search track menu queues Play next and opens the '
+        'add-to-playlist sheet', (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getMusicFolders':
+            return _ok({
+              'musicFolders': {
+                'musicFolder': [
+                  {'id': 1, 'name': 'Music'},
+                ],
+              },
+            });
+          case 'search3':
+            return _ok({
+              'searchResult3': {
+                'song': [
+                  {
+                    'id': 't1',
+                    'title': 'Analytical Engine',
+                    'path': 'spc-1/music/first.flac',
+                    'albumId': 'al-1',
+                  },
+                ],
+              },
+            });
+          case 'getPlaylists':
+            return _ok({
+              'playlists': {
+                'playlist': [
+                  {'id': 'pl-1', 'name': 'Morning Mix'},
+                ],
+              },
+            });
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Search music'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'ada');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+
+      final row = find.ancestor(
+        of: find.text('Analytical Engine'),
+        matching: find.byType(ListTile),
+      );
+      Future<void> openMenu() async {
+        await tester.tap(
+          find.descendant(
+            of: row,
+            matching: find.byTooltip('More actions'),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      // Play next queues the track with playNext: true, the same effect the
+      // inline button had before (FR-007, US2-AS4).
+      await openMenu();
+      await tester.tap(find.text('Play next'));
+      await tester.pumpAndSettle();
+      expect(player.enqueues, hasLength(1));
+      expect(player.enqueues.single.$2, isTrue);
+      expect(player.enqueues.single.$1, ['spc-1/music/first.flac']);
+
+      // Add to playlist opens the existing sheet (FR-007, US2-AS4).
+      await openMenu();
+      await tester.tap(find.text('Add to playlist'));
+      await tester.pumpAndSettle();
+      expect(find.text('Morning Mix'), findsOneWidget);
+    });
+
     testWidgets('a Starred track goes to the folder holding its file', (
       tester,
     ) async {
