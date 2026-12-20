@@ -403,10 +403,25 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
       ),
       title: Text(track.title.isEmpty ? '(untitled track)' : track.title),
       subtitle: details.isEmpty ? null : Text(details),
-      trailing: IconButton(
-        icon: const Icon(Icons.remove_circle_outline),
-        tooltip: 'Remove from playlist',
-        onPressed: () => _removeTrack(track, index),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            icon: const Icon(Icons.remove_circle_outline),
+            tooltip: 'Remove from playlist',
+            onPressed: () => _removeTrack(track, index),
+          ),
+          TrackMenuButton(
+            track: track,
+            client: _client,
+            showPlayNext: true,
+            showGoToAlbum: true,
+            showGoToFolder: true,
+            onPlayAll: widget.onPlayAll,
+            onPlay: widget.onPlay,
+            onPlayNext: widget.onPlayNext,
+          ),
+        ],
       ),
       onTap: onPlay == null ? null : () => onPlay(entries, index),
     );

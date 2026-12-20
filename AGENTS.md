@@ -320,6 +320,11 @@ Linting:
 
 Formatting:
 - Use `dart format` or `flutter format` for Dart files.
+- Trap: the `dart format` bundled with the SDK at
+  `/home/vortex/Development/flutter/flutter/bin` restyles much of the
+  committed `app/seraph_app` code differently from the style the files are
+  checked in with, producing large unrelated diffs. Do not run it repo-wide
+  as part of a feature change; match the existing file style by hand.
 
 Testing:
 - `flutter test` for all tests; pass a specific file for single tests.

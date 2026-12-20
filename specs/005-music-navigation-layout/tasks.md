@@ -32,7 +32,7 @@ Run Flutter commands from `app/seraph_app/` with `/home/vortex/Development/flutt
 
 **Purpose**: Know the baseline before changing anything
 
-- [ ] T001 From `app/seraph_app/`, run `flutter pub get`, `flutter analyze` and `flutter test test/music/`, and record the baseline. Analyze is expected to report zero issues. Note any test that already fails so it is not later blamed on this feature.
+- [x] T001 From `app/seraph_app/`, run `flutter pub get`, `flutter analyze` and `flutter test test/music/`, and record the baseline. Analyze is expected to report zero issues. Note any test that already fails so it is not later blamed on this feature.
 
 ---
 
@@ -42,14 +42,14 @@ Run Flutter commands from `app/seraph_app/` with `/home/vortex/Development/flutt
 
 **⚠️ CRITICAL**: US1–US3 cannot start until this phase is done. US4 and US5 do not depend on it.
 
-- [ ] T002 Add the public functions `openMusicAlbum(context, {client, albumId, highlightTrackId, onPlayAll, onPlay, onPlayNext})`, `openMusicFolder(context, {client, directoryId, …handlers})` and `openMusicArtist(context, {client, artistId, …handlers})` in `app/seraph_app/lib/src/music/music_detail_views.dart`. Each one does a plain `Navigator.of(context).push(MaterialPageRoute(...))` of `AlbumDetailView`, `FolderDetailView` or `ArtistDetailView`, passing the client and the three play handlers through unchanged (research R4).
-- [ ] T003 Make the private helpers `_openAlbum` and `_openArtist` in `app/seraph_app/lib/src/music/music_view.dart` call `openMusicAlbum` and `openMusicArtist` with `MusicActions`' client and handlers, instead of building the routes themselves. Behaviour stays the same. Depends on T002.
-- [ ] T004 Add a `TrackMenuButton` widget to `app/seraph_app/lib/src/music/music_detail_views.dart`: a Material `PopupMenuButton` with the `Icons.more_vert` icon and the tooltip "More actions".
+- [x] T002 Add the public functions `openMusicAlbum(context, {client, albumId, highlightTrackId, onPlayAll, onPlay, onPlayNext})`, `openMusicFolder(context, {client, directoryId, …handlers})` and `openMusicArtist(context, {client, artistId, …handlers})` in `app/seraph_app/lib/src/music/music_detail_views.dart`. Each one does a plain `Navigator.of(context).push(MaterialPageRoute(...))` of `AlbumDetailView`, `FolderDetailView` or `ArtistDetailView`, passing the client and the three play handlers through unchanged (research R4).
+- [x] T003 Make the private helpers `_openAlbum` and `_openArtist` in `app/seraph_app/lib/src/music/music_view.dart` call `openMusicAlbum` and `openMusicArtist` with `MusicActions`' client and handlers, instead of building the routes themselves. Behaviour stays the same. Depends on T002.
+- [x] T004 Add a `TrackMenuButton` widget to `app/seraph_app/lib/src/music/music_detail_views.dart`: a Material `PopupMenuButton` with the `Icons.more_vert` icon and the tooltip "More actions".
   - Constructor parameters: the track, the client, the three play handlers, and the flags `showPlayNext`, `showGoToAlbum` and `showGoToFolder`.
   - Items, in this order: "Play next", "Add to playlist", "Go to album", "Go to folder". Each appears only under the rules in `contracts/music-ui.md` § Track overflow menu.
   - "Add to playlist" needs `data-model.md` TrackChild.id. "Go to album" needs `data-model.md` TrackChild.albumId and calls `openMusicAlbum` with `highlightTrackId` set to the track id. "Go to folder" needs `data-model.md` TrackChild.parent and calls `openMusicFolder` with it as the `data-model.md` MusicDirectory.id to load. "Play next" calls `onPlayNext`, and "Add to playlist" calls the existing `showAddToPlaylistSheet` with `songId`.
   - Depends on T002.
-- [ ] T005 [P] Add widget tests for `TrackMenuButton` alone to `app/seraph_app/test/music/music_detail_views_test.dart`:
+- [x] T005 [P] Add widget tests for `TrackMenuButton` alone to `app/seraph_app/test/music/music_detail_views_test.dart`:
   - Every item shows when every flag and field is present.
   - "Go to album" is hidden when `albumId` is null or `showGoToAlbum` is false, and "Go to folder" is hidden when `parent` is null or `showGoToFolder` is false.
   - "Play next" calls the handler.
@@ -67,20 +67,20 @@ Run Flutter commands from `app/seraph_app/` with `/home/vortex/Development/flutt
 
 ### Tests for User Story 1
 
-- [ ] T006 [P] [US1] Add widget tests to `app/seraph_app/test/music/music_detail_views_test.dart`:
+- [x] T006 [P] [US1] Add widget tests to `app/seraph_app/test/music/music_detail_views_test.dart`:
   - The ⋮ menu on an album track row offers "Go to folder" but not "Go to album". Choosing it pushes `FolderDetailView`, which calls `getMusicDirectory` with the track's `parent`.
   - The ⋮ menu on a folder track row offers "Go to album" but not "Go to folder". Choosing it pushes `AlbumDetailView`, which calls `getAlbum` with `albumId`, and the row is highlighted.
-- [ ] T007 [P] [US1] Add widget tests to `app/seraph_app/test/music/music_view_test.dart`:
+- [x] T007 [P] [US1] Add widget tests to `app/seraph_app/test/music/music_view_test.dart`:
   - A search-result track's ⋮ "Go to album" opens the album with that track highlighted, and back shows the same search results again.
   - A Starred track's ⋮ "Go to folder" opens the folder.
-- [ ] T008 [P] [US1] Add widget tests to `app/seraph_app/test/music/music_playlists_view_test.dart`: a playlist entry's ⋮ offers both "Go to album" and "Go to folder", and each opens its page.
+- [x] T008 [P] [US1] Add widget tests to `app/seraph_app/test/music/music_playlists_view_test.dart`: a playlist entry's ⋮ offers both "Go to album" and "Go to folder", and each opens its page.
 
 ### Implementation for User Story 1
 
-- [ ] T009 [US1] Album page track row (`_AlbumDetailViewState._trackTile`) in `app/seraph_app/lib/src/music/music_detail_views.dart`: append `TrackMenuButton(showGoToAlbum: false, showGoToFolder: true, showPlayNext: false, …)` to the trailing row. Leave the existing inline buttons alone for now. Depends on T004.
-- [ ] T010 [US1] Folder page track row (`_FolderDetailViewState._audioTile`) in `app/seraph_app/lib/src/music/music_detail_views.dart`: append `TrackMenuButton(showGoToAlbum: true, showGoToFolder: false, showPlayNext: false, …)`. Depends on T004.
-- [ ] T011 [P] [US1] Search and Starred rows (`_trackTile`) in `app/seraph_app/lib/src/music/music_view.dart`: add `trailing: TrackMenuButton(showGoToAlbum: true, showGoToFolder: true, showPlayNext: true, …)` built from `MusicActions`. Tapping the row still plays. Depends on T004.
-- [ ] T012 [P] [US1] Subsonic Playlist entries (`_MusicPlaylistDetailViewState._entryTile`) in `app/seraph_app/lib/src/music/music_playlists_view.dart`: make the trailing area a `Row(mainAxisSize: MainAxisSize.min)` with the existing "Remove from playlist" button, then `TrackMenuButton(showGoToAlbum: true, showGoToFolder: true, showPlayNext: true, …)` built from the view's client and handlers. Depends on T004.
+- [x] T009 [US1] Album page track row (`_AlbumDetailViewState._trackTile`) in `app/seraph_app/lib/src/music/music_detail_views.dart`: append `TrackMenuButton(showGoToAlbum: false, showGoToFolder: true, showPlayNext: false, …)` to the trailing row. Leave the existing inline buttons alone for now. Depends on T004.
+- [x] T010 [US1] Folder page track row (`_FolderDetailViewState._audioTile`) in `app/seraph_app/lib/src/music/music_detail_views.dart`: append `TrackMenuButton(showGoToAlbum: true, showGoToFolder: false, showPlayNext: false, …)`. Depends on T004.
+- [x] T011 [P] [US1] Search and Starred rows (`_trackTile`) in `app/seraph_app/lib/src/music/music_view.dart`: add `trailing: TrackMenuButton(showGoToAlbum: true, showGoToFolder: true, showPlayNext: true, …)` built from `MusicActions`. Tapping the row still plays. Depends on T004.
+- [x] T012 [P] [US1] Subsonic Playlist entries (`_MusicPlaylistDetailViewState._entryTile`) in `app/seraph_app/lib/src/music/music_playlists_view.dart`: make the trailing area a `Row(mainAxisSize: MainAxisSize.min)` with the existing "Remove from playlist" button, then `TrackMenuButton(showGoToAlbum: true, showGoToFolder: true, showPlayNext: true, …)` built from the view's client and handlers. Depends on T004.
 
 **Checkpoint**: US1 works. On the album and folder pages a row now has four buttons (Star, Add to playlist, Play next, ⋮) until US2 slims it down.
 
@@ -94,12 +94,12 @@ Run Flutter commands from `app/seraph_app/` with `/home/vortex/Development/flutt
 
 ### Tests for User Story 2
 
-- [ ] T013 [P] [US2] In `app/seraph_app/test/music/music_detail_views_test.dart`, update 'a track row adds the track with songIdToAdd' and 'the New playlist option creates before adding' to open the row's ⋮ ("More actions") and pick "Add to playlist" instead of tapping an inline button. Add a test that, at a 360-px-wide surface (`tester.view.physicalSize` with `devicePixelRatio` 1), an album track row has exactly three trailing buttons and a 25-character title is not ellipsized.
-- [ ] T014 [P] [US2] Add a test to `app/seraph_app/test/music/music_view_test.dart`: the ⋮ "Play next" and "Add to playlist" items on a search-result track work, calling the playNext handler and opening the add-to-playlist sheet.
+- [x] T013 [P] [US2] In `app/seraph_app/test/music/music_detail_views_test.dart`, update 'a track row adds the track with songIdToAdd' and 'the New playlist option creates before adding' to open the row's ⋮ ("More actions") and pick "Add to playlist" instead of tapping an inline button. Add a test that, at a 360-px-wide surface (`tester.view.physicalSize` with `devicePixelRatio` 1), an album track row has exactly three trailing buttons and a 25-character title is not ellipsized.
+- [x] T014 [P] [US2] Add a test to `app/seraph_app/test/music/music_view_test.dart`: the ⋮ "Play next" and "Add to playlist" items on a search-result track work, calling the playNext handler and opening the add-to-playlist sheet.
 
 ### Implementation for User Story 2
 
-- [ ] T015 [US2] In `app/seraph_app/lib/src/music/music_detail_views.dart`, remove the inline "Add to playlist" `IconButton` from the album track row and the folder track row, leaving Star, Play next and `TrackMenuButton`. "Add to playlist" now comes only from the menu, which is still `showPlayNext: false` there. Depends on T009 and T010.
+- [x] T015 [US2] In `app/seraph_app/lib/src/music/music_detail_views.dart`, remove the inline "Add to playlist" `IconButton` from the album track row and the folder track row, leaving Star, Play next and `TrackMenuButton`. "Add to playlist" now comes only from the menu, which is still `showPlayNext: false` there. Depends on T009 and T010.
 
 **Checkpoint**: US1 and US2 together satisfy FR-001 to FR-008.
 

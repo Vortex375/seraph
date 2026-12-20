@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:oidc/oidc.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
+import 'package:seraph_app/src/music/music_detail_views.dart';
 import 'package:seraph_app/src/music/music_playback.dart';
 import 'package:seraph_app/src/music/music_view.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
@@ -370,6 +371,247 @@ void main() {
       await tester.tap(find.text('Greatest Hits'));
       await tester.pumpAndSettle();
       expect(client.callsOf('getAlbum'), ['al-1']);
+    });
+  });
+
+  group('MusicView track overflow navigation (US1)', () {
+    testWidgets('a search result track goes to its album highlighted, and '
+        'back returns to the same results', (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getMusicFolders':
+            return _ok({
+              'musicFolders': {
+                'musicFolder': [
+                  {'id': 1, 'name': 'Music'},
+                ],
+              },
+            });
+          case 'search3':
+            return _ok({
+              'searchResult3': {
+                'song': [
+                  {
+                    'id': 't1',
+                    'title': 'Analytical Engine',
+                    'albumId': 'al-1',
+                    'parent': 'dir-1',
+                  },
+                ],
+              },
+            });
+          case 'getAlbum':
+            expect(params, {'id': 'al-1'});
+            return _ok({
+              'album': {
+                'id': 'al-1',
+                'name': 'Greatest Hits',
+                'song': [
+                  {'id': 't1', 'title': 'Analytical Engine'},
+                ],
+              },
+            });
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Search music'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'ada');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.text('Analytical Engine'), findsOneWidget);
+
+      final row = find.ancestor(
+        of: find.text('Analytical Engine'),
+        matching: find.byType(ListTile),
+      );
+      await tester.tap(
+        find.descendant(of: row, matching: find.byTooltip('More actions')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Go to album'), findsOneWidget);
+      expect(find.text('Go to folder'), findsOneWidget);
+      await tester.tap(find.text('Go to album'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlbumDetailView), findsOneWidget);
+      expect(client.callsOf('getAlbum'), ['al-1']);
+      // The originating track is highlighted (FR-004).
+      final albumRow = tester.widget<ListTile>(
+        find.descendant(
+          of: find.byType(AlbumDetailView),
+          matching: find.byType(ListTile),
+        ),
+      );
+      expect(albumRow.selected, isTrue);
+
+      // Back restores the search results as they were (FR-006, US1-AS3).
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlbumDetailView), findsNothing);
+      expect(find.text('Analytical Engine'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller?.text,
+        'ada',
+      );
+      expect(client.callsOf('search3'), hasLength(1));
+    });
+
+    testWidgets('the search track menu queues Play next and opens the '
+        'add-to-playlist sheet', (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getMusicFolders':
+            return _ok({
+              'musicFolders': {
+                'musicFolder': [
+                  {'id': 1, 'name': 'Music'},
+                ],
+              },
+            });
+          case 'search3':
+            return _ok({
+              'searchResult3': {
+                'song': [
+                  {
+                    'id': 't1',
+                    'title': 'Analytical Engine',
+                    'path': 'spc-1/music/first.flac',
+                    'albumId': 'al-1',
+                  },
+                ],
+              },
+            });
+          case 'getPlaylists':
+            return _ok({
+              'playlists': {
+                'playlist': [
+                  {'id': 'pl-1', 'name': 'Morning Mix'},
+                ],
+              },
+            });
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Search music'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'ada');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+
+      final row = find.ancestor(
+        of: find.text('Analytical Engine'),
+        matching: find.byType(ListTile),
+      );
+      Future<void> openMenu() async {
+        await tester.tap(
+          find.descendant(
+            of: row,
+            matching: find.byTooltip('More actions'),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      // Play next queues the track with playNext: true, the same effect the
+      // inline button had before (FR-007, US2-AS4).
+      await openMenu();
+      await tester.tap(find.text('Play next'));
+      await tester.pumpAndSettle();
+      expect(player.enqueues, hasLength(1));
+      expect(player.enqueues.single.$2, isTrue);
+      expect(player.enqueues.single.$1, ['spc-1/music/first.flac']);
+
+      // Add to playlist opens the existing sheet (FR-007, US2-AS4).
+      await openMenu();
+      await tester.tap(find.text('Add to playlist'));
+      await tester.pumpAndSettle();
+      expect(find.text('Morning Mix'), findsOneWidget);
+    });
+
+    testWidgets('a Starred track goes to the folder holding its file', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getMusicFolders':
+            return _ok({
+              'musicFolders': {
+                'musicFolder': [
+                  {'id': 1, 'name': 'Music'},
+                ],
+              },
+            });
+          case 'getStarred2':
+            return _ok({
+              'starred2': {
+                'song': [
+                  {
+                    'id': 't9',
+                    'title': 'Starred Song',
+                    'artist': 'Ada',
+                    'parent': 'dir-9',
+                  },
+                ],
+              },
+            });
+          case 'getMusicDirectory':
+            expect(params, {'id': 'dir-9'});
+            return _ok({
+              'directory': {
+                'id': 'dir-9',
+                'name': 'Music Folder',
+                'child': [
+                  {'id': 't9', 'title': 'Starred Song', 'isDir': false},
+                ],
+              },
+            });
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+      expect(find.text('Starred Song'), findsOneWidget);
+
+      final row = find.ancestor(
+        of: find.text('Starred Song'),
+        matching: find.byType(ListTile),
+      );
+      await tester.tap(
+        find.descendant(of: row, matching: find.byTooltip('More actions')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Go to album'), findsNothing);
+      expect(find.text('Go to folder'), findsOneWidget);
+      await tester.tap(find.text('Go to folder'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FolderDetailView), findsOneWidget);
+      expect(client.callsOf('getMusicDirectory'), ['dir-9']);
+      expect(
+        find.descendant(
+          of: find.byType(FolderDetailView),
+          matching: find.text('Starred Song'),
+        ),
+        findsOneWidget,
+      );
+
+      // Back returns to the Starred tab (FR-006).
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Starred Song'), findsOneWidget);
     });
   });
 

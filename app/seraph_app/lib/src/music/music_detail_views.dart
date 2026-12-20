@@ -37,6 +37,195 @@ typedef PlayFromHandler = void Function(List<TrackChild> tracks, int index);
 /// Queues [track] to play right after the current one ("play next").
 typedef PlayNextHandler = void Function(TrackChild track);
 
+/// Opens [albumId]'s album page on top of the current one (research R4).
+///
+/// A plain `Navigator.push`, so back returns to the originating screen with
+/// its state intact (FR-006). When [highlightTrackId] is given, that track
+/// row is highlighted and scrolled into view once the album loads (FR-004).
+/// The client and the three play handlers pass through unchanged, so a page
+/// opened from a track keeps the play behaviour of the page that opened it.
+void openMusicAlbum(
+  BuildContext context, {
+  required String albumId,
+  String? highlightTrackId,
+  SubsonicClient? client,
+  PlayAllHandler? onPlayAll,
+  PlayFromHandler? onPlay,
+  PlayNextHandler? onPlayNext,
+}) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => AlbumDetailView(
+        albumId: albumId,
+        highlightTrackId: highlightTrackId,
+        client: client,
+        onPlayAll: onPlayAll,
+        onPlay: onPlay,
+        onPlayNext: onPlayNext,
+      ),
+    ),
+  );
+}
+
+/// Opens [directoryId]'s folder page on top of the current one (research R4).
+///
+/// Same push-and-pass-through contract as [openMusicAlbum].
+void openMusicFolder(
+  BuildContext context, {
+  required String directoryId,
+  SubsonicClient? client,
+  PlayAllHandler? onPlayAll,
+  PlayFromHandler? onPlay,
+  PlayNextHandler? onPlayNext,
+}) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => FolderDetailView(
+        directoryId: directoryId,
+        client: client,
+        onPlayAll: onPlayAll,
+        onPlay: onPlay,
+        onPlayNext: onPlayNext,
+      ),
+    ),
+  );
+}
+
+/// Opens [artistId]'s artist page on top of the current one (research R4).
+///
+/// Same push-and-pass-through contract as [openMusicAlbum].
+void openMusicArtist(
+  BuildContext context, {
+  required String artistId,
+  SubsonicClient? client,
+  PlayAllHandler? onPlayAll,
+  PlayFromHandler? onPlay,
+  PlayNextHandler? onPlayNext,
+}) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => ArtistDetailView(
+        artistId: artistId,
+        client: client,
+        onPlayAll: onPlayAll,
+        onPlay: onPlay,
+        onPlayNext: onPlayNext,
+      ),
+    ),
+  );
+}
+
+/// The ⋮ overflow menu at the end of a track row
+/// (contracts/music-ui.md § Track overflow menu).
+///
+/// Items, in this order, each shown only when its rule holds:
+///
+/// - **Play next** — [showPlayNext] is set and [onPlayNext] is present; it
+///   queues the track with the same handler as the inline button.
+/// - **Add to playlist** — the track has an `id` (research R1);
+///   opens the existing add-to-playlist sheet with `songIdToAdd`.
+/// - **Go to album** — [showGoToAlbum] is set and the track has an
+///   `albumId`; pushes the album page highlighting this track (FR-004).
+/// - **Go to folder** — [showGoToFolder] is set and the track has a
+///   `parent`; pushes the folder page for it (FR-005).
+///
+/// The three play handlers pass through to the pages the menu opens, so
+/// those pages keep the play behaviour of the page that opened them.
+class TrackMenuButton extends StatelessWidget {
+  const TrackMenuButton({
+    super.key,
+    required this.track,
+    required this.client,
+    required this.showPlayNext,
+    required this.showGoToAlbum,
+    required this.showGoToFolder,
+    this.onPlayAll,
+    this.onPlay,
+    this.onPlayNext,
+  });
+
+  /// The track the row shows; supplies `id`, `albumId` and `parent`.
+  final TrackChild track;
+
+  /// The client the menu's actions talk to.
+  final SubsonicClient client;
+
+  /// Whether the row has no inline Play next (the item's screen rule).
+  final bool showPlayNext;
+
+  /// Whether the row is not an album page (the item's screen rule).
+  final bool showGoToAlbum;
+
+  /// Whether the row is not a folder page (the item's screen rule).
+  final bool showGoToFolder;
+
+  /// Plays every track of an opened album; passed to the page.
+  final PlayAllHandler? onPlayAll;
+
+  /// Plays an opened album's tracks from an index; passed to the page.
+  final PlayFromHandler? onPlay;
+
+  /// Queues one track next; the inline "Play next" effect.
+  final PlayNextHandler? onPlayNext;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      icon: const Icon(Icons.more_vert),
+      tooltip: 'More actions',
+      itemBuilder: (context) => [
+        if (showPlayNext && onPlayNext != null)
+          const PopupMenuItem<String>(
+            value: 'playNext',
+            child: Text('Play next'),
+          ),
+        if (track.id != null)
+          const PopupMenuItem<String>(
+            value: 'add',
+            child: Text('Add to playlist'),
+          ),
+        if (showGoToAlbum && track.albumId != null)
+          const PopupMenuItem<String>(
+            value: 'goAlbum',
+            child: Text('Go to album'),
+          ),
+        if (showGoToFolder && track.parent != null)
+          const PopupMenuItem<String>(
+            value: 'goFolder',
+            child: Text('Go to folder'),
+          ),
+      ],
+      onSelected: (value) {
+        switch (value) {
+          case 'playNext':
+            onPlayNext?.call(track);
+          case 'add':
+            showAddToPlaylistSheet(context, client: client, songId: track.id);
+          case 'goAlbum':
+            openMusicAlbum(
+              context,
+              albumId: track.albumId!,
+              highlightTrackId: track.id,
+              client: client,
+              onPlayAll: onPlayAll,
+              onPlay: onPlay,
+              onPlayNext: onPlayNext,
+            );
+          case 'goFolder':
+            openMusicFolder(
+              context,
+              directoryId: track.parent!,
+              client: client,
+              onPlayAll: onPlayAll,
+              onPlay: onPlay,
+              onPlayNext: onPlayNext,
+            );
+        }
+      },
+    );
+  }
+}
+
 /// The albums of one artist, fetched with `getArtist`.
 ///
 /// Shows every album the artist owns; the play-all action hands the flattened
@@ -496,20 +685,22 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
         children: [
           _TrackStarButton(client: _client, track: track),
           IconButton(
-            icon: const Icon(Icons.playlist_add),
-            tooltip: 'Add to playlist',
-            onPressed: track.id == null
-                ? null
-                : () => showAddToPlaylistSheet(
-                    context,
-                    client: _client,
-                    songId: track.id,
-                  ),
-          ),
-          IconButton(
             icon: const Icon(Icons.queue_music),
             tooltip: 'Play next',
             onPressed: onPlayNext == null ? null : () => onPlayNext(track),
+          ),
+          // Three buttons at phone width (FR-008): Star, Play next and the
+          // menu. Add to playlist lives in the menu; an album row never
+          // offers "Go to album" (FR-002) but "Go to folder" (FR-003).
+          TrackMenuButton(
+            track: track,
+            client: _client,
+            showPlayNext: false,
+            showGoToAlbum: false,
+            showGoToFolder: true,
+            onPlayAll: widget.onPlayAll,
+            onPlay: widget.onPlay,
+            onPlayNext: widget.onPlayNext,
           ),
         ],
       ),
@@ -697,20 +888,22 @@ class _FolderDetailViewState extends State<FolderDetailView> {
         children: [
           _TrackStarButton(client: _client, track: track),
           IconButton(
-            icon: const Icon(Icons.playlist_add),
-            tooltip: 'Add to playlist',
-            onPressed: track.id == null
-                ? null
-                : () => showAddToPlaylistSheet(
-                    context,
-                    client: _client,
-                    songId: track.id,
-                  ),
-          ),
-          IconButton(
             icon: const Icon(Icons.queue_music),
             tooltip: 'Play next',
             onPressed: onPlayNext == null ? null : () => onPlayNext(track),
+          ),
+          // Three buttons at phone width (FR-008): Star, Play next and the
+          // menu. Add to playlist lives in the menu; a folder row never
+          // offers "Go to folder" (FR-003) but "Go to album" (FR-002).
+          TrackMenuButton(
+            track: track,
+            client: _client,
+            showPlayNext: false,
+            showGoToAlbum: true,
+            showGoToFolder: false,
+            onPlayAll: widget.onPlayAll,
+            onPlay: widget.onPlay,
+            onPlayNext: widget.onPlayNext,
           ),
         ],
       ),

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:oidc/oidc.dart';
@@ -366,7 +367,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The 'Second' track row's own action button.
+      // The 'Second' track row's overflow menu (FR-007: the action moved
+      // from the inline button into the menu).
       final secondRow = find.ancestor(
         of: find.text('Second'),
         matching: find.byType(ListTile),
@@ -374,9 +376,11 @@ void main() {
       await tester.tap(
         find.descendant(
           of: secondRow,
-          matching: find.byTooltip('Add to playlist'),
+          matching: find.byTooltip('More actions'),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add to playlist'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Morning Mix'));
@@ -406,12 +410,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Through the 'Second' track row's overflow menu, not an inline
+      // button (FR-007).
+      final secondRow = find.ancestor(
+        of: find.text('Second'),
+        matching: find.byType(ListTile),
+      );
       await tester.tap(
         find.descendant(
-          of: find.byType(AppBar),
-          matching: find.byTooltip('Add to playlist'),
+          of: secondRow,
+          matching: find.byTooltip('More actions'),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add to playlist'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('New playlist\u2026'));
@@ -431,9 +443,340 @@ void main() {
       expect(updates, [
         {
           'playlistId': 'pl-new',
-          'songIdToAdd': ['t1', 't2', 't3'],
+          'songIdToAdd': ['t2'],
         },
       ]);
+    });
+  });
+
+  group('phone-width rows (US2)', () {
+    testWidgets('at 360 px an album track row has exactly three trailing '
+        'buttons and a 25-character title is not ellipsized', (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      const title = 'My Very Long Track Title!'; // exactly 25 characters
+      expect(title.length, 25);
+
+      final client = _FakeSubsonicClient((method, params) {
+        if (method == 'getAlbum') {
+          return _ok({
+            'album': {
+              'id': 'al-1',
+              'name': 'Greatest',
+              'song': [
+                {'id': 't1', 'title': title},
+              ],
+            },
+          });
+        }
+        return _ok({});
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      final row = find.ancestor(
+        of: find.text(title),
+        matching: find.byType(ListTile),
+      );
+
+      // FR-008: Star, Play next and the overflow menu, no more.
+      final trailingButtons = find.descendant(
+        of: row,
+        matching: find.byWidgetPredicate(
+          // The PopupMenuButton renders an IconButton inside itself; count
+          // the menu once, as the PopupMenuButton.
+          (w) =>
+              (w is IconButton && w.tooltip != 'More actions') ||
+              w is PopupMenuButton,
+        ),
+      );
+      expect(trailingButtons, findsNWidgets(3));
+
+      // SC-006: the 25-character title is fully rendered, not truncated.
+      final titleRender = tester.renderObject<RenderParagraph>(
+        find.descendant(of: row, matching: find.text(title)),
+      );
+      expect(titleRender.didExceedMaxLines, isFalse);
+    });
+  });
+
+  group('track overflow navigation (US1)', () {
+    testWidgets('album row menu offers Go to folder only and opens the folder', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getAlbum':
+            return _ok({
+              'album': {
+                'id': 'al-1',
+                'name': 'Greatest',
+                'song': [
+                  {'id': 't1', 'title': 'First', 'parent': 'dir-9'},
+                ],
+              },
+            });
+          case 'getMusicDirectory':
+            expect(params, {'id': 'dir-9'});
+            return _ok({
+              'directory': {
+                'id': 'dir-9',
+                'name': 'Music',
+                'child': [
+                  {'id': 't1', 'title': 'First', 'isDir': false},
+                ],
+              },
+            });
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      final row = find.ancestor(
+        of: find.text('First'),
+        matching: find.byType(ListTile),
+      );
+      await tester.tap(
+        find.descendant(of: row, matching: find.byTooltip('More actions')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Go to folder'), findsOneWidget);
+      expect(find.text('Go to album'), findsNothing);
+
+      await tester.tap(find.text('Go to folder'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FolderDetailView), findsOneWidget);
+      expect(client.callsOf('getMusicDirectory'), ['dir-9']);
+      // The folder lists the track among its contents.
+      expect(
+        find.descendant(
+          of: find.byType(FolderDetailView),
+          matching: find.text('First'),
+        ),
+        findsOneWidget,
+      );
+
+      // Back returns to the album page (FR-006).
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(FolderDetailView), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(AlbumDetailView),
+          matching: find.text('First'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('folder row menu offers Go to album only and opens the album ' 
+        'with the track highlighted', (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getMusicDirectory':
+            return _ok({
+              'directory': {
+                'id': 'root',
+                'name': 'Music',
+                'child': [
+                  {
+                    'id': 'a1',
+                    'title': 'Alpha',
+                    'isDir': false,
+                    'albumId': 'al-9',
+                  },
+                ],
+              },
+            });
+          case 'getAlbum':
+            expect(params, {'id': 'al-9'});
+            return _ok({
+              'album': {
+                'id': 'al-9',
+                'name': 'Album Nine',
+                'song': [
+                  {'id': 'a1', 'title': 'Alpha'},
+                ],
+              },
+            });
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: FolderDetailView(directoryId: 'root', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      final row = find.ancestor(
+        of: find.text('Alpha'),
+        matching: find.byType(ListTile),
+      );
+      await tester.tap(
+        find.descendant(of: row, matching: find.byTooltip('More actions')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Go to album'), findsOneWidget);
+      expect(find.text('Go to folder'), findsNothing);
+
+      await tester.tap(find.text('Go to album'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlbumDetailView), findsOneWidget);
+      expect(client.callsOf('getAlbum'), ['al-9']);
+      // The originating track is highlighted on the album page (FR-004).
+      final albumRow = tester.widget<ListTile>(
+        find.descendant(
+          of: find.byType(AlbumDetailView),
+          matching: find.byType(ListTile),
+        ),
+      );
+      expect(albumRow.selected, isTrue);
+
+      // Back returns to the folder page (FR-006).
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlbumDetailView), findsNothing);
+      expect(find.text('Alpha'), findsOneWidget);
+    });
+  });
+
+  group('TrackMenuButton', () {
+    const fullTrack = TrackChild(
+      id: 't1',
+      title: 'First',
+      albumId: 'al-1',
+      parent: 'dir-1',
+    );
+
+    Future<void> pumpMenu(
+      WidgetTester tester, {
+      required TrackChild track,
+      bool showPlayNext = true,
+      bool showGoToAlbum = true,
+      bool showGoToFolder = true,
+      PlayNextHandler? onPlayNext,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TrackMenuButton(
+              track: track,
+              client: _FakeSubsonicClient((method, params) => _ok({})),
+              showPlayNext: showPlayNext,
+              showGoToAlbum: showGoToAlbum,
+              showGoToFolder: showGoToFolder,
+              onPlayNext: onPlayNext,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('More actions'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('shows every item when every flag and field is present', (
+      tester,
+    ) async {
+      await pumpMenu(tester, track: fullTrack, onPlayNext: (_) {});
+
+      expect(find.text('Play next'), findsOneWidget);
+      expect(find.text('Add to playlist'), findsOneWidget);
+      expect(find.text('Go to album'), findsOneWidget);
+      expect(find.text('Go to folder'), findsOneWidget);
+    });
+
+    testWidgets('"Go to album" hides when albumId is null', (tester) async {
+      await pumpMenu(
+        tester,
+        track: const TrackChild(id: 't1', title: 'x', parent: 'dir-1'),
+      );
+
+      expect(find.text('Go to album'), findsNothing);
+      expect(find.text('Go to folder'), findsOneWidget);
+    });
+
+    testWidgets('"Go to album" hides when showGoToAlbum is false', (
+      tester,
+    ) async {
+      await pumpMenu(
+        tester,
+        track: fullTrack,
+        showGoToAlbum: false,
+      );
+
+      expect(find.text('Go to album'), findsNothing);
+      expect(find.text('Go to folder'), findsOneWidget);
+    });
+
+    testWidgets('"Go to folder" hides when parent is null', (tester) async {
+      await pumpMenu(
+        tester,
+        track: const TrackChild(id: 't1', title: 'x', albumId: 'al-1'),
+      );
+
+      expect(find.text('Go to folder'), findsNothing);
+      expect(find.text('Go to album'), findsOneWidget);
+    });
+
+    testWidgets('"Go to folder" hides when showGoToFolder is false', (
+      tester,
+    ) async {
+      await pumpMenu(tester, track: fullTrack, showGoToFolder: false);
+
+      expect(find.text('Go to folder'), findsNothing);
+      expect(find.text('Go to album'), findsOneWidget);
+    });
+
+    testWidgets('"Add to playlist" hides without a track id', (tester) async {
+      await pumpMenu(
+        tester,
+        track: const TrackChild(title: 'x', albumId: 'al-1'),
+      );
+
+      expect(find.text('Add to playlist'), findsNothing);
+    });
+
+    testWidgets('"Play next" calls the handler', (tester) async {
+      final nextUp = <TrackChild>[];
+      await pumpMenu(
+        tester,
+        track: fullTrack,
+        onPlayNext: nextUp.add,
+      );
+
+      await tester.tap(find.text('Play next'));
+      await tester.pumpAndSettle();
+
+      expect(nextUp.single.id, 't1');
+    });
+
+    testWidgets('"Play next" hides when showPlayNext is false', (
+      tester,
+    ) async {
+      await pumpMenu(
+        tester,
+        track: fullTrack,
+        showPlayNext: false,
+        onPlayNext: (_) {},
+      );
+
+      expect(find.text('Play next'), findsNothing);
+      expect(find.text('Add to playlist'), findsOneWidget);
     });
   });
 
