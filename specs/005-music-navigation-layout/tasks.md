@@ -166,23 +166,23 @@ Run Flutter commands from `app/seraph_app/` with `/home/vortex/Development/flutt
 
 ### Tests for User Story 5
 
-- [ ] T021 [P] [US5] In `app/seraph_app/test/music/music_view_test.dart`:
+- [x] T021 [P] [US5] In `app/seraph_app/test/music/music_view_test.dart`:
   - Replace 'the app bar opens the playlists' with a test that taps the "Playlists" tab and sees "Road trip".
   - Assert the tab order.
   - Assert that `find.byTooltip('Playlists')` finds nothing.
   - Assert that the Starred tab's content is what shows first.
-- [ ] T022 [P] [US5] In `app/seraph_app/test/music/music_playlists_view_test.dart`:
+- [x] T022 [P] [US5] In `app/seraph_app/test/music/music_playlists_view_test.dart`:
   - Pump `MusicPlaylistsView` inside `MaterialApp(home: Scaffold(body: …))`, since it no longer brings its own Scaffold.
   - Change the create test to tap the "New playlist" row text instead of `byTooltip('New playlist')`.
   - Add a test that the empty state shows both the "New playlist" row and "No playlists".
 
 ### Implementation for User Story 5
 
-- [ ] T023 [US5] In `app/seraph_app/lib/src/music/music_playlists_view.dart`, make `_MusicPlaylistsViewState.build` return the body without a `Scaffold`/`AppBar`/`MediaBottomBar`:
+- [x] T023 [US5] In `app/seraph_app/lib/src/music/music_playlists_view.dart`, make `_MusicPlaylistsViewState.build` return the body without a `Scaffold`/`AppBar`/`MediaBottomBar`:
   - Prepend a `ListTile(leading: Icon(Icons.add), title: Text('New playlist'), onTap: _createPlaylist)` to the list. When there are no playlists, show the same row above the "No playlists" text.
   - Error and loading states are unchanged.
   - Update the class doc comment.
-- [ ] T024 [US5] In `_MusicViewState.build` in `app/seraph_app/lib/src/music/music_view.dart`:
+- [x] T024 [US5] In `_MusicViewState.build` in `app/seraph_app/lib/src/music/music_view.dart`:
   - Set the `DefaultTabController` to `length: 7`.
   - Add `Tab(text: 'Playlists')` second in the `TabBar`, and `MusicPlaylistsView(client: widget.client, onPlayAll: _playAll, onPlay: _play, onPlayNext: _playback.playNext)` second in the `TabBarView`.
   - Remove the "Playlists" `IconButton` from the app-bar actions.
