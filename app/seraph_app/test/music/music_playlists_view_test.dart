@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:oidc/oidc.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
+import 'package:seraph_app/src/music/music_detail_views.dart';
 import 'package:seraph_app/src/music/music_playlists_view.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
@@ -258,6 +259,94 @@ void main() {
         {'playlistId': 'pl-1', 'songIndexToRemove': 1},
       ]);
       expect(find.text('Second'), findsNothing);
+    });
+
+    testWidgets('an entry menu offers Go to album and Go to folder, and each '
+        'opens its page', (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getPlaylist':
+            return _ok({
+              'playlist': {
+                ..._playlistJson(id: 'pl-1', name: 'Road Trip'),
+                'entry': [
+                  {
+                    'id': 't1',
+                    'title': 'First',
+                    'albumId': 'al-1',
+                    'parent': 'dir-1',
+                  },
+                ],
+              },
+            });
+          case 'getAlbum':
+            expect(params, {'id': 'al-1'});
+            return _ok({
+              'album': {
+                'id': 'al-1',
+                'name': 'Album One',
+                'song': [
+                  {'id': 't1', 'title': 'First'},
+                ],
+              },
+            });
+          case 'getMusicDirectory':
+            expect(params, {'id': 'dir-1'});
+            return _ok({
+              'directory': {
+                'id': 'dir-1',
+                'name': 'Music',
+                'child': [
+                  {'id': 't1', 'title': 'First', 'isDir': false},
+                ],
+              },
+            });
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MusicPlaylistDetailView(playlistId: 'pl-1', client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final row = find.ancestor(
+        of: find.text('First'),
+        matching: find.byType(ListTile),
+      );
+      Future<void> openMenu() async {
+        await tester.tap(
+          find.descendant(of: row, matching: find.byTooltip('More actions')),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      // Both navigation items are offered (FR-001, US1-AS1).
+      await openMenu();
+      expect(find.text('Go to album'), findsOneWidget);
+      expect(find.text('Go to folder'), findsOneWidget);
+
+      await tester.tap(find.text('Go to album'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlbumDetailView), findsOneWidget);
+      expect(client.callsOf('getAlbum'), ['al-1']);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await openMenu();
+      await tester.tap(find.text('Go to folder'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FolderDetailView), findsOneWidget);
+      expect(client.callsOf('getMusicDirectory'), ['dir-1']);
+
+      // Back returns to the playlist page (FR-006).
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(FolderDetailView), findsNothing);
+      expect(find.text('First'), findsOneWidget);
     });
 
     testWidgets('deleting the playlist only happens after confirmation and '

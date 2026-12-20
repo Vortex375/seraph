@@ -437,6 +437,156 @@ void main() {
     });
   });
 
+  group('track overflow navigation (US1)', () {
+    testWidgets('album row menu offers Go to folder only and opens the folder', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getAlbum':
+            return _ok({
+              'album': {
+                'id': 'al-1',
+                'name': 'Greatest',
+                'song': [
+                  {'id': 't1', 'title': 'First', 'parent': 'dir-9'},
+                ],
+              },
+            });
+          case 'getMusicDirectory':
+            expect(params, {'id': 'dir-9'});
+            return _ok({
+              'directory': {
+                'id': 'dir-9',
+                'name': 'Music',
+                'child': [
+                  {'id': 't1', 'title': 'First', 'isDir': false},
+                ],
+              },
+            });
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      final row = find.ancestor(
+        of: find.text('First'),
+        matching: find.byType(ListTile),
+      );
+      await tester.tap(
+        find.descendant(of: row, matching: find.byTooltip('More actions')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Go to folder'), findsOneWidget);
+      expect(find.text('Go to album'), findsNothing);
+
+      await tester.tap(find.text('Go to folder'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FolderDetailView), findsOneWidget);
+      expect(client.callsOf('getMusicDirectory'), ['dir-9']);
+      // The folder lists the track among its contents.
+      expect(
+        find.descendant(
+          of: find.byType(FolderDetailView),
+          matching: find.text('First'),
+        ),
+        findsOneWidget,
+      );
+
+      // Back returns to the album page (FR-006).
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(FolderDetailView), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(AlbumDetailView),
+          matching: find.text('First'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('folder row menu offers Go to album only and opens the album ' 
+        'with the track highlighted', (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        switch (method) {
+          case 'getMusicDirectory':
+            return _ok({
+              'directory': {
+                'id': 'root',
+                'name': 'Music',
+                'child': [
+                  {
+                    'id': 'a1',
+                    'title': 'Alpha',
+                    'isDir': false,
+                    'albumId': 'al-9',
+                  },
+                ],
+              },
+            });
+          case 'getAlbum':
+            expect(params, {'id': 'al-9'});
+            return _ok({
+              'album': {
+                'id': 'al-9',
+                'name': 'Album Nine',
+                'song': [
+                  {'id': 'a1', 'title': 'Alpha'},
+                ],
+              },
+            });
+          default:
+            return _ok({});
+        }
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(home: FolderDetailView(directoryId: 'root', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      final row = find.ancestor(
+        of: find.text('Alpha'),
+        matching: find.byType(ListTile),
+      );
+      await tester.tap(
+        find.descendant(of: row, matching: find.byTooltip('More actions')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Go to album'), findsOneWidget);
+      expect(find.text('Go to folder'), findsNothing);
+
+      await tester.tap(find.text('Go to album'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlbumDetailView), findsOneWidget);
+      expect(client.callsOf('getAlbum'), ['al-9']);
+      // The originating track is highlighted on the album page (FR-004).
+      final albumRow = tester.widget<ListTile>(
+        find.descendant(
+          of: find.byType(AlbumDetailView),
+          matching: find.byType(ListTile),
+        ),
+      );
+      expect(albumRow.selected, isTrue);
+
+      // Back returns to the folder page (FR-006).
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlbumDetailView), findsNothing);
+      expect(find.text('Alpha'), findsOneWidget);
+    });
+  });
+
   group('TrackMenuButton', () {
     const fullTrack = TrackChild(
       id: 't1',

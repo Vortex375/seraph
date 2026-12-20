@@ -461,6 +461,16 @@ Widget _trackTile(
     ),
     title: Text(track.title),
     subtitle: track.artist.isNotEmpty ? Text(track.artist) : null,
+    trailing: TrackMenuButton(
+      track: track,
+      client: actions.client,
+      showPlayNext: true,
+      showGoToAlbum: true,
+      showGoToFolder: true,
+      onPlayAll: actions.playAll,
+      onPlay: actions.play,
+      onPlayNext: actions.playNext,
+    ),
     onTap: onTap ?? () => actions.play([track], 0),
   );
 }

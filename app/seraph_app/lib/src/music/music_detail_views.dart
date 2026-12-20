@@ -700,6 +700,18 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
             tooltip: 'Play next',
             onPressed: onPlayNext == null ? null : () => onPlayNext(track),
           ),
+          // An album row never offers "Go to album" (FR-002); it offers
+          // "Go to folder" instead (FR-003). Play next stays inline.
+          TrackMenuButton(
+            track: track,
+            client: _client,
+            showPlayNext: false,
+            showGoToAlbum: false,
+            showGoToFolder: true,
+            onPlayAll: widget.onPlayAll,
+            onPlay: widget.onPlay,
+            onPlayNext: widget.onPlayNext,
+          ),
         ],
       ),
       onTap: onPlay == null ? null : () => onPlay(tracks, index),
@@ -900,6 +912,18 @@ class _FolderDetailViewState extends State<FolderDetailView> {
             icon: const Icon(Icons.queue_music),
             tooltip: 'Play next',
             onPressed: onPlayNext == null ? null : () => onPlayNext(track),
+          ),
+          // A folder row never offers "Go to folder" (FR-003); it offers
+          // "Go to album" instead (FR-002). Play next stays inline.
+          TrackMenuButton(
+            track: track,
+            client: _client,
+            showPlayNext: false,
+            showGoToAlbum: true,
+            showGoToFolder: false,
+            onPlayAll: widget.onPlayAll,
+            onPlay: widget.onPlay,
+            onPlayNext: widget.onPlayNext,
           ),
         ],
       ),
