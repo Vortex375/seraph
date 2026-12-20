@@ -437,6 +437,131 @@ void main() {
     });
   });
 
+  group('TrackMenuButton', () {
+    const fullTrack = TrackChild(
+      id: 't1',
+      title: 'First',
+      albumId: 'al-1',
+      parent: 'dir-1',
+    );
+
+    Future<void> pumpMenu(
+      WidgetTester tester, {
+      required TrackChild track,
+      bool showPlayNext = true,
+      bool showGoToAlbum = true,
+      bool showGoToFolder = true,
+      PlayNextHandler? onPlayNext,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TrackMenuButton(
+              track: track,
+              client: _FakeSubsonicClient((method, params) => _ok({})),
+              showPlayNext: showPlayNext,
+              showGoToAlbum: showGoToAlbum,
+              showGoToFolder: showGoToFolder,
+              onPlayNext: onPlayNext,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('More actions'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('shows every item when every flag and field is present', (
+      tester,
+    ) async {
+      await pumpMenu(tester, track: fullTrack, onPlayNext: (_) {});
+
+      expect(find.text('Play next'), findsOneWidget);
+      expect(find.text('Add to playlist'), findsOneWidget);
+      expect(find.text('Go to album'), findsOneWidget);
+      expect(find.text('Go to folder'), findsOneWidget);
+    });
+
+    testWidgets('"Go to album" hides when albumId is null', (tester) async {
+      await pumpMenu(
+        tester,
+        track: const TrackChild(id: 't1', title: 'x', parent: 'dir-1'),
+      );
+
+      expect(find.text('Go to album'), findsNothing);
+      expect(find.text('Go to folder'), findsOneWidget);
+    });
+
+    testWidgets('"Go to album" hides when showGoToAlbum is false', (
+      tester,
+    ) async {
+      await pumpMenu(
+        tester,
+        track: fullTrack,
+        showGoToAlbum: false,
+      );
+
+      expect(find.text('Go to album'), findsNothing);
+      expect(find.text('Go to folder'), findsOneWidget);
+    });
+
+    testWidgets('"Go to folder" hides when parent is null', (tester) async {
+      await pumpMenu(
+        tester,
+        track: const TrackChild(id: 't1', title: 'x', albumId: 'al-1'),
+      );
+
+      expect(find.text('Go to folder'), findsNothing);
+      expect(find.text('Go to album'), findsOneWidget);
+    });
+
+    testWidgets('"Go to folder" hides when showGoToFolder is false', (
+      tester,
+    ) async {
+      await pumpMenu(tester, track: fullTrack, showGoToFolder: false);
+
+      expect(find.text('Go to folder'), findsNothing);
+      expect(find.text('Go to album'), findsOneWidget);
+    });
+
+    testWidgets('"Add to playlist" hides without a track id', (tester) async {
+      await pumpMenu(
+        tester,
+        track: const TrackChild(title: 'x', albumId: 'al-1'),
+      );
+
+      expect(find.text('Add to playlist'), findsNothing);
+    });
+
+    testWidgets('"Play next" calls the handler', (tester) async {
+      final nextUp = <TrackChild>[];
+      await pumpMenu(
+        tester,
+        track: fullTrack,
+        onPlayNext: nextUp.add,
+      );
+
+      await tester.tap(find.text('Play next'));
+      await tester.pumpAndSettle();
+
+      expect(nextUp.single.id, 't1');
+    });
+
+    testWidgets('"Play next" hides when showPlayNext is false', (
+      tester,
+    ) async {
+      await pumpMenu(
+        tester,
+        track: fullTrack,
+        showPlayNext: false,
+        onPlayNext: (_) {},
+      );
+
+      expect(find.text('Play next'), findsNothing);
+      expect(find.text('Add to playlist'), findsOneWidget);
+    });
+  });
+
   group('FolderDetailView', () {
     testWidgets('songs show their cover art', (tester) async {
       final adapter = _CoverArtAdapter();

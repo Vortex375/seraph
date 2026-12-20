@@ -115,6 +115,117 @@ void openMusicArtist(
   );
 }
 
+/// The ⋮ overflow menu at the end of a track row
+/// (contracts/music-ui.md § Track overflow menu).
+///
+/// Items, in this order, each shown only when its rule holds:
+///
+/// - **Play next** — [showPlayNext] is set and [onPlayNext] is present; it
+///   queues the track with the same handler as the inline button.
+/// - **Add to playlist** — the track has an `id` (research R1);
+///   opens the existing add-to-playlist sheet with `songIdToAdd`.
+/// - **Go to album** — [showGoToAlbum] is set and the track has an
+///   `albumId`; pushes the album page highlighting this track (FR-004).
+/// - **Go to folder** — [showGoToFolder] is set and the track has a
+///   `parent`; pushes the folder page for it (FR-005).
+///
+/// The three play handlers pass through to the pages the menu opens, so
+/// those pages keep the play behaviour of the page that opened them.
+class TrackMenuButton extends StatelessWidget {
+  const TrackMenuButton({
+    super.key,
+    required this.track,
+    required this.client,
+    required this.showPlayNext,
+    required this.showGoToAlbum,
+    required this.showGoToFolder,
+    this.onPlayAll,
+    this.onPlay,
+    this.onPlayNext,
+  });
+
+  /// The track the row shows; supplies `id`, `albumId` and `parent`.
+  final TrackChild track;
+
+  /// The client the menu's actions talk to.
+  final SubsonicClient client;
+
+  /// Whether the row has no inline Play next (the item's screen rule).
+  final bool showPlayNext;
+
+  /// Whether the row is not an album page (the item's screen rule).
+  final bool showGoToAlbum;
+
+  /// Whether the row is not a folder page (the item's screen rule).
+  final bool showGoToFolder;
+
+  /// Plays every track of an opened album; passed to the page.
+  final PlayAllHandler? onPlayAll;
+
+  /// Plays an opened album's tracks from an index; passed to the page.
+  final PlayFromHandler? onPlay;
+
+  /// Queues one track next; the inline "Play next" effect.
+  final PlayNextHandler? onPlayNext;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      icon: const Icon(Icons.more_vert),
+      tooltip: 'More actions',
+      itemBuilder: (context) => [
+        if (showPlayNext && onPlayNext != null)
+          const PopupMenuItem<String>(
+            value: 'playNext',
+            child: Text('Play next'),
+          ),
+        if (track.id != null)
+          const PopupMenuItem<String>(
+            value: 'add',
+            child: Text('Add to playlist'),
+          ),
+        if (showGoToAlbum && track.albumId != null)
+          const PopupMenuItem<String>(
+            value: 'goAlbum',
+            child: Text('Go to album'),
+          ),
+        if (showGoToFolder && track.parent != null)
+          const PopupMenuItem<String>(
+            value: 'goFolder',
+            child: Text('Go to folder'),
+          ),
+      ],
+      onSelected: (value) {
+        switch (value) {
+          case 'playNext':
+            onPlayNext?.call(track);
+          case 'add':
+            showAddToPlaylistSheet(context, client: client, songId: track.id);
+          case 'goAlbum':
+            openMusicAlbum(
+              context,
+              albumId: track.albumId!,
+              highlightTrackId: track.id,
+              client: client,
+              onPlayAll: onPlayAll,
+              onPlay: onPlay,
+              onPlayNext: onPlayNext,
+            );
+          case 'goFolder':
+            openMusicFolder(
+              context,
+              directoryId: track.parent!,
+              client: client,
+              onPlayAll: onPlayAll,
+              onPlay: onPlay,
+              onPlayNext: onPlayNext,
+            );
+        }
+      },
+    );
+  }
+}
+
 /// The albums of one artist, fetched with `getArtist`.
 ///
 /// Shows every album the artist owns; the play-all action hands the flattened
