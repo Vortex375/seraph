@@ -17,9 +17,9 @@ import 'fake_share_controller.dart';
 
 /// Wraps [payload] into the envelope contents `SubsonicClient.call` returns.
 Map<String, dynamic> _ok(Map<String, dynamic> payload) => {
-  'status': 'ok',
-  ...payload,
-};
+      'status': 'ok',
+      ...payload,
+    };
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -375,7 +375,8 @@ void main() {
   });
 
   group('MusicView track overflow navigation (US1)', () {
-    testWidgets('a search result track goes to its album highlighted, and '
+    testWidgets(
+        'a search result track goes to its album highlighted, and '
         'back returns to the same results', (tester) async {
       final client = _FakeSubsonicClient((method, params) {
         switch (method) {
@@ -462,7 +463,8 @@ void main() {
       expect(client.callsOf('search3'), hasLength(1));
     });
 
-    testWidgets('the search track menu queues Play next and opens the '
+    testWidgets(
+        'the search track menu queues Play next and opens the '
         'add-to-playlist sheet', (tester) async {
       final client = _FakeSubsonicClient((method, params) {
         switch (method) {
@@ -842,7 +844,8 @@ void main() {
       expect(find.text('Album 0'), findsOneWidget);
     });
 
-    testWidgets('the Playlists tab lists playlists and the app bar has no '
+    testWidgets(
+        'the Playlists tab lists playlists and the app bar has no '
         'playlists button', (tester) async {
       final client = _FakeSubsonicClient(respond);
       await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
@@ -920,17 +923,16 @@ void main() {
 /// mirrors the fake in `test/music/music_detail_views_test.dart`.
 class _FakeSubsonicClient extends SubsonicClient {
   _FakeSubsonicClient(this._responder, {Dio? dio})
-    : super(
-        _FakeSettingsController('http://server.example.com'),
-        _FakeLoginController(),
-        dio: dio ?? Dio(),
-      );
+      : super(
+          _FakeSettingsController('http://server.example.com'),
+          _FakeLoginController(),
+          dio: dio ?? Dio(),
+        );
 
   final Map<String, dynamic> Function(
     String method,
     Map<String, dynamic>? params,
-  )
-  _responder;
+  ) _responder;
 
   /// Every `call` method name, in order.
   final List<String> calls = [];
@@ -940,15 +942,15 @@ class _FakeSubsonicClient extends SubsonicClient {
 
   /// The ids (or whatever param) seen for one method, in order.
   List<Object?> callsOf(String method) => [
-    for (var i = 0; i < calls.length; i++)
-      if (calls[i] == method) callParams[i]?['id'],
-  ];
+        for (var i = 0; i < calls.length; i++)
+          if (calls[i] == method) callParams[i]?['id'],
+      ];
 
   /// The full params seen for one method, in order.
   List<Map<String, dynamic>?> callParamsOf(String method) => [
-    for (var i = 0; i < calls.length; i++)
-      if (calls[i] == method) callParams[i],
-  ];
+        for (var i = 0; i < calls.length; i++)
+          if (calls[i] == method) callParams[i],
+      ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -1015,7 +1017,8 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) => false;
+  }) =>
+      false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

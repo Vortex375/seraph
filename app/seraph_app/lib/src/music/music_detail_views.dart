@@ -330,8 +330,7 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
           IconButton(
             icon: const Icon(Icons.play_arrow),
             tooltip: 'Play all',
-            onPressed:
-                widget.onPlayAll == null ||
+            onPressed: widget.onPlayAll == null ||
                     artist == null ||
                     artist.albums.isEmpty
                 ? null
@@ -383,7 +382,7 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
             onPressed: !canPlay || widget.onPlay == null
                 ? null
                 : () =>
-                      _withSongs([album], (songs) => widget.onPlay!(songs, 0)),
+                    _withSongs([album], (songs) => widget.onPlay!(songs, 0)),
           ),
           IconButton(
             icon: const Icon(Icons.queue),
@@ -391,24 +390,24 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
             onPressed: !canPlay || widget.onPlayNext == null
                 ? null
                 : () => _withSongs([
-                    album,
-                  ], (songs) => widget.onPlayNext!(songs.first)),
+                      album,
+                    ], (songs) => widget.onPlayNext!(songs.first)),
           ),
         ],
       ),
       onTap: album.id == null
           ? null
           : () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => AlbumDetailView(
-                  albumId: album.id!,
-                  client: _client,
-                  onPlayAll: widget.onPlayAll,
-                  onPlay: widget.onPlay,
-                  onPlayNext: widget.onPlayNext,
+                MaterialPageRoute<void>(
+                  builder: (_) => AlbumDetailView(
+                    albumId: album.id!,
+                    client: _client,
+                    onPlayAll: widget.onPlayAll,
+                    onPlay: widget.onPlay,
+                    onPlayNext: widget.onPlayNext,
+                  ),
                 ),
               ),
-            ),
     );
   }
 }
@@ -557,9 +556,9 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
       // track row: add its rendered height to the estimate (FR-011).
       final headerHeight =
           (_headerKey.currentContext?.findRenderObject() as RenderBox?)
-              ?.size
-              .height ??
-          0;
+                  ?.size
+                  .height ??
+              0;
       _trackScroll.jumpTo(
         (index * 80.0 - 100 + headerHeight).clamp(
           0.0,
@@ -618,8 +617,8 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
             tooltip: 'Play all',
             onPressed:
                 widget.onPlayAll == null || album == null || album.songs.isEmpty
-                ? null
-                : () => widget.onPlayAll!(album.songs),
+                    ? null
+                    : () => widget.onPlayAll!(album.songs),
           ),
           IconButton(
             icon: Icon(_starred ? Icons.star : Icons.star_border),
@@ -1183,10 +1182,10 @@ class SubsonicErrorBody extends StatelessWidget {
 /// Human-readable description of a failed Subsonic call: the server's error
 /// message for [SubsonicException], the plain `toString` for anything else.
 String describeSubsonicError(Object error) => switch (error) {
-  final SubsonicException e when e.message.isNotEmpty => e.message,
-  final SubsonicException e => 'Subsonic error ${e.code}',
-  _ => '$error',
-};
+      final SubsonicException e when e.message.isNotEmpty => e.message,
+      final SubsonicException e => 'Subsonic error ${e.code}',
+      _ => '$error',
+    };
 
 /// Formats [seconds] as `m:ss` (or `h:mm:ss` beyond an hour) for track and
 /// album durations.

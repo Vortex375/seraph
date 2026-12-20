@@ -101,15 +101,15 @@ void main() {
           responder: library == 'empty'
               ? null
               : (method, params) => method == 'getMusicFolders'
-                    ? {
-                        'status': 'ok',
-                        'musicFolders': {
-                          'musicFolder': [
-                            {'id': 1, 'name': 'Music'},
-                          ],
-                        },
-                      }
-                    : {'status': 'ok'},
+                  ? {
+                      'status': 'ok',
+                      'musicFolders': {
+                        'musicFolder': [
+                          {'id': 1, 'name': 'Music'},
+                        ],
+                      },
+                    }
+                  : {'status': 'ok'},
         ),
       );
       await tester.pumpWidget(
@@ -286,24 +286,23 @@ class _AppBarHost extends StatelessWidget {
 /// envelope so the page settles into its empty-library state.
 class _FakeSubsonicClient extends SubsonicClient {
   _FakeSubsonicClient({this.responder})
-    : super(
-        _FakeSettingsController('http://server.example.com'),
-        _FakeLoginController(),
-        dio: Dio(),
-      );
+      : super(
+          _FakeSettingsController('http://server.example.com'),
+          _FakeLoginController(),
+          dio: Dio(),
+        );
 
   final Map<String, dynamic> Function(
     String method,
     Map<String, dynamic>? params,
-  )?
-  responder;
+  )? responder;
 
   final List<String> calls = [];
 
   List<String> callsOf(String method) => [
-    for (final call in calls)
-      if (call == method) call,
-  ];
+        for (final call in calls)
+          if (call == method) call,
+      ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -370,7 +369,8 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) => false;
+  }) =>
+      false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

@@ -149,12 +149,12 @@ class _MusicViewState extends State<MusicView> {
   }
 
   MusicActions get _actions => MusicActions(
-    client: widget.client,
-    playAll: _playAll,
-    play: _play,
-    playNext: _playback.playNext,
-    playAlbum: _playAlbum,
-  );
+        client: widget.client,
+        playAll: _playAll,
+        play: _play,
+        playNext: _playback.playNext,
+        playAlbum: _playAlbum,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -413,9 +413,8 @@ void _openAlbum(BuildContext context, MusicActions actions, String albumId) {
 /// tab: cover art, name, artist/year subtitle, a play button, and a tap that
 /// opens the album.
 Widget _albumTile(BuildContext context, MusicActions actions, Album album) {
-  final artistName = album.artist.isNotEmpty
-      ? album.artist
-      : album.displayArtist;
+  final artistName =
+      album.artist.isNotEmpty ? album.artist : album.displayArtist;
   final subtitle = [
     if (artistName.isNotEmpty) artistName,
     if (album.year != null) '${album.year}',
@@ -433,9 +432,8 @@ Widget _albumTile(BuildContext context, MusicActions actions, Album album) {
       icon: const Icon(Icons.play_arrow),
       onPressed: () => actions.playAlbum(album),
     ),
-    onTap: album.id == null
-        ? null
-        : () => _openAlbum(context, actions, album.id!),
+    onTap:
+        album.id == null ? null : () => _openAlbum(context, actions, album.id!),
   );
 }
 
@@ -485,8 +483,7 @@ class _StarredTab extends StatelessWidget {
       ),
     ]);
     return _StarredData(
-      starred:
-          SubsonicEnvelope.fromJson(results[0]).starredTwo ??
+      starred: SubsonicEnvelope.fromJson(results[0]).starredTwo ??
           const SearchResultThree(),
       recent: SubsonicEnvelope.fromJson(results[1]).albumsTwo,
     );
@@ -675,8 +672,7 @@ class _PagedAlbumListState extends State<_PagedAlbumList>
                   );
           }
           final album = _albums[index];
-          final showYear =
-              widget.type == 'byYear' &&
+          final showYear = widget.type == 'byYear' &&
               album.year != null &&
               (index == 0 || _albums[index - 1].year != album.year);
           final tile = _albumTile(context, actions, album);

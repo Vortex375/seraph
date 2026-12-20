@@ -94,10 +94,13 @@ void main() {
     expect(adapter.lastRequest!.method, 'POST');
     var form = _parseForm(adapter.lastBody!);
     expect(form['playlistId'], ['pl-1']);
-    expect(form['songIdToAdd'], [
-      't1',
-      't2',
-    ], reason: 'one repeated songIdToAdd per song, as the server reads it');
+    expect(
+        form['songIdToAdd'],
+        [
+          't1',
+          't2',
+        ],
+        reason: 'one repeated songIdToAdd per song, as the server reads it');
 
     await client.updatePlaylist(id: 'pl-1', songIndexToRemove: 2);
     form = _parseForm(adapter.lastBody!);
@@ -131,11 +134,14 @@ void main() {
     expect(request.method, 'POST');
     expect(request.uri.path, '/subsonic/rest/getSongsByPath');
     final form = _parseForm(adapter.lastBody!);
-    expect(form['path'], [
-      'sp1/Music/A.flac',
-      'sp1/Music/B.mp3',
-      'sp1/Music/A.flac',
-    ], reason: 'one repeated path field per requested path');
+    expect(
+        form['path'],
+        [
+          'sp1/Music/A.flac',
+          'sp1/Music/B.mp3',
+          'sp1/Music/A.flac',
+        ],
+        reason: 'one repeated path field per requested path');
   });
 
   test('getSongsByPath ignores song entries missing id or path', () async {
@@ -317,7 +323,8 @@ class _FakeToken implements OidcToken {
     DateTime? now,
     DateTime? overrideCreationTime,
     Duration tolerance = const Duration(minutes: 1),
-  }) => false;
+  }) =>
+      false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

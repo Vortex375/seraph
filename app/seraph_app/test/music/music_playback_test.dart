@@ -16,10 +16,10 @@ import 'package:seraph_app/src/music/subsonic_client.dart';
 /// A queue entry the way `MyAudioHandler.mediaItemFor` builds it: id is the
 /// (fake) WebDAV URL, the Space path rides along in `extras`.
 MediaItem _item(String path) => MediaItem(
-  id: 'https://server.example.com/dav/p/$path',
-  title: path,
-  extras: {'path': path},
-);
+      id: 'https://server.example.com/dav/p/$path',
+      title: path,
+      extras: {'path': path},
+    );
 
 /// One recorded `setPlaylist(files, position)` call. A record would not do:
 /// record `==` compares its `List` fields by identity, not contents.
@@ -124,9 +124,9 @@ class _RecordingClient implements SubsonicClient {
 
   /// The scrobble submissions seen so far, as `(id, submission)` pairs.
   List<(Object?, Object?)> get scrobbles => [
-    for (final (method, params) in calls)
-      if (method == 'scrobble') (params?['id'], params?['submission']),
-  ];
+        for (final (method, params) in calls)
+          if (method == 'scrobble') (params?['id'], params?['submission']),
+      ];
 
   @override
   Future<Map<String, dynamic>> call(
@@ -184,7 +184,8 @@ void main() {
   );
 
   group('play-all / play-one', () {
-    test('passes the Space paths verbatim in track order from the tapped '
+    test(
+        'passes the Space paths verbatim in track order from the tapped '
         'index', () async {
       final player = _FakePlayer();
       final client = _RecordingClient();
@@ -319,7 +320,8 @@ void main() {
       },
     );
 
-    test('re-playing the same track does not duplicate the now-playing '
+    test(
+        're-playing the same track does not duplicate the now-playing '
         'report', () async {
       final player = _FakePlayer();
       final client = _RecordingClient();
@@ -416,7 +418,8 @@ void main() {
   });
 
   group('integration with the real controller shape', () {
-    test('the queue entries the layer hands over carry the Space paths the '
+    test(
+        'the queue entries the layer hands over carry the Space paths the '
         'handler turns into mediaItem paths', () {
       // mediaItemPath is what the player reads back out of a queue entry;
       // what music_playback passes to setPlaylist must survive it.
