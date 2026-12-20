@@ -113,7 +113,7 @@ Run Flutter commands from `app/seraph_app/` with `/home/vortex/Development/flutt
 
 ### Tests for User Story 3
 
-- [ ] T016 [P] [US3] Add tests to `app/seraph_app/test/music/music_detail_views_test.dart`:
+- [x] T016 [P] [US3] Add tests to `app/seraph_app/test/music/music_detail_views_test.dart`:
   - App-bar ⋮ → "Go to artist" calls `getArtist` with the album's `artistId` and shows the artist page.
   - When `artistId` is null, the first `artists[].id` is used.
   - With neither, there is no "Go to artist" item.
@@ -121,7 +121,7 @@ Run Flutter commands from `app/seraph_app/` with `/home/vortex/Development/flutt
 
 ### Implementation for User Story 3
 
-- [ ] T017 [US3] In `_AlbumDetailViewState.build` in `app/seraph_app/lib/src/music/music_detail_views.dart`:
+- [x] T017 [US3] In `_AlbumDetailViewState.build` in `app/seraph_app/lib/src/music/music_detail_views.dart`:
   - Keep the "Play all" and "Star"/"Unstar" actions in the app bar.
   - Replace the "Add to playlist" `IconButton` with a `PopupMenuButton` (tooltip "More actions") holding "Add to playlist", which keeps the existing `showAddToPlaylistSheet(albumId:)` call, and "Go to artist".
   - "Go to artist" appears only when an artist id is known: `data-model.md` Album.artistId, or else the first non-null `data-model.md` Album.artists `id`. It calls `openMusicArtist` with the page's client and handlers.
@@ -139,7 +139,7 @@ Run Flutter commands from `app/seraph_app/` with `/home/vortex/Development/flutt
 
 ### Tests for User Story 4
 
-- [ ] T018 [P] [US4] Add tests to `app/seraph_app/test/music/music_detail_views_test.dart`:
+- [x] T018 [P] [US4] Add tests to `app/seraph_app/test/music/music_detail_views_test.dart`:
   - With a 40-track album, dragging the list up moves the cover art (`SubsonicCoverArt`) off screen, and the `AppBar` stays visible.
   - With `highlightTrackId` set to the 35th track, that row is on screen after `pumpAndSettle`.
   - An album with no songs shows both the cover and "No tracks".
@@ -147,12 +147,12 @@ Run Flutter commands from `app/seraph_app/` with `/home/vortex/Development/flutt
 
 ### Implementation for User Story 4
 
-- [ ] T019 [US4] In `_AlbumDetailViewState._buildBody` in `app/seraph_app/lib/src/music/music_detail_views.dart`:
+- [x] T019 [US4] In `_AlbumDetailViewState._buildBody` in `app/seraph_app/lib/src/music/music_detail_views.dart`:
   - Replace the `Column`/`Expanded` with one `ListView.builder` (still on `_trackScroll`).
   - Item 0 is the header: the cover `Padding` and the info `Text`, wrapped in a widget keyed with a new `GlobalKey _headerKey`. Item `i + 1` is `_trackTile(context, album.songs, i)`.
   - When `songs` is empty, item 1 is the "No tracks" text instead.
   - `_trackTile` keeps receiving the song index, not the list index.
-- [ ] T020 [US4] In `_AlbumDetailViewState._scrollToHighlight` in `app/seraph_app/lib/src/music/music_detail_views.dart`, add the header's rendered height (`(_headerKey.currentContext?.findRenderObject() as RenderBox?)?.size.height ?? 0`) to the estimated `jumpTo` offset before the existing `Scrollable.ensureVisible` step. Depends on T019.
+- [x] T020 [US4] In `_AlbumDetailViewState._scrollToHighlight` in `app/seraph_app/lib/src/music/music_detail_views.dart`, add the header's rendered height (`(_headerKey.currentContext?.findRenderObject() as RenderBox?)?.size.height ?? 0`) to the estimated `jumpTo` offset before the existing `Scrollable.ensureVisible` step. Depends on T019.
 
 **Checkpoint**: US4 works on its own. It does not touch the menus.
 
