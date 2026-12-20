@@ -842,14 +842,43 @@ void main() {
       expect(find.text('Album 0'), findsOneWidget);
     });
 
-    testWidgets('the app bar opens the playlists', (tester) async {
+    testWidgets('the Playlists tab lists playlists and the app bar has no '
+        'playlists button', (tester) async {
       final client = _FakeSubsonicClient(respond);
       await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Playlists'));
-      await tester.pumpAndSettle();
 
+      // The tab order is contractual (FR-012, US5-AS1).
+      final tabBar = tester.widget<TabBar>(find.byType(TabBar));
+      expect(
+        tabBar.tabs.map((tab) => (tab as Tab).text).toList(),
+        [
+          'Starred',
+          'Playlists',
+          'Artists',
+          'Albums',
+          'Years',
+          'Genres',
+          'Folders',
+        ],
+      );
+
+      // Starred is the initial tab and its content is what shows first.
+      expect(client.callsOf('getStarred2'), hasLength(1));
+      expect(find.text('Recently played'), findsOneWidget);
+
+      // The app-bar Playlists button is gone (FR-014, US5-AS3); Search and
+      // API keys remain.
+      expect(find.byTooltip('Playlists'), findsNothing);
+      expect(find.byTooltip('Search music'), findsOneWidget);
+      expect(find.byTooltip('API keys'), findsOneWidget);
+
+      // The Playlists tab itself lists playlists and offers the create row
+      // (FR-013, US5-AS2).
+      await tester.tap(find.text('Playlists'));
+      await tester.pumpAndSettle();
       expect(find.text('Road trip'), findsOneWidget);
+      expect(find.text('New playlist'), findsOneWidget);
     });
   });
 

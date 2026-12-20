@@ -1,7 +1,7 @@
-// The Music page: Starred, Artists, Albums, Years, Genres and Folders tabs,
-// an app-bar search button that swaps the title for a debounced `search3`
-// field (like the gallery), a Playlists entry in the app bar and the
-// empty-library prompt that points at the Music Folders screen. Every play
+// The Music page: Starred, Playlists, Artists, Albums, Years, Genres and
+// Folders tabs, an app-bar search button that swaps the title for a
+// debounced `search3` field (like the gallery), and the empty-library
+// prompt that points at the Music Folders screen. Every play
 // action goes through [MusicPlayback], which hands Space paths to the
 // app's audio player.
 
@@ -177,7 +177,7 @@ class _MusicViewState extends State<MusicView> {
       );
     }
     return DefaultTabController(
-      length: 6,
+      length: 7,
       child: Scaffold(
         bottomNavigationBar: const MediaBottomBar(),
         appBar: seraphAppBar(
@@ -206,20 +206,6 @@ class _MusicViewState extends State<MusicView> {
               onPressed: () =>
                   Navigator.of(context).pushNamed(ApiKeysView.routeName),
             ),
-            IconButton(
-              icon: const Icon(Icons.queue_music),
-              tooltip: 'Playlists',
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => MusicPlaylistsView(
-                    client: widget.client,
-                    onPlayAll: _playAll,
-                    onPlay: _play,
-                    onPlayNext: _playback.playNext,
-                  ),
-                ),
-              ),
-            ),
           ],
           bottom: _searching
               // The tab bar is non-functional over search results.
@@ -229,6 +215,7 @@ class _MusicViewState extends State<MusicView> {
                   tabAlignment: TabAlignment.start,
                   tabs: [
                     Tab(text: 'Starred'),
+                    Tab(text: 'Playlists'),
                     Tab(text: 'Artists'),
                     Tab(text: 'Albums'),
                     Tab(text: 'Years'),
@@ -241,6 +228,12 @@ class _MusicViewState extends State<MusicView> {
             ? TabBarView(
                 children: [
                   _StarredTab(actions: _actions),
+                  MusicPlaylistsView(
+                    client: widget.client,
+                    onPlayAll: _playAll,
+                    onPlay: _play,
+                    onPlayNext: _playback.playNext,
+                  ),
                   _ArtistsTab(actions: _actions),
                   _PagedAlbumList(
                     actions: _actions,
