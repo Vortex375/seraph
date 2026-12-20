@@ -392,33 +392,27 @@ class MusicActions {
   final Future<void> Function(Album album) playAlbum;
 }
 
-/// Opens the artist's albums in [ArtistDetailView].
+/// Opens the artist's albums in [ArtistDetailView] via the shared helper.
 void _openArtist(BuildContext context, MusicActions actions, String artistId) {
-  Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => ArtistDetailView(
-        artistId: artistId,
-        client: actions.client,
-        onPlayAll: actions.playAll,
-        onPlay: actions.play,
-        onPlayNext: actions.playNext,
-      ),
-    ),
+  openMusicArtist(
+    context,
+    artistId: artistId,
+    client: actions.client,
+    onPlayAll: actions.playAll,
+    onPlay: actions.play,
+    onPlayNext: actions.playNext,
   );
 }
 
-/// Opens the album's track list in [AlbumDetailView].
+/// Opens the album's track list in [AlbumDetailView] via the shared helper.
 void _openAlbum(BuildContext context, MusicActions actions, String albumId) {
-  Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => AlbumDetailView(
-        albumId: albumId,
-        client: actions.client,
-        onPlayAll: actions.playAll,
-        onPlay: actions.play,
-        onPlayNext: actions.playNext,
-      ),
-    ),
+  openMusicAlbum(
+    context,
+    albumId: albumId,
+    client: actions.client,
+    onPlayAll: actions.playAll,
+    onPlay: actions.play,
+    onPlayNext: actions.playNext,
   );
 }
 

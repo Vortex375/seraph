@@ -37,6 +37,84 @@ typedef PlayFromHandler = void Function(List<TrackChild> tracks, int index);
 /// Queues [track] to play right after the current one ("play next").
 typedef PlayNextHandler = void Function(TrackChild track);
 
+/// Opens [albumId]'s album page on top of the current one (research R4).
+///
+/// A plain `Navigator.push`, so back returns to the originating screen with
+/// its state intact (FR-006). When [highlightTrackId] is given, that track
+/// row is highlighted and scrolled into view once the album loads (FR-004).
+/// The client and the three play handlers pass through unchanged, so a page
+/// opened from a track keeps the play behaviour of the page that opened it.
+void openMusicAlbum(
+  BuildContext context, {
+  required String albumId,
+  String? highlightTrackId,
+  SubsonicClient? client,
+  PlayAllHandler? onPlayAll,
+  PlayFromHandler? onPlay,
+  PlayNextHandler? onPlayNext,
+}) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => AlbumDetailView(
+        albumId: albumId,
+        highlightTrackId: highlightTrackId,
+        client: client,
+        onPlayAll: onPlayAll,
+        onPlay: onPlay,
+        onPlayNext: onPlayNext,
+      ),
+    ),
+  );
+}
+
+/// Opens [directoryId]'s folder page on top of the current one (research R4).
+///
+/// Same push-and-pass-through contract as [openMusicAlbum].
+void openMusicFolder(
+  BuildContext context, {
+  required String directoryId,
+  SubsonicClient? client,
+  PlayAllHandler? onPlayAll,
+  PlayFromHandler? onPlay,
+  PlayNextHandler? onPlayNext,
+}) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => FolderDetailView(
+        directoryId: directoryId,
+        client: client,
+        onPlayAll: onPlayAll,
+        onPlay: onPlay,
+        onPlayNext: onPlayNext,
+      ),
+    ),
+  );
+}
+
+/// Opens [artistId]'s artist page on top of the current one (research R4).
+///
+/// Same push-and-pass-through contract as [openMusicAlbum].
+void openMusicArtist(
+  BuildContext context, {
+  required String artistId,
+  SubsonicClient? client,
+  PlayAllHandler? onPlayAll,
+  PlayFromHandler? onPlay,
+  PlayNextHandler? onPlayNext,
+}) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => ArtistDetailView(
+        artistId: artistId,
+        client: client,
+        onPlayAll: onPlayAll,
+        onPlay: onPlay,
+        onPlayNext: onPlayNext,
+      ),
+    ),
+  );
+}
+
 /// The albums of one artist, fetched with `getArtist`.
 ///
 /// Shows every album the artist owns; the play-all action hands the flattened
