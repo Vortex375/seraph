@@ -466,6 +466,10 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
   /// The key of the highlighted track row, so the list can scroll to it.
   final GlobalKey _highlightKey = GlobalKey();
 
+  /// The key of the list's first item (cover art + info line), so the
+  /// deep-link scroll can estimate past it.
+  final GlobalKey _headerKey = GlobalKey();
+
   /// The track list's scroll controller, for the deep-link scroll.
   final ScrollController _trackScroll = ScrollController();
 
@@ -479,6 +483,21 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
   /// refetching; null on the model means unstarred.
   bool _starred = false;
   bool _starBusy = false;
+
+  /// The album's artist id when it is known: `artistId`, or else the first
+  /// non-null `artists[].id` (the multi-artist reference list). Null when
+  /// the server reports no artist; "Go to artist" stays hidden then
+  /// (contracts/music-ui.md § Album page, FR-009).
+  String? get _knownArtistId {
+    final album = _album;
+    if (album == null) return null;
+    final direct = album.artistId;
+    if (direct != null) return direct;
+    for (final ref in album.artists) {
+      if (ref.id != null) return ref.id;
+    }
+    return null;
+  }
 
   @override
   void initState() {
@@ -534,8 +553,18 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
         (track) => track.id == widget.highlightTrackId,
       );
       if (index < 0) return;
+      // The header is item 0 of the scrolling list, so it sits above every
+      // track row: add its rendered height to the estimate (FR-011).
+      final headerHeight =
+          (_headerKey.currentContext?.findRenderObject() as RenderBox?)
+              ?.size
+              .height ??
+          0;
       _trackScroll.jumpTo(
-        (index * 80.0 - 100).clamp(0.0, _trackScroll.position.maxScrollExtent),
+        (index * 80.0 - 100 + headerHeight).clamp(
+          0.0,
+          _trackScroll.position.maxScrollExtent,
+        ),
       );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final context = _highlightKey.currentContext;
@@ -593,20 +622,48 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
                 : () => widget.onPlayAll!(album.songs),
           ),
           IconButton(
-            icon: const Icon(Icons.playlist_add),
-            tooltip: 'Add to playlist',
-            onPressed: album?.id == null
-                ? null
-                : () => showAddToPlaylistSheet(
-                    context,
-                    client: _client,
-                    albumId: album!.id,
-                  ),
-          ),
-          IconButton(
             icon: Icon(_starred ? Icons.star : Icons.star_border),
             tooltip: _starred ? 'Unstar' : 'Star',
             onPressed: album?.id == null || _starBusy ? null : _toggleStar,
+          ),
+          // The album-level overflow menu (contracts/music-ui.md § Album
+          // page): "Add to playlist" moved here from its own app-bar
+          // button, and "Go to artist" (FR-009) joins it when an artist
+          // id is known.
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            tooltip: 'More actions',
+            itemBuilder: (context) => [
+              if (album?.id != null)
+                const PopupMenuItem<String>(
+                  value: 'add',
+                  child: Text('Add to playlist'),
+                ),
+              if (_knownArtistId != null)
+                const PopupMenuItem<String>(
+                  value: 'goArtist',
+                  child: Text('Go to artist'),
+                ),
+            ],
+            onSelected: (value) {
+              switch (value) {
+                case 'add':
+                  showAddToPlaylistSheet(
+                    context,
+                    client: _client,
+                    albumId: album!.id!,
+                  );
+                case 'goArtist':
+                  openMusicArtist(
+                    context,
+                    artistId: _knownArtistId!,
+                    client: _client,
+                    onPlayAll: widget.onPlayAll,
+                    onPlay: widget.onPlay,
+                    onPlayNext: widget.onPlayNext,
+                  );
+              }
+            },
           ),
         ],
       ),
@@ -631,7 +688,33 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
       if (album.songCount > 0) '${album.songCount} songs',
       if (album.duration > 0) formatSubsonicDuration(album.duration),
     ].join(' · ');
+    final songs = album.songs;
+    // One scrolling list (contracts/music-ui.md § Album page): the header
+    // is item 0 and scrolls away with the tracks while the app bar stays;
+    // an empty album shows the header, then "No tracks" as item 1.
+    return ListView.builder(
+      controller: _trackScroll,
+      itemCount: songs.isEmpty ? 2 : songs.length + 1,
+      itemBuilder: (context, i) {
+        if (i == 0) return _buildHeader(album, info);
+        if (songs.isEmpty) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(child: Text('No tracks')),
+          );
+        }
+        // Item i + 1 is song i: _trackTile keeps the song index.
+        return _trackTile(context, songs, i - 1);
+      },
+    );
+  }
+
+  /// The list's first item: cover art and info line, keyed so the
+  /// deep-link scroll can measure it.
+  Widget _buildHeader(Album album, String info) {
     return Column(
+      key: _headerKey,
+      mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
           padding: const EdgeInsets.only(top: 16),
@@ -646,16 +729,6 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(info, textAlign: TextAlign.center),
           ),
-        Expanded(
-          child: album.songs.isEmpty
-              ? const Center(child: Text('No tracks'))
-              : ListView.builder(
-                  controller: _trackScroll,
-                  itemCount: album.songs.length,
-                  itemBuilder: (context, i) =>
-                      _trackTile(context, album.songs, i),
-                ),
-        ),
       ],
     );
   }

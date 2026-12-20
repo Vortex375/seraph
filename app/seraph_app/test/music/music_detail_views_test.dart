@@ -333,12 +333,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The app bar action (track rows have their own further down).
-      final appBarAdd = find.descendant(
-        of: find.byType(AppBar),
-        matching: find.byTooltip('Add to playlist'),
+      // The app bar's ⋮ menu carries the action now (contracts § Album
+      // page); track rows have their own further down.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byTooltip('More actions'),
+        ),
       );
-      await tester.tap(appBarAdd);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add to playlist'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Morning Mix'));
@@ -446,6 +450,231 @@ void main() {
           'songIdToAdd': ['t2'],
         },
       ]);
+    });
+  });
+
+  group('Album app-bar menu (US3)', () {
+    Future<void> openAppBarMenu(WidgetTester tester) async {
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byTooltip('More actions'),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the menu holds "Add to playlist" and "Go to artist"', (
+      tester,
+    ) async {
+      final client = _albumMenuClient(artistId: 'ar-9');
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      await openAppBarMenu(tester);
+
+      expect(find.text('Add to playlist'), findsOneWidget);
+      expect(find.text('Go to artist'), findsOneWidget);
+    });
+
+    testWidgets('"Go to artist" opens the artist page for the album artistId', (
+      tester,
+    ) async {
+      final client = _albumMenuClient(artistId: 'ar-9');
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      await openAppBarMenu(tester);
+      await tester.tap(find.text('Go to artist'));
+      await tester.pumpAndSettle();
+
+      expect(client.callsOf('getArtist'), ['ar-9']);
+      expect(find.byType(ArtistDetailView), findsOneWidget);
+      expect(find.text('Ada Lovelace'), findsOneWidget);
+    });
+
+    testWidgets('"Go to artist" falls back to the first artists[] id', (
+      tester,
+    ) async {
+      final client = _albumMenuClient(artists: const [
+        {'name': 'Anonymous'},
+        {'id': 'ar-8', 'name': 'Ada Lovelace'},
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      await openAppBarMenu(tester);
+      await tester.tap(find.text('Go to artist'));
+      await tester.pumpAndSettle();
+
+      expect(client.callsOf('getArtist'), ['ar-8']);
+      expect(find.byType(ArtistDetailView), findsOneWidget);
+    });
+
+    testWidgets('no "Go to artist" item without any artist id', (tester) async {
+      final client = _albumMenuClient();
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      await openAppBarMenu(tester);
+
+      expect(find.text('Go to artist'), findsNothing);
+      expect(find.text('Add to playlist'), findsOneWidget);
+    });
+  });
+
+  group('Album header scrolling (US4)', () {
+    _FakeSubsonicClient bigAlbumClient({int tracks = 40}) =>
+        _FakeSubsonicClient((method, params) {
+          if (method != 'getAlbum') return _ok({});
+          return _ok({
+            'album': {
+              'id': 'al-1',
+              'name': 'Long Album',
+              'songCount': tracks,
+              'song': [
+                for (var i = 1; i <= tracks; i++)
+                  {'id': 't$i', 'title': 'Track $i'},
+              ],
+            },
+          });
+        });
+
+    testWidgets('dragging scrolls the header away while the app bar stays', (
+      tester,
+    ) async {
+      final client = bigAlbumClient();
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SubsonicCoverArt), findsOneWidget);
+
+      await tester.drag(find.byType(ListView), const Offset(0, -600));
+      await tester.pumpAndSettle();
+
+      // The cover is off screen — or the list disposed it entirely.
+      final covers = find.byType(SubsonicCoverArt);
+      if (covers.evaluate().isNotEmpty) {
+        expect(tester.getRect(covers.first).bottom, lessThanOrEqualTo(0));
+      }
+
+      // The app bar stayed put, and the list is down among the tracks.
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(tester.getRect(find.byType(AppBar)).top, 0);
+      expect(find.text('Track 1'), findsNothing);
+      var visibleTracks = 0;
+      for (var i = 1; i <= 40; i++) {
+        if (find.text('Track $i').evaluate().isNotEmpty) visibleTracks++;
+      }
+      expect(visibleTracks, greaterThan(0));
+    });
+
+    testWidgets('a highlighted track far down the album is scrolled into view', (
+      tester,
+    ) async {
+      final client = bigAlbumClient();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AlbumDetailView(
+            albumId: 'al-1',
+            client: client,
+            highlightTrackId: 't35',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final highlighted = find.byWidgetPredicate(
+        (widget) => widget is ListTile && widget.selected,
+      );
+      expect(highlighted, findsOneWidget);
+      expect(
+        find.descendant(
+          of: highlighted,
+          matching: find.text('Track 35'),
+        ),
+        findsOneWidget,
+      );
+
+      final screenHeight =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      final rect = tester.getRect(find.text('Track 35'));
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.bottom, lessThanOrEqualTo(screenHeight));
+    });
+
+    testWidgets('an empty album shows the header and "No tracks"', (
+      tester,
+    ) async {
+      final client = _FakeSubsonicClient((method, params) {
+        if (method != 'getAlbum') return _ok({});
+        return _ok({
+          'album': {'id': 'al-1', 'name': 'Nothing', 'songCount': 0},
+        });
+      });
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SubsonicCoverArt), findsOneWidget);
+      expect(find.text('No tracks'), findsOneWidget);
+    });
+
+    testWidgets('SC-003: at 360 px, scrolling past the header reveals at '
+        'least 50% more track rows', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      const trackCount = 40;
+      final client = bigAlbumClient();
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      int fullyVisibleRows() {
+        final height =
+            tester.view.physicalSize.height / tester.view.devicePixelRatio;
+        var count = 0;
+        for (var i = 1; i <= trackCount; i++) {
+          final found = find.text('Track $i');
+          if (found.evaluate().isEmpty) continue;
+          final rect = tester.getRect(found);
+          if (rect.top >= 0 && rect.bottom <= height) count++;
+        }
+        return count;
+      }
+
+      // Rows above the fold with the header in place.
+      final before = fullyVisibleRows();
+      expect(before, greaterThan(0));
+
+      // Scroll exactly past the header: jump so the header's bottom edge
+      // meets the top of the list viewport, the cleanest position after
+      // the header. The info line ends the header; its bottom padding is
+      // the 8px of the surrounding Padding.
+      final listTop = tester.getRect(find.byType(ListView)).top;
+      final headerBottom = tester.getRect(find.text('$trackCount songs')).bottom + 8;
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).last)
+          .position
+          .jumpTo(headerBottom - listTop);
+      await tester.pumpAndSettle();
+
+      final after = fullyVisibleRows();
+      expect(after, greaterThanOrEqualTo((before * 1.5).ceil()));
     });
   });
 
@@ -954,6 +1183,34 @@ _FakeSubsonicClient _albumClient({Dio? dio}) =>
         },
       });
     }, dio: dio);
+
+/// An album client for the app-bar menu tests: one track, plus whatever
+/// artist references [artistId]/[artists] say. `getArtist` records its id.
+_FakeSubsonicClient _albumMenuClient({
+  String? artistId,
+  List<Map<String, String>>? artists,
+}) => _FakeSubsonicClient((method, params) {
+  switch (method) {
+    case 'getAlbum':
+      return _ok({
+        'album': {
+          'id': 'al-1',
+          'name': 'Greatest',
+          if (artistId != null) 'artistId': artistId,
+          if (artists != null) 'artists': artists,
+          'song': [
+            {'id': 't1', 'title': 'First'},
+          ],
+        },
+      });
+    case 'getArtist':
+      return _ok({
+        'artist': {'id': params?['id'], 'name': 'Ada Lovelace'},
+      });
+    default:
+      return _ok({});
+  }
+});
 
 _FakeSubsonicClient _folderClient() => _FakeSubsonicClient((method, params) {
   expect(method, 'getMusicDirectory');
