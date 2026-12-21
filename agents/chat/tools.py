@@ -14,6 +14,8 @@ from chat.gallery_client import GalleryAiUnavailable
 from chat.links import AgentLink, LinkCollector
 from chat.photo_query import PhotoQueryDraft, PhotoQueryResolver, PhotoSearchDirectory
 from documents.models import GeneratedImage
+from images.client import ImageService
+from images.store import ImageStore
 from knowledge.seraph_knowledge import SeraphKnowledgeBase, SeraphKnowledgeDocument
 from music.client import MusicClient
 
@@ -37,7 +39,8 @@ class ChatDeps:
     gallery: PhotoSearchDirectory | None = None
     music: MusicClient | None = None
     utc_offset: int = 0
-    images: Any | None = None
+    images: ImageService | None = None
+    image_store: ImageStore | None = None
     photo_search_used: bool = False
     generation_attempted: bool = False
     generated_image: GeneratedImage | None = None

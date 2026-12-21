@@ -1,10 +1,11 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
 from pydantic_ai import ModelMessage, ModelRequest, TextPart, UserPromptPart
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from chat.agent_factory import load_history
 from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState, GeneratedImage
@@ -19,6 +20,7 @@ class ChatHistoryMessage:
     citations: list[dict[str, Any]]
     status: str = "finished"
     error: str | None = None
+    images: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,17 @@ def _normalize_created_at(created_at: datetime) -> datetime:
     if created_at.tzinfo is None:
         return created_at.replace(tzinfo=timezone.utc)
     return created_at.astimezone(timezone.utc)
+
+
+def image_metadata(image: GeneratedImage) -> dict[str, Any]:
+    """The public Generated Image metadata; deliberately excludes the prompt and deferred byte column."""
+    return {
+        "id": image.id,
+        "media_type": image.media_type,
+        "created_at": _normalize_created_at(image.created_at).isoformat().replace("+00:00", "Z"),
+        "based_on_id": image.based_on_id,
+        "reference_photos": list(image.reference_photos or []),
+    }
 
 
 class SessionService:
@@ -149,6 +162,7 @@ class SessionService:
 
         citations_by_message = await self._citations_by_message(session_id)
         states_by_message = await self._states_by_message(user_id, session_id)
+        images_by_message = await self._images_by_message(session_id)
 
         messages: list[ChatHistoryMessage] = []
         # One run per turn; its run_id is the assistant message id that turn state and citations are keyed by.
@@ -184,6 +198,7 @@ class SessionService:
                     citations=citations_by_message.get(run_id, []),
                     status=state["status"] if state else "finished",
                     error=state.get("error") if state else None,
+                    images=images_by_message.get(run_id, []),
                 )
             )
 
@@ -200,6 +215,7 @@ class SessionService:
                     citations=citations_by_message.get(assistant_message_id, []),
                     status=state.get("status") or "finished",
                     error=state.get("error"),
+                    images=images_by_message.get(assistant_message_id, []),
                 )
             )
 
@@ -246,6 +262,18 @@ class SessionService:
             if citation not in citations_by_message[assistant_message_id]:
                 citations_by_message[assistant_message_id].append(citation)
         return citations_by_message
+
+    async def _images_by_message(self, session_id: str) -> dict[str, list[dict[str, Any]]]:
+        result = await self._session.execute(
+            select(GeneratedImage)
+            .where(GeneratedImage.session_id == session_id)
+            .options(defer(GeneratedImage.data))
+            .order_by(GeneratedImage.created_at, GeneratedImage.id)
+        )
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for image in result.scalars():
+            grouped.setdefault(image.assistant_message_id, []).append(image_metadata(image))
+        return grouped
 
     async def _states_by_message(self, user_id: str, session_id: str) -> dict[str, dict[str, Any]]:
         turn_state_rows = await self._session.execute(
