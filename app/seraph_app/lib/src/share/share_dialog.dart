@@ -48,7 +48,10 @@ class ShareDialog extends StatelessWidget {
                 helperText: '(optional) Add a description that will be shown when users open the share.'
               ),
             ),
-            if (controller.isDir.value) Obx(() => CheckboxListTile(
+            // Only a share of exactly one folder can switch subfolders
+            // (data-model.md ShareItem.recursive); the checkbox edits
+            // items[0].recursive on submit.
+            if (controller.canEditSubfolders) Obx(() => CheckboxListTile(
               title: const Text('Include Subfolders'),
               value: controller.recursive.value,
               onChanged: (value) {

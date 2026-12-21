@@ -66,6 +66,12 @@ class FileService {
       retryOnTokenFailure(op,
           () => loginController.refreshTokenIfNeeded(force: true));
 
+  /// Public form of [_withTokenRecovery] for services that own their own
+  /// HTTP client (ShareService): runs [op] with the same refresh-and-retry
+  /// semantics, reading the fresh bearer via [getRequestHeaders].
+  Future<T> withTokenRecovery<T>(Future<T> Function() op) =>
+      _withTokenRecovery(op);
+
   /// Streamed GET of [url] for the audio player's [AuthenticatedAudioSource]
   /// (../media_player/authenticated_audio_source.dart), with the CURRENT
   /// bearer read at call time - never one captured when the queue was built.
