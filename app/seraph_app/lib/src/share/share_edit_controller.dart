@@ -1,11 +1,9 @@
-
 import 'dart:math';
 
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
+import 'package:seraph_app/src/share/share_service.dart';
 import 'package:webdav_client/webdav_client.dart';
 
 class ShareEditController extends GetxController {
@@ -16,127 +14,137 @@ class ShareEditController extends GetxController {
   final readOnly = RxBool(true);
 
   final isNew = RxBool(true);
-  final path = RxString('');
-  final isDir = RxBool(false);
+
+  /// The share's items (data-model.md Share.items). A new share holds the
+  /// one item it was opened on; an existing share keeps its stored items.
+  final items = RxList<ShareItemData>.empty();
+
+  /// "Include Subfolders" edits `items[0].recursive`, and only a share of
+  /// exactly one folder can switch it (data-model.md ShareItem.recursive).
+  bool get canEditSubfolders => items.length == 1 && items.first.isDir;
+
+  ShareService get _shareService => Get.find<ShareController>().shareService;
 
   Future<void> newShare(File file) async {
     isNew.value = true;
-    isDir.value = file.isDir ?? false;
-    path.value = file.path ?? "";
+    final isDir = file.isDir ?? false;
+    final (providerId, itemPath) = _splitServerPath(file.path ?? '');
+    items.value = [
+      ShareItemData(
+        providerId: providerId,
+        path: itemPath,
+        isDir: isDir,
+        recursive: false,
+      ),
+    ];
+    recursive.value = false;
     shareId.text = generateRandomShareId(24);
-    title.text = file.name ?? "";
+    title.text = file.name ?? '';
   }
-  
+
   Future<void> existingShare(String existingShareId) async {
     shareId.text = existingShareId;
     isNew.value = false;
 
-    final SettingsController settingsController = Get.find();
-    final dio = Dio(BaseOptions(baseUrl: settingsController.serverUrl.value));
-    final shares = await dio.get('/api/shares/$existingShareId');
-    final list = List.from(shares.data);
-    for (dynamic item in list) { // there should be 1 item only
-      final map = Map.from(item);
-      title.text = map['title'];
-      description.text = map['description'];
-      recursive.value = map['recursive'];
-      readOnly.value = map['readOnly'];
-      isDir.value = map['isDir'];
-      String p = map['path'];
-      if (!p.startsWith("/")) {
-        p = "/$p";
-      }
-      path.value = "${map['providerId']}$p";
+    final share = await _shareService.get(existingShareId);
+    if (share == null) {
+      Get.back();
+      Get.snackbar('Share not found',
+          'The share $existingShareId no longer exists',
+          backgroundColor: Colors.amber[800], isDismissible: true);
+      return;
     }
+    items.value = List.of(share.items);
+    title.text = share.title;
+    description.text = share.description;
+    readOnly.value = share.readOnly;
+    recursive.value = canEditSubfolders ? items.first.recursive : false;
+  }
+
+  /// `"<providerId>/<path>"` -> `(providerId, "/path")`; the path keeps its
+  /// leading slash, as the API stores it.
+  static (String, String) _splitServerPath(String path) {
+    var p = path;
+    if (p.startsWith('/')) {
+      p = p.substring(1);
+    }
+    if (p.endsWith('/')) {
+      p = p.substring(0, p.length - 1);
+    }
+    final index = p.indexOf('/');
+    if (index < 0) {
+      return (p, '');
+    }
+    return (p.substring(0, index), p.substring(index));
   }
 
   Future<void> submit() async {
     final ShareController shareController = Get.find();
-    final SettingsController settingsController = Get.find();
-    final dio = Dio(BaseOptions(baseUrl: settingsController.serverUrl.value));
-    
-    String p = path.value;
-    if (p.startsWith("/")) {
-      p = p.substring(1);
-    }
-    if (p.endsWith("/")) {
-      p = p.substring(0, p.length - 1);
-    }
-    int index = p.indexOf("/");
-    if (index < 0) {
+
+    if (items.isEmpty ||
+        items.any((item) => item.providerId.isEmpty || item.path.isEmpty)) {
       return;
     }
-    final providerId = p.substring(0, index);
-    p = p.substring(index);
-    
-    final share = {
+
+    // Editing "Include Subfolders" on a one-folder share updates
+    // items[0].recursive; every other item keeps its stored value.
+    final editedItems = items.toList();
+    if (canEditSubfolders) {
+      final first = editedItems.first;
+      editedItems[0] = ShareItemData(
+        providerId: first.providerId,
+        path: first.path,
+        isDir: first.isDir,
+        recursive: recursive.value,
+      );
+    }
+
+    final body = <String, dynamic>{
       'shareId': shareId.text,
       'title': title.text,
       'description': description.text,
-      'providerId': providerId,
-      'path': p,
-      'recursive': recursive.value,
       'readOnly': readOnly.value,
-      'isDir': isDir.value
+      'items': editedItems.map((item) => item.toJson()).toList(),
     };
 
     try {
       if (isNew.value) {
-        await dio.post('/api/shares',
-          data: share,
-          options: Options(
-            headers: {
-              'Content-Type': 'application/json',
-            },
-          ),
-        );
+        await _shareService.create(body);
       } else {
-        await dio.put('/api/shares/${shareId.text}',
-          data: share,
-          options: Options(
-            headers: {
-              'Content-Type': 'application/json',
-            },
-          ),
-        );
+        await _shareService.update(shareId.text, body);
       }
-      
+
       Get.back();
       Get.snackbar('Success', 'Share ${isNew.value ? 'created' : 'updated'}');
       shareController.loadShares();
     } catch (e) {
       Get.snackbar('${isNew.value ? 'Create' : 'Edit'} share failed', e.toString(),
-        backgroundColor: Colors.amber[800],
-        isDismissible: true
-      );
+          backgroundColor: Colors.amber[800], isDismissible: true);
     }
   }
 
   Future<void> unshare() async {
     final ShareController shareController = Get.find();
-    final SettingsController settingsController = Get.find();
-    final dio = Dio(BaseOptions(baseUrl: settingsController.serverUrl.value));
 
     try {
-      await dio.delete("/api/shares/${shareId.text}");
+      await _shareService.revoke(shareId.text);
 
       Get.back();
       Get.snackbar('Success', 'Share deleted');
       shareController.loadShares();
     } catch (e) {
       Get.snackbar('Delete share failed', e.toString(),
-        backgroundColor: Colors.amber[800],
-        isDismissible: true
-      );
+          backgroundColor: Colors.amber[800], isDismissible: true);
     }
   }
 
   String generateRandomShareId(int length) {
-  const characters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  final random = Random.secure();
-  return String.fromCharCodes(Iterable.generate(
-    length,
-    (_) => characters.codeUnitAt(random.nextInt(characters.length)),
-  ));
-}
+    const characters =
+        'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    final random = Random.secure();
+    return String.fromCharCodes(Iterable.generate(
+      length,
+      (_) => characters.codeUnitAt(random.nextInt(characters.length)),
+    ));
+  }
 }
