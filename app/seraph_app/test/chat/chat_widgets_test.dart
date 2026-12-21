@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response;
+import 'package:seraph_app/src/chat/chat_image_view.dart';
 import 'package:seraph_app/src/chat/chat_models.dart';
+import 'package:seraph_app/src/chat/chat_service.dart';
 import 'package:seraph_app/src/chat/chat_widgets.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_browser_view.dart';
@@ -137,6 +139,141 @@ void main() {
 
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text('Hello world'), findsOneWidget);
+  });
+
+  group('generated images', () {
+    ChatMessage imageMessage({String activity = ''}) => ChatMessage(
+          id: 'msg-image',
+          role: 'assistant',
+          content: 'Here is the image.',
+          activity: activity.isEmpty ? null : activity,
+          createdAt: DateTime.parse('2026-04-12T00:00:00Z'),
+          citations: const [
+            ChatLink(providerId: 'space-a', path: '/Photos/library.jpg', label: 'Library photo'),
+          ],
+          images: [
+            ChatImage(
+              id: 'image-1',
+              sessionId: 'session-1',
+              mediaType: 'image/png',
+              createdAt: DateTime.parse('2026-04-12T00:00:01Z'),
+            ),
+          ],
+        );
+
+    Widget wrap(ChatMessage message, ChatImageFetcher fetcher) => MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ChatMessageCard(
+                message: message,
+                sessionId: 'session-1',
+                fetchImage: fetcher,
+              ),
+            ),
+          ),
+        );
+
+    testWidgets('shows creation progress until the status is cleared', (tester) async {
+      await tester.pumpWidget(wrap(
+        imageMessage(activity: 'generating_image'),
+        (sessionId, imageId) async => onePixelPng,
+      ));
+      expect(find.text('Creating image…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsAtLeastNWidgets(1));
+
+      await tester.pumpWidget(wrap(
+        imageMessage(),
+        (sessionId, imageId) async => onePixelPng,
+      ));
+      await tester.pump();
+      expect(find.text('Creating image…'), findsNothing);
+    });
+
+    testWidgets('renders a large labelled generated image apart from library thumbnails',
+        (tester) async {
+      await tester.pumpWidget(wrap(
+        imageMessage(),
+        (sessionId, imageId) async {
+          expect(sessionId, 'session-1');
+          expect(imageId, 'image-1');
+          return onePixelPng;
+        },
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byType(ChatGeneratedImageCard), findsOneWidget);
+      expect(find.text('Generated image'), findsOneWidget);
+      expect(find.byType(ChatPhotoThumbnail), findsOneWidget,
+          reason: 'library citations keep their separate small photo strip');
+      final cardSize = tester.getSize(find.byType(ChatGeneratedImageCard));
+      expect(cardSize.width, greaterThan(88));
+      expect(cardSize.height, greaterThan(88));
+    });
+
+    testWidgets('a failed image load offers retry and a 404 says no longer available',
+        (tester) async {
+      var attempts = 0;
+      Future<Uint8List> fetcher(String sessionId, String imageId) async {
+        attempts++;
+        if (attempts == 1) {
+          throw StateError('offline');
+        }
+        return onePixelPng;
+      }
+      await tester.pumpWidget(wrap(imageMessage(), fetcher));
+      await tester.pump();
+      expect(find.text('Failed to load image'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 2);
+      expect(find.text('Failed to load image'), findsNothing);
+
+      await tester.pumpWidget(wrap(imageMessage(), (sessionId, imageId) async {
+        throw DioException(
+          requestOptions: RequestOptions(path: '/image'),
+          response: Response(
+            requestOptions: RequestOptions(path: '/image'),
+            statusCode: 404,
+          ),
+          type: DioExceptionType.badResponse,
+        );
+      }));
+      await tester.pump();
+      expect(find.text('No longer available'), findsOneWidget);
+    });
+
+    testWidgets('tapping the generated image opens its full-screen route', (tester) async {
+      Get.testMode = true;
+      Get.reset();
+      await tester.pumpWidget(GetMaterialApp(
+        home: Scaffold(
+          body: ChatMessageCard(
+            message: imageMessage(),
+            sessionId: 'session-1',
+            fetchImage: (sessionId, imageId) async => onePixelPng,
+          ),
+        ),
+        getPages: [
+          GetPage(
+            name: ChatImageView.routeName,
+            page: () => const Scaffold(body: Text('Preview')),
+          ),
+        ],
+      ));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byType(ChatGeneratedImageCard));
+      await tester.pumpAndSettle();
+
+      expect(Get.currentRoute, startsWith(ChatImageView.routeName));
+      expect(Get.parameters['session'], 'session-1');
+      expect(Get.parameters['image'], 'image-1');
+      Get.reset();
+    });
   });
 
   // T033 (US3): photo citations render as a thumbnail strip (at most 50),
