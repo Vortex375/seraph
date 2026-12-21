@@ -61,6 +61,7 @@ class FileBrowserListView extends StatelessWidget{
               final shared = shareController.isShared(item.path!);
               final canQueue =
                   (item.isDir ?? false) || fileService.isAudioFile(item);
+              final canShareItem = canShare([shareTargetForFile(item)]);
               return Row(mainAxisSize: MainAxisSize.min, children: [
                 if (shared)
                   // The shared-item badge opens the Share Sheet too: the
@@ -70,10 +71,10 @@ class FileBrowserListView extends StatelessWidget{
                     icon: const Icon(Icons.share),
                     onPressed: () => _openShareSheet(context, item),
                   ),
-                if (!shared || canQueue)
+                if ((!shared && canShareItem) || canQueue)
                   PopupMenuButton(
                     itemBuilder: (builder) => [
-                      if (!shared)
+                      if (!shared && canShareItem)
                         PopupMenuItem(
                           onTap: () => _openShareSheet(context, item),
                           child: const Row(
@@ -127,14 +128,7 @@ class FileBrowserListView extends StatelessWidget{
   /// The per-item Share (FR-002): the Share Sheet for this one item, with
   /// the share mode and any existing share of exactly it (FR-015, FR-024).
   void _openShareSheet(BuildContext context, File item) {
-    final ShareController shareController = Get.find();
-    showShareSheet(
-      context,
-      [shareTargetForFile(item)],
-      shareMode: shareController.shareMode.value,
-      existingShareId:
-          item.path == null ? null : shareController.getShareFor(item.path!),
-    );
+    showShareSheet(context, [shareTargetForFile(item)]);
   }
 
   void selectItem(File item, bool selected) {

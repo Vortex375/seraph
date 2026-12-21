@@ -116,6 +116,15 @@ void openMusicArtist(
   );
 }
 
+/// The Share target for [track]: named by its file name (the title has no
+/// extension and may hold a `/`), falling back to the title without a path.
+ShareTarget shareTargetForTrack(TrackChild track) => ShareTarget(
+      name: track.path.isEmpty ? track.title : track.path.split('/').last,
+      serverPath: track.path.isEmpty ? null : track.path,
+      mimeType: track.contentType.isEmpty ? null : track.contentType,
+      size: track.size,
+    );
+
 /// The ⋮ overflow menu at the end of a track row
 /// (contracts/music-ui.md § Track overflow menu).
 ///
@@ -205,18 +214,7 @@ class TrackMenuButton extends StatelessWidget {
       onSelected: (value) {
         switch (value) {
           case 'share':
-            showShareSheet(
-              context,
-              [
-                ShareTarget(
-                  name: track.title,
-                  serverPath: track.path.isEmpty ? null : track.path,
-                  mimeType:
-                      track.contentType.isEmpty ? null : track.contentType,
-                  size: track.size,
-                ),
-              ],
-            );
+            showShareSheet(context, [shareTargetForTrack(track)]);
           case 'playNext':
             onPlayNext?.call(track);
           case 'add':
@@ -748,15 +746,7 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
   void _showAlbumShare(BuildContext context, Album album) {
     showShareSheet(
       context,
-      [
-        for (final track in album.songs)
-          ShareTarget(
-            name: track.title,
-            serverPath: track.path.isEmpty ? null : track.path,
-            mimeType: track.contentType.isEmpty ? null : track.contentType,
-            size: track.size,
-          ),
-      ],
+      [for (final track in album.songs) shareTargetForTrack(track)],
       defaultTitle: album.name.isEmpty ? null : album.name,
     );
   }

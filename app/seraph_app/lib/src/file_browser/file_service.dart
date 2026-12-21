@@ -17,6 +17,9 @@ import 'package:flutter/material.dart';
 /// at no longer exists (WebDAV 404), instead of an error page.
 const String kNoLongerAvailable = 'No longer available';
 
+/// What a share recipient sees when the share (or all its items) is gone.
+const String kNothingHere = "Sorry, there's nothing here";
+
 /// The `seraph/share` channel's Dart handle for the free-space query - the
 /// same channel [AndroidShareBridge] owns; a MethodChannel is a lightweight
 /// handle, so a second one needs no registration. The native side is
@@ -189,7 +192,7 @@ class FileService {
     if (!path.startsWith('/')) {
       path = '/$path';
     }
-    return '${settingsController.serverUrl}$pathPrefix$path';
+    return '${settingsController.serverUrl}$pathPrefix${_encodePath(path)}';
   }
 
   /// The app's cache directory - where Send stages its downloads
@@ -303,7 +306,7 @@ class FileService {
       path = '/$path';
     }
     final prefix = shareController.shareMode.value ? '/download/s' : '/download/p';
-    return '${settingsController.serverUrl}$prefix$path';
+    return '${settingsController.serverUrl}$prefix${_encodePath(path)}';
   }
 
   Image getImage(String path, [ImageLoadingBuilder? loadingBuilder]) {

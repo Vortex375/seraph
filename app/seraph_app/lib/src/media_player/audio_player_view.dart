@@ -1,16 +1,14 @@
 
-import 'dart:developer' as developer;
-
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:path/path.dart' as p;
 import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
 import 'package:seraph_app/src/media_player/album_art.dart';
 import 'package:seraph_app/src/media_player/audio_tags.dart';
 import 'package:seraph_app/src/media_player/history_view.dart';
 import 'package:seraph_app/src/media_player/queue_view.dart';
-import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
 
 class AudioPlayerView extends StatefulWidget {
@@ -65,41 +63,15 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                 tooltip: 'Share',
                 onPressed: item == null || path == null
                     ? null
-                    : () async {
-                        final fileService = Get.find<FileService>();
-                        // R2-F2: a MediaItem carries no size, but every other
-                        // Share placement carries the real one (listing/props)
-                        // and the Android relay registers the file with
-                        // ShareTarget.size. Resolve it here, before the sheet
-                        // opens, with a WebDAV stat; a failed stat leaves the
-                        // size null and the ShareTarget falls back to the
-                        // documented 0-byte hint (`target.size ?? 0` in
-                        // share_sheet.dart) - the content still streams and
-                        // seeks fine either way.
-                        int? size;
-                        try {
-                          size = (await fileService.stat(path))?.size;
-                        } catch (err) {
-                          developer.log('Share size lookup failed: $err',
-                              name: 'seraph.share', error: err);
-                        }
-                        if (!context.mounted) {
-                          return;
-                        }
-                        // FR-024: a share-link recipient who reached this
-                        // screen (FileViewerView's MediaBottomBar) gets no
-                        // Share link action - like every other placement,
-                        // the share mode passes through.
+                    : () {
+                        // The size is resolved by Open with when it needs it.
                         showShareSheet(context, [
                           ShareTarget(
-                            name: item.title,
+                            name: p.basename(path),
                             serverPath: path,
-                            mimeType: fileService.mimeTypeForPath(path),
-                            size: size,
+                            mimeType: Get.find<FileService>().mimeTypeForPath(path),
                           ),
-                        ],
-                            shareMode:
-                                Get.find<ShareController>().shareMode.value);
+                        ]);
                       },
               );
             }),

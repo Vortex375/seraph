@@ -629,6 +629,10 @@ class FakeShareController extends GetxController implements ShareController {
   final RxMap<String, String> sharedPaths = <String, String>{}.obs;
 
   @override
+  String? getShareFor(String path) =>
+      sharedPaths[path.startsWith('/') ? path : '/$path'];
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

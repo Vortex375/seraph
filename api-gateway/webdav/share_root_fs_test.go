@@ -19,26 +19,47 @@ package webdav
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"os"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"umbasa.net/seraph/shares/shares"
 )
 
-// stubEntryResolver is the item resolver stand-in of T010: it reports the
+// stubEntryResolver is the entry statter stand-in of T010: it reports the
 // reachability the test fixed per entry name, and records the names it was
 // asked about.
 type stubEntryResolver struct {
+	mu        sync.Mutex
 	reachable map[string]bool
 	calls     []string
 }
 
-func (s *stubEntryResolver) resolve(_ context.Context, name string) (bool, error) {
+type stubInfo struct {
+	name  string
+	isDir bool
+}
+
+func (i stubInfo) Name() string       { return i.name }
+func (i stubInfo) Size() int64        { return int64(len(i.name)) }
+func (i stubInfo) Mode() fs.FileMode  { return 0644 }
+func (i stubInfo) ModTime() time.Time { return time.Unix(1000, 0) }
+func (i stubInfo) IsDir() bool        { return i.isDir }
+func (i stubInfo) Sys() any           { return nil }
+
+func (s *stubEntryResolver) resolve(_ context.Context, name string) (fs.FileInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.calls = append(s.calls, name)
-	return s.reachable[name], nil
+	if !s.reachable[name] {
+		return nil, fs.ErrNotExist
+	}
+	return stubInfo{name: name, isDir: name == "Docs"}, nil
 }
 
 func testEntries() []shares.ShareEntry {
@@ -77,7 +98,8 @@ func TestShareRootFsListsReachableEntries(t *testing.T) {
 	assert.Equal(t, "IMG_1.jpg", infos[0].Name())
 	assert.False(t, infos[0].IsDir())
 	assert.Equal(t, fs.FileMode(0444), infos[0].Mode())
-	assert.Equal(t, int64(0), infos[0].Size())
+	assert.Equal(t, int64(len("IMG_1.jpg")), infos[0].Size(), "size comes from the real file info")
+	assert.Equal(t, time.Unix(1000, 0), infos[0].ModTime())
 
 	assert.Equal(t, "Docs", infos[1].Name())
 	assert.True(t, infos[1].IsDir())
@@ -101,8 +123,8 @@ func TestShareRootFsStatRoot(t *testing.T) {
 // T010: a root with zero reachable entries answers fs.ErrNotExist, which the
 // gateway turns into 404.
 func TestShareRootFsNoReachableEntries(t *testing.T) {
-	_, err := newShareRootFs(context.Background(), testEntries(), func(_ context.Context, _ string) (bool, error) {
-		return false, nil
+	_, err := newShareRootFs(context.Background(), testEntries(), func(_ context.Context, _ string) (fs.FileInfo, error) {
+		return nil, fs.ErrNotExist
 	})
 	assert.ErrorIs(t, err, fs.ErrNotExist)
 }
@@ -140,4 +162,26 @@ func TestShareRootFsReadOnlyFile(t *testing.T) {
 	assert.True(t, info.IsDir())
 
 	require.NoError(t, file.Close())
+}
+
+// Readdir follows os.File.Readdir: io.EOF at the end for count > 0, an empty
+// slice and nil for count <= 0.
+func TestShareRootFileReaddirPagination(t *testing.T) {
+	root, _ := newTestShareRootFs(t, testEntries(), map[string]bool{"IMG_1.jpg": true, "Docs": true, "gone.txt": true})
+	file, err := root.OpenFile(context.Background(), "share-id", os.O_RDONLY, 0)
+	require.NoError(t, err)
+
+	infos, err := file.Readdir(2)
+	require.NoError(t, err)
+	assert.Len(t, infos, 2)
+	infos, err = file.Readdir(2)
+	require.NoError(t, err)
+	assert.Len(t, infos, 1)
+	infos, err = file.Readdir(2)
+	assert.Empty(t, infos)
+	assert.ErrorIs(t, err, io.EOF)
+
+	infos, err = file.Readdir(-1)
+	assert.NoError(t, err)
+	assert.Empty(t, infos)
 }

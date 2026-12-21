@@ -23,22 +23,31 @@ class ShareEditController extends GetxController {
 
   ShareService get _shareService => Get.find<ShareController>().shareService;
 
-  Future<void> existingShare(String existingShareId) async {
+  /// Loads the share into the form; false (with a message) when it does not
+  /// exist or cannot be loaded - the caller then opens no dialog.
+  Future<bool> existingShare(String existingShareId) async {
     shareId.text = existingShareId;
 
-    final share = await _shareService.get(existingShareId);
+    final ShareData? share;
+    try {
+      share = await _shareService.get(existingShareId);
+    } catch (e) {
+      Get.snackbar('Could not load the share', e.toString(),
+          backgroundColor: Colors.amber[800], isDismissible: true);
+      return false;
+    }
     if (share == null) {
-      Get.back();
       Get.snackbar('Share not found',
           'The share $existingShareId no longer exists',
           backgroundColor: Colors.amber[800], isDismissible: true);
-      return;
+      return false;
     }
     items.value = List.of(share.items);
     title.text = share.title;
     description.text = share.description;
     readOnly.value = share.readOnly;
     recursive.value = canEditSubfolders ? items.first.recursive : false;
+    return true;
   }
 
   Future<void> submit() async {

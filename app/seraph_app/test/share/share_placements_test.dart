@@ -246,6 +246,22 @@ void main() {
     });
   });
 
+  group('share mode', () {
+    testWidgets('the selection bar offers no Share for a folder',
+        (tester) async {
+      shareController.shareMode.value = true;
+      Get.put(SelectionController());
+      final docs = File(path: 'space-a/docs/Docs', name: 'Docs', isDir: true);
+      Get.find<FileBrowserController>().files.value = [docs];
+      Get.find<SelectionController>().add(docs.path!);
+      await tester.pumpWidget(const GetMaterialApp(home: FileBrowserView()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 Selected'), findsOneWidget);
+      expect(find.byTooltip('Share'), findsNothing);
+    });
+  });
+
   group('TrackMenuButton', () {
     Future<void> pumpMenu(WidgetTester tester, TrackChild track) async {
       await tester.pumpWidget(MaterialApp(
@@ -298,11 +314,50 @@ void main() {
 
       expectSheetTiles(tester);
       final target = openedSheets.single.single;
-      expect(target.name, 'Song');
+      // Named by the file (extension included), not the title.
+      expect(target.name, 'song.mp3');
       expect(target.serverPath, 'space-a/music/song.mp3');
       expect(target.isDir, isFalse);
       expect(target.mimeType, 'audio/mpeg');
       expect(target.size, 4567);
+    });
+  });
+
+  group('TrackMenuButton names and labels', () {
+    test('a title with a slash does not name the file', () {
+      final target = shareTargetForTrack(const TrackChild(
+          id: 't1', title: 'AC/DC', path: 'space-a/music/acdc.mp3'));
+      expect(target.name, 'acdc.mp3');
+    });
+
+    test('without a path the title is the fallback', () {
+      final target =
+          shareTargetForTrack(const TrackChild(id: 't1', title: 'Song'));
+      expect(target.name, 'Song');
+      expect(target.serverPath, isNull);
+    });
+
+    testWidgets('an already shared Track reads "Show share link"',
+        (tester) async {
+      shareController.sharedPaths['/space-a/music/song.mp3'] = 'share7';
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: TrackMenuButton(
+            track: const TrackChild(
+                id: 't1', title: 'Song', path: 'space-a/music/song.mp3'),
+            client: _RecordingClient(),
+            showPlayNext: false,
+            showGoToAlbum: false,
+            showGoToFolder: false,
+          ),
+        ),
+      ));
+      await tester.tap(find.byTooltip('More actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Share'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Show share link'), findsOneWidget);
     });
   });
 

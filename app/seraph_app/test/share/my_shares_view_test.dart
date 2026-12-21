@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart' as dio;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +54,12 @@ class _FakeShareService extends ShareService {
   }
 }
 
+/// Records the shares the screen asked the controller to forget.
+class _RecordingShareController extends FakeShareController {
+  @override
+  void forgetShare(String shareId) => forgottenShares.add(shareId);
+}
+
 ShareData kVacation() => ShareData(
       shareId: 's1',
       title: 'Vacation photos',
@@ -88,6 +97,7 @@ late _FakeShareService _shareService;
 late List<MethodCall> platformCalls;
 late List<String> openedShares;
 late List<String> editedShares;
+late List<String> forgottenShares;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -101,6 +111,7 @@ void main() {
     platformCalls = [];
     openedShares = [];
     editedShares = [];
+    forgottenShares = [];
     binding.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {
       platformCalls.add(call);
@@ -114,13 +125,18 @@ void main() {
     Get.reset();
   });
 
-  Future<void> pumpView(WidgetTester tester) async {
-    Get.put<ShareController>(FakeShareController());
+  Future<void> pumpView(
+    WidgetTester tester, {
+    Future<bool> Function(ShareData share)? checkReachable,
+    Future<void> Function(String shareId)? editShare,
+  }) async {
+    Get.put<ShareController>(_RecordingShareController());
     await tester.pumpWidget(GetMaterialApp(
       home: MySharesView(
         shareService: _shareService,
+        checkReachable: checkReachable,
         openShare: (shareId) async => openedShares.add(shareId),
-        editShare: editedShares.add,
+        editShare: editShare ?? (shareId) async => editedShares.add(shareId),
       ),
     ));
     await tester.pumpAndSettle();
@@ -212,6 +228,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(_shareService.revokes, ['s1']);
+      // The file browser's share state forgets it too.
+      expect(forgottenShares, ['s1']);
       // The row is gone; the other share stays.
       expect(find.text('Vacation photos'), findsNothing);
       expect(find.text('Docs'), findsOneWidget);
@@ -241,6 +259,47 @@ void main() {
       expect(find.text('Unreachable'), findsOneWidget);
       // The reachable row has no chip.
       expect(find.byType(Chip), findsOneWidget);
+    });
+
+    testWidgets('a transient failure shows no chip; a 404 or 403 does',
+        (tester) async {
+      _shareService.shares = [kVacation(), kDocs()];
+      dio.DioException status(int code) => dio.DioException(
+            requestOptions: dio.RequestOptions(),
+            response: dio.Response(
+                requestOptions: dio.RequestOptions(), statusCode: code),
+          );
+      await pumpView(tester,
+          checkReachable: (share) async => throw switch (share.shareId) {
+                's1' => status(503),
+                _ => status(404),
+              });
+      // s2 is gone, s1 only had a server hiccup.
+      expect(find.text('Unreachable'), findsOneWidget);
+      expect(find.byType(Chip), findsOneWidget);
+    });
+
+    testWidgets('Refresh rechecks and drops a stale in-flight result',
+        (tester) async {
+      _shareService.shares = [kVacation()];
+      final first = Completer<bool>();
+      var calls = 0;
+      await pumpView(tester, checkReachable: (share) {
+        calls++;
+        return calls == 1 ? first.future : Future.value(false);
+      });
+      expect(calls, 1);
+
+      // Pull to refresh: the row is checked again despite the pending check.
+      await tester.fling(find.byType(ListView), const Offset(0, 400), 1000);
+      await tester.pumpAndSettle();
+      expect(calls, 2);
+      expect(find.text('Unreachable'), findsOneWidget);
+
+      // The check from before the reload answers late: it changes nothing.
+      first.complete(true);
+      await tester.pumpAndSettle();
+      expect(find.text('Unreachable'), findsOneWidget);
     });
   });
 
@@ -303,6 +362,29 @@ void main() {
       expect(editedShares, ['s1']);
     });
 
+    testWidgets('the list reloads after the edit dialog closes',
+        (tester) async {
+      _shareService.shares = [kVacation()];
+      await pumpView(tester, editShare: (shareId) async {
+        _shareService.shares = [
+          ShareData(
+              shareId: 's1',
+              title: 'Renamed',
+              readOnly: false,
+              createdAt: DateTime.utc(2026, 12, 20, 10),
+              items: kVacation().items),
+        ];
+      });
+
+      await tester.tap(find.byIcon(Icons.more_vert).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Renamed'), findsOneWidget);
+      expect(find.text('Vacation photos'), findsNothing);
+    });
+
     testWidgets('a failed revoke keeps the row and tells the user',
         (tester) async {
       _shareService.shares = [kVacation(), kDocs()];
@@ -325,12 +407,12 @@ void main() {
     testWidgets('a failed Open tells the user', (tester) async {
       _shareService.shares = [kVacation()];
       Get.reset();
-      Get.put<ShareController>(FakeShareController());
+      Get.put<ShareController>(_RecordingShareController());
       await tester.pumpWidget(GetMaterialApp(
         home: MySharesView(
           shareService: _shareService,
           openShare: (shareId) async => throw Exception('no browser'),
-          editShare: editedShares.add,
+          editShare: (shareId) async => editedShares.add(shareId),
         ),
       ));
       await tester.pumpAndSettle();

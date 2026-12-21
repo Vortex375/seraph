@@ -175,7 +175,7 @@ class MainActivity : AudioServiceActivity() {
             ?: throw IllegalArgumentException("openWith needs a mimeType")
         val size = (call.argument<Any>("size") as? Number)?.toLong() ?: 0L
         val id = RelayRegistry.register(url, name, mimeType, size)
-        val uri = Uri.parse("content://${packageName}.${RelayProvider.AUTHORITY_SUFFIX}/$id/${Uri.encode(name)}")
+        val uri = Uri.parse("content://${RelayProvider.authority(packageName)}/$id/${Uri.encode(name)}")
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, mimeType)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

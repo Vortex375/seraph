@@ -490,7 +490,7 @@ Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root. See `docs
   native side `MainActivity.kt` plus `RelayProvider.kt`. Dart→native methods:
   `openWith`, `openDeviceCopy`, `send`, `sendText`; native→Dart `authHeaders`
   is the relay's credential callback. `RelayProvider` is a ContentProvider
-  (authority `<packageName>.relay`) that streams a downloaded file to a
+  (authority `<packageName>.relay`) that streams a file from the server to a
   third-party app as `content://…relay/<id>/<name>` and fetches auth headers
   from Dart per read - the OIDC token never leaves the Dart process. Anything
   touching this channel or the relay changes `android/`, so gate it with

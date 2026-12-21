@@ -20,8 +20,10 @@ package download
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -95,6 +97,10 @@ func (h *downloadHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publ
 
 			fileInfo, err := fileSystem.Stat(ctx.Request.Context(), requestPath)
 			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					ctx.AbortWithStatus(http.StatusNotFound)
+					return
+				}
 				ctx.AbortWithError(http.StatusInternalServerError, err)
 				return
 			}

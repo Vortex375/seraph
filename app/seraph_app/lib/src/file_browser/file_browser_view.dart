@@ -44,19 +44,10 @@ class FileBrowserView extends StatelessWidget {
   /// the sheet - sharing does not consume it.
   void _shareSelection(BuildContext context,
       FileBrowserController controller, SelectionController selectionController) {
-    final ShareController shareController = Get.find();
     final targets = _selectedFiles(controller, selectionController)
         .map(shareTargetForFile)
         .toList();
-    showShareSheet(
-      context,
-      targets,
-      shareMode: shareController.shareMode.value,
-      existingShareId:
-          targets.length == 1 && targets.single.serverPath != null
-              ? shareController.getShareFor(targets.single.serverPath!)
-              : null,
-    );
+    showShareSheet(context, targets);
   }
 
   List<BreadCrumbItem> _breadCrumbItems(String path) {    final ShareController shareController = Get.find();
@@ -159,12 +150,13 @@ class FileBrowserView extends StatelessWidget {
                             playNext: false)
                         : null,
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.share),
-                    tooltip: 'Share',
-                    onPressed: () => _shareSelection(context, controller,
-                        selectionController),
-                  ),
+                  if (canShare(selected.map(shareTargetForFile).toList()))
+                    IconButton(
+                      icon: const Icon(Icons.share),
+                      tooltip: 'Share',
+                      onPressed: () => _shareSelection(context, controller,
+                          selectionController),
+                    ),
                 ]);
               }),
             ],
@@ -233,7 +225,10 @@ class FileBrowserView extends StatelessWidget {
         
         body: Obx(() => controller.isMissing.value
             // FR-009: the linked folder is gone - a message, not an error.
-            ? const Center(child: Text(kNoLongerAvailable))
+            ? Center(
+                child: Text(shareController.shareMode.value
+                    ? kNothingHere
+                    : kNoLongerAvailable))
             : settings.fileBrowserViewMode.value == 'grid'
           ? GestureDetector(
             behavior: HitTestBehavior.translucent,

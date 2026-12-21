@@ -284,6 +284,31 @@ void main() {
       expect(find.text('No longer available'), findsOneWidget);
     });
 
+    testWidgets('a missing folder in share mode shows the share wording',
+        (tester) async {
+      Get.find<ShareController>().shareMode.value = true;
+      fileService.readDirError = _notFound();
+
+      await tester.pumpWidget(GetMaterialApp(
+        initialRoute:
+            '${FileBrowserView.routeName}?path=${Uri.encodeQueryComponent('/space-a/gone')}',
+        getPages: [
+          GetPage(
+            name: FileBrowserView.routeName,
+            page: () {
+              Get.find<FileBrowserController>()
+                  .setPathFromRoute(Get.parameters['path']);
+              return const FileBrowserView();
+            },
+          ),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text(kNothingHere), findsOneWidget);
+      expect(find.text(kNoLongerAvailable), findsNothing);
+    });
+
     testWidgets('a special-character folder path lists that folder',
         (tester) async {
       const folder = '/space-a/docs/special #1 100% «été» 日本語';

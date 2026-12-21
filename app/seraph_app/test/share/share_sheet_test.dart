@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +14,7 @@ import 'package:seraph_app/src/share/send_files.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_service.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
+import 'package:webdav_client/webdav_client.dart' show File;
 
 import '../gallery/gallery_test_support.dart';
 
@@ -51,6 +54,59 @@ class _FakeShareService extends ShareService {
   Future<void> create(Map<String, dynamic> body) async {
     creates.add(body);
   }
+}
+
+/// A [FileService] whose [stat] answers [statResult] (null = unknown).
+class _StatFileService extends FileService {
+  _StatFileService()
+      : super(FakeSettingsController('https://seraph.test'),
+            FakeLoginController(), FakeShareController());
+
+  File? statResult;
+  final statCalls = <String>[];
+
+  @override
+  Future<File?> stat(String path) async {
+    statCalls.add(path);
+    return statResult;
+  }
+}
+
+/// A [SendFiles] whose send waits for the test: [started] holds the
+/// callbacks it got, [result] completes it (or fails it).
+class _BlockedSendFiles extends SendFiles {
+  final result = Completer<void>();
+  void Function(int, int)? onProgress;
+  CancelToken? cancelToken;
+
+  @override
+  Future<List<ShareSendFile>?> send(
+    List<ShareTarget> targets, {
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    this.onProgress = onProgress;
+    this.cancelToken = cancelToken;
+    await result.future;
+    return null;
+  }
+
+  @override
+  Future<void> cleanupOldSendSessions() async {}
+}
+
+/// A [SendFiles] that refuses for lack of space.
+class _FullDiskSendFiles extends SendFiles {
+  @override
+  Future<List<ShareSendFile>?> send(
+    List<ShareTarget> targets, {
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async =>
+      throw NotEnoughSpaceException(total: 5 * 1024 * 1024, free: 1024 * 1024);
+
+  @override
+  Future<void> cleanupOldSendSessions() async {}
 }
 
 /// A [SendFiles] that records what the sheet hands over instead of
@@ -211,7 +267,7 @@ void main() {
       final singleShareLink =
           single.firstWhere((a) => a.kind == ShareSheetActionKind.shareLink);
       expect(singleShareLink.enabled, isFalse);
-      expect(singleShareLink.disabledReason, '1 items are not in Seraph yet');
+      expect(singleShareLink.disabledReason, '1 item is not in Seraph yet');
     });
 
     test('Open with only for exactly one non-folder target (FR-007)', () {
@@ -325,6 +381,10 @@ void main() {
         TargetPlatform platform = TargetPlatform.android}) async {
       // The sheet derives Send from the platform at build time; reset the
       // override once the sheet is built, before the invariants check.
+      Get.testMode = true;
+      Get.reset();
+      Get.put<ShareController>(FakeShareController()..shareMode.value = shareMode);
+      addTearDown(Get.reset);
       debugDefaultTargetPlatformOverride = platform;
       try {
         await tester.pumpWidget(MaterialApp(
@@ -332,7 +392,7 @@ void main() {
             body: Builder(
               builder: (context) => ElevatedButton(
                 onPressed: () =>
-                    showShareSheet(context, targets, shareMode: shareMode),
+                    showShareSheet(context, targets),
                 child: const Text('open sheet'),
               ),
             ),
@@ -489,7 +549,7 @@ void main() {
       expect(shareService.creates, isEmpty);
       expect(
           find.text(
-              '1 of 3 items are not in Seraph yet. Share the other 2?'),
+              '1 of 3 items is not in Seraph yet. Share the other 2?'),
           findsOneWidget);
 
       // Cancelling creates nothing.
@@ -498,6 +558,8 @@ void main() {
       expect(shareService.creates, isEmpty);
 
       // Choosing to share confirms and creates the share of the other two.
+      await tester.tap(find.text('open sheet'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Create share link'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Share'));
@@ -540,6 +602,8 @@ void main() {
       expect(sendFiles.sends, isEmpty);
 
       // Confirming sends the files, the folder dropped.
+      await tester.tap(find.text('open sheet'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Send file'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Send files'));
@@ -598,16 +662,12 @@ void main() {
     testWidgets('after creating, the item reads as shared and the reopened '
         'sheet tile reads "Show share link" (FR-001 labels)', (tester) async {
       // The page opens the sheet the way the file browser placements do:
-      // existingShareId comes from the ShareController at open time.
+      // The existing share comes from the ShareController at open time.
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: Builder(
             builder: (context) => ElevatedButton(
-              onPressed: () => showShareSheet(
-                context,
-                [serverTarget('a.jpg')],
-                existingShareId: shareController.getShareFor('space/a.jpg'),
-              ),
+              onPressed: () => showShareSheet(context, [serverTarget('a.jpg')]),
               child: const Text('open sheet'),
             ),
           ),
@@ -628,9 +688,7 @@ void main() {
       // The controller now knows the item is shared.
       expect(shareController.getShareFor('space/a.jpg'), createdId);
 
-      // Dismiss the result dialog, then the sheet, and reopen.
-      await tester.tapAt(const Offset(10, 10));
-      await tester.pumpAndSettle();
+      // Dismiss the result dialog (the sheet closed with the tap), reopen.
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
 
@@ -856,8 +914,179 @@ void main() {
       await tester.tap(find.text('Open with…'));
       await tester.pumpAndSettle();
 
+      // The sheet closed with the tap, so the SnackBar is not hidden behind it.
+      expect(find.text('Open with…'), findsNothing);
       expect(find.text('No app on this device can open this file type'),
           findsOneWidget);
+      expect(find.text('No app on this device can open this file type')
+          .hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('any other failure says the file could not be opened',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => showShareSheet(
+                context,
+                [serverTarget('a.jpg')],
+                openWith: ShareOpenWith(
+                  openOnWeb: (target) async => true,
+                  openOnAndroid: (target) async => throw StateError('boom'),
+                ),
+              ),
+              child: const Text('open sheet'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open sheet'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open with…'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('The file could not be opened').hitTestable(),
+          findsOneWidget);
+    });
+
+    group('unknown size', () {
+      late _StatFileService fileService;
+
+      setUp(() {
+        fileService = _StatFileService();
+        Get.delete<FileService>(force: true);
+        Get.put<FileService>(fileService);
+      });
+
+      test('is resolved with a stat before the relay is called', () async {
+        fileService.statResult = File(name: 'a.pdf', size: 777);
+
+        await ShareOpenWith.fromServices().openOnAndroid(const ShareTarget(
+            name: 'a.pdf', serverPath: 'space-a/a.pdf', mimeType: 'application/pdf'));
+
+        expect(fileService.statCalls, ['space-a/a.pdf']);
+        expect(nativeCalls.single.arguments['size'], 777);
+      });
+
+      test('still unknown throws instead of opening an empty file', () async {
+        await expectLater(
+            ShareOpenWith.fromServices().openOnAndroid(const ShareTarget(
+                name: 'a.pdf', serverPath: 'space-a/a.pdf')),
+            throwsStateError);
+        expect(nativeCalls, isEmpty);
+      });
+    });
+  });
+
+  group('no actions, no sheet', () {
+    setUp(() {
+      Get.testMode = true;
+      Get.reset();
+      Get.put<ShareController>(FakeShareController()..shareMode.value = true);
+    });
+
+    tearDown(Get.reset);
+
+    test('a folder in share mode cannot be shared', () {
+      expect(canShare([serverTarget('Docs', isDir: true)]), isFalse);
+      expect(canShare([serverTarget('a.jpg')]), isTrue);
+    });
+
+    testWidgets('showShareSheet opens nothing for it', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () =>
+                  showShareSheet(context, [serverTarget('Docs', isDir: true)]),
+              child: const Text('open sheet'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open sheet'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ListTile), findsNothing);
+    });
+  });
+
+  group('Send progress dialog', () {
+    setUp(() {
+      Get.testMode = true;
+      Get.reset();
+      Get.put<ShareController>(FakeShareController());
+    });
+
+    tearDown(Get.reset);
+
+    Future<void> startSend(WidgetTester tester, SendFiles sendFiles) async {
+      final target = ShareTarget(
+          name: 'a.jpg',
+          serverPath: 'space/a.jpg',
+          mimeType: 'image/jpeg',
+          size: 3 * 1024 * 1024);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () =>
+                  showShareSheet(context, [target], sendFiles: sendFiles),
+              child: const Text('open sheet'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open sheet'));
+      await tester.pumpAndSettle();
+      debugDefaultTargetPlatformOverride = null;
+      await tester.tap(find.text('Send file'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    testWidgets('Back cancels the send and keeps the page underneath',
+        (tester) async {
+      final sendFiles = _BlockedSendFiles();
+      await startSend(tester, sendFiles);
+      expect(find.text('Preparing 1 file (3.0 MB)…'), findsOneWidget);
+
+      sendFiles.onProgress!(1024 * 1024, 3 * 1024 * 1024);
+      await tester.pump();
+      expect(find.text('1.0 MB'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+
+      // Back acted as Cancel: the token is cancelled, the dialog stays until
+      // the send ends.
+      expect(sendFiles.cancelToken!.isCancelled, isTrue);
+      expect(find.text('Preparing 1 file (3.0 MB)…'), findsOneWidget);
+
+      sendFiles.result.completeError(DioException(
+          requestOptions: RequestOptions(path: '/'),
+          type: DioExceptionType.cancel));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Preparing 1 file (3.0 MB)…'), findsNothing);
+      expect(find.text('open sheet'), findsOneWidget);
+      expect(find.text('Send cancelled').hitTestable(), findsOneWidget);
+
+      // A late progress tick after the dialog is gone is harmless.
+      sendFiles.onProgress!(2 * 1024 * 1024, 3 * 1024 * 1024);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('not enough space is reported in MB', (tester) async {
+      await startSend(tester, _FullDiskSendFiles());
+      await tester.pumpAndSettle();
+
+      expect(find.text('Not enough free space: 5.0 MB needed, 1.0 MB free')
+          .hitTestable(), findsOneWidget);
+      expect(find.text('open sheet'), findsOneWidget);
     });
   });
 }

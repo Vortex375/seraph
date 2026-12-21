@@ -323,6 +323,36 @@ void main() {
     });
   });
 
+  group('file names that could escape the session', () {
+    test('a name with separators stays one file inside the session', () async {
+      _stub.answer = (String url) => okResponse(Uint8List.fromList([1]));
+
+      final sent = await sendFiles.send([
+        ShareTarget(
+            name: 'AC/DC..\\x.mp3',
+            serverPath: 'space/acdc.mp3',
+            mimeType: 'audio/mpeg',
+            size: 1),
+        ShareTarget(
+            name: '..', serverPath: 'space/dots', mimeType: 'audio/mpeg', size: 1),
+      ]);
+
+      final sendDir = '${cacheDir.path}${Platform.pathSeparator}send';
+      for (final entry in sent!) {
+        expect(File(entry.path!).existsSync(), isTrue);
+        expect(File(entry.path!).parent.parent.path, sendDir);
+      }
+      expect(sent[0].path!.endsWith('AC_DC.._x.mp3'), isTrue);
+    });
+  });
+
+  group('getFileUrl', () {
+    test('encodes # ? % and spaces in each path segment', () {
+      expect(_stub.getFileUrl('space/a #1/what? 100%.txt'),
+          'https://seraph.test/dav/p/space/a%20%231/what%3F%20100%25.txt');
+    });
+  });
+
   group('cleanupOldSendSessions (FR-013, SC-007)', () {
     test('deletes sessions older than 1 h and keeps younger ones', () async {
       final sendDir = Directory('${cacheDir.path}${Platform.pathSeparator}send')

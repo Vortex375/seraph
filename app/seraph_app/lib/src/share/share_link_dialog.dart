@@ -49,6 +49,10 @@ class ShareLinkResultDialog extends StatefulWidget {
 class _ShareLinkResultDialogState extends State<ShareLinkResultDialog> {
   bool _copied = false;
 
+  /// The last failed action, shown inline: a SnackBar would sit behind the
+  /// dialog's barrier.
+  String? _error;
+
   String get _link => widget.shareService.linkFor(widget.shareId);
 
   AndroidShareBridge get _bridgeInstance =>
@@ -62,11 +66,21 @@ class _ShareLinkResultDialogState extends State<ShareLinkResultDialog> {
     setState(() => _copied = true);
   }
 
-  Future<void> _sendLink() async {
-    await _bridgeInstance.sendText(_link);
+  void _fail(String message) {
+    if (mounted) {
+      setState(() => _error = message);
+    }
   }
 
-  void _edit() {
+  Future<void> _sendLink() async {
+    try {
+      await _bridgeInstance.sendText(_link);
+    } catch (err) {
+      _fail('Could not send the link: $err');
+    }
+  }
+
+  Future<void> _edit() async {
     final onEdit = widget.onEdit;
     if (onEdit != null) {
       onEdit(widget.shareId);
@@ -75,7 +89,11 @@ class _ShareLinkResultDialogState extends State<ShareLinkResultDialog> {
     // The existing edit options (title, description, allow editing,
     // subfolders) live in ShareDialog (FR-015, US3-AS3): open it for this
     // share, the share ID field read-only.
-    Get.find<ShareController>().editShare(widget.shareId);
+    try {
+      await Get.find<ShareController>().editShare(widget.shareId);
+    } catch (err) {
+      _fail('Could not edit the share: $err');
+    }
   }
 
   Future<void> _unshare() async {
@@ -100,7 +118,15 @@ class _ShareLinkResultDialogState extends State<ShareLinkResultDialog> {
     if (confirmed != true) {
       return;
     }
-    await widget.shareService.revoke(widget.shareId);
+    try {
+      await widget.shareService.revoke(widget.shareId);
+    } catch (err) {
+      _fail('Could not revoke the share: $err');
+      return;
+    }
+    if (Get.isRegistered<ShareController>()) {
+      Get.find<ShareController>().forgetShare(widget.shareId);
+    }
     if (!mounted) {
       return;
     }
@@ -111,7 +137,19 @@ class _ShareLinkResultDialogState extends State<ShareLinkResultDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(widget.title),
-      content: SelectableText(_link),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SelectableText(_link),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(_error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ),
+        ],
+      ),
       actions: [
         if (widget.showSendLink)
           TextButton(

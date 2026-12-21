@@ -3,7 +3,6 @@ import 'dart:developer' as developer;
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show PlatformException;
 import 'package:get/get.dart';
 import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/gallery/gallery_item_display.dart';
@@ -129,13 +128,19 @@ class ShareOpenWith {
           return false;
         }
         final fileService = Get.find<FileService>();
+        // The relay needs the size: a receiving app sees an empty file
+        // otherwise. Resolve an unknown one with a stat.
+        final size = target.size ?? (await fileService.stat(serverPath))?.size;
+        if (size == null) {
+          throw StateError('The size of $serverPath is unknown');
+        }
         // The URL carries `/dav/s` in share mode through FileService's
         // path prefix (T030), so the relay reads the shared copy.
         return await shareBridge().openWith(
             fileService.getFileUrl(serverPath),
             target.name,
             target.mimeType ?? kUnknownMimeType,
-            target.size ?? 0);
+            size);
       },
     );
   }
@@ -199,7 +204,9 @@ List<ShareSheetAction> shareSheetActions({
       actions.add(ShareSheetAction(
         kind: ShareSheetActionKind.shareLink,
         label: 'Create share link',
-        disabledReason: '$notInSeraph items are not in Seraph yet',
+        disabledReason: notInSeraph == 1
+            ? '1 item is not in Seraph yet'
+            : '$notInSeraph items are not in Seraph yet',
       ));
     } else {
       actions.add(ShareSheetAction(
@@ -272,21 +279,25 @@ class ShareSheet extends StatelessWidget {
                   ? null
                   : Text(action.disabledReason!),
               enabled: action.enabled,
-              onTap: action.enabled ? () => _handle(action.kind, context) : null,
+              onTap: action.enabled
+                  ? () => Navigator.of(context).pop(action.kind)
+                  : null,
             ),
         ],
       ),
     );
   }
 
-  void _handle(ShareSheetActionKind kind, BuildContext context) {
+  /// Runs the chosen action after the sheet closed. [context] must outlive
+  /// the sheet: [showShareSheet] passes the navigator's.
+  Future<void> run(ShareSheetActionKind kind, BuildContext context) async {
     switch (kind) {
       case ShareSheetActionKind.send:
-        _send(context);
+        await _send(context);
       case ShareSheetActionKind.shareLink:
-        _shareLink(context);
+        await _shareLink(context);
       case ShareSheetActionKind.openWith:
-        _openWith(context);
+        await _openWith(context);
     }
   }
 
@@ -331,9 +342,13 @@ class ShareSheet extends StatelessWidget {
     }
 
     final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
     final sendFiles = this.sendFiles ?? SendFiles();
     // T040: cleanup before each Send (and at startup, initial_binding).
     await sendFiles.cleanupOldSendSessions();
+    if (!context.mounted) {
+      return;
+    }
 
     // FR-012: the selection is reduced to its files before the fetch.
     // The bar tracks the download: device copies (R4) are handed over by
@@ -343,93 +358,83 @@ class ShareSheet extends StatelessWidget {
         .map((t) => t.size)
         .whereType<int>()
         .fold<int>(0, (sum, size) => sum + size);
-    final totalMb = (totalBytes / (1024 * 1024)).toStringAsFixed(1);
     final total = files.length == 1 ? '1 file' : '${files.length} files';
 
     // The progress dialog (contracts/share-ui.md): "Preparing N files
-    // (X MB)…" + Cancel, then the byte progress bar while fetching. The
-    // dialog reads its numbers from [progress], a mutable holder the
-    // progress callback updates; every update rebuilds the dialog through
-    // its captured StatefulBuilder state.
+    // (X MB)…" + Cancel, then the byte progress bar while fetching. Back
+    // acts as Cancel. The dialog route is kept so that closing it can never
+    // pop anything else; late progress ticks only touch the notifier.
     final cancelToken = CancelToken();
-    final progress = _SendProgress(totalBytes: totalBytes);
-    if (context.mounted) {
-      showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) => StatefulBuilder(
-          builder: (dialogContext, setDialogState) {
-            // Wire the holder's notifier to this dialog's rebuild trigger
-            // before the first frame; the progress callback below fires
-            // through it.
-            progress.onChanged = () => setDialogState(() {});
-            return AlertDialog(
-              title: Text('Preparing $total'
-                  '${totalBytes == 0 ? '' : ' ($totalMb MB)'}…'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  LinearProgressIndicator(value: progress.value),
-                  const SizedBox(height: 16),
-                  Text(_formatBytes(progress.received)),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => cancelToken.cancel('cancelled by user'),
-                  child: const Text('Cancel'),
-                ),
+    final received = ValueNotifier<int>(0);
+    final dialog = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) {
+            cancelToken.cancel('cancelled by user');
+          }
+        },
+        child: AlertDialog(
+          title: Text('Preparing $total'
+              '${totalBytes == 0 ? '' : ' (${_mb(totalBytes)} MB)'}…'),
+          content: ValueListenableBuilder<int>(
+            valueListenable: received,
+            builder: (_, bytes, __) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(
+                    value: totalBytes == 0
+                        ? null
+                        : (bytes / totalBytes).clamp(0.0, 1.0)),
+                const SizedBox(height: 16),
+                Text('${_mb(bytes)} MB'),
               ],
-            );
-          },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => cancelToken.cancel('cancelled by user'),
+              child: const Text('Cancel'),
+            ),
+          ],
         ),
-      );
+      ),
+    );
+    navigator.push(dialog);
+    void closeProgress() {
+      if (dialog.isActive) {
+        navigator.removeRoute(dialog);
+      }
     }
 
     try {
-      final sent = await sendFiles.send(
+      await sendFiles.send(
         files,
         cancelToken: cancelToken,
-        onProgress: (bytes, _) => progress.update(bytes),
+        onProgress: (bytes, _) => received.value = bytes,
       );
-      if (context.mounted) {
-        Navigator.of(context).pop();
-      }
-      if (sent == null && context.mounted) {
-        // Nothing was sendable (all folders): nothing to report.
-        return;
-      }
+      closeProgress();
     } on NotEnoughSpaceException catch (err) {
-      if (context.mounted) {
-        Navigator.of(context).pop();
-        messenger
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(
-              content: Text(
-                  'Not enough free space: ${err.total} bytes needed, '
-                  '${err.free} free')));
-      }
-      return;
+      closeProgress();
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            content: Text('Not enough free space: ${_mb(err.total)} MB '
+                'needed, ${_mb(err.free)} MB free')));
     } catch (err) {
-      if (context.mounted) {
-        Navigator.of(context).pop();
-        final cancelled =
-            err is DioException && err.type == DioExceptionType.cancel;
-        messenger
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(
-              content: Text(cancelled
-                  ? 'Send cancelled'
-                  : 'Send failed: $err')));
-      }
-      return;
+      closeProgress();
+      final cancelled =
+          err is DioException && err.type == DioExceptionType.cancel;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            content: Text(cancelled ? 'Send cancelled' : 'Send failed: $err')));
     }
   }
 
-  /// The dialog's byte line: grouped thousands.
-  static String _formatBytes(int bytes) =>
-      '$bytes bytes'.replaceAllMapped(
-          RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
+  static String _mb(int bytes) => (bytes / (1024 * 1024)).toStringAsFixed(1);
 
   /// Share link (T033/T042, FR-014/FR-015/FR-016): one target uses the
   /// existing one-item share or creates a read-only share of the item's
@@ -454,7 +459,8 @@ class ShareSheet extends StatelessWidget {
             builder: (dialogContext) => AlertDialog(
               title: const Text('Share link'),
               content: Text(
-                  '${partition.excluded} of ${targets.length} items are '
+                  '${partition.excluded} of ${targets.length} items '
+                  '${partition.excluded == 1 ? 'is' : 'are'} '
                   'not in Seraph yet. Share the other '
                   '${partition.shareable.length}?'),
               actions: [
@@ -517,32 +523,32 @@ class ShareSheet extends StatelessWidget {
   Future<void> _openWith(BuildContext context) async {
     final target = targets.single;
     final opener = openWith ?? ShareOpenWith.fromServices();
-    final bool opened;
+    final String? failure;
     try {
-      opened = kIsWeb
+      final opened = kIsWeb
           ? await opener.openOnWeb(target)
           : await opener.openOnAndroid(target);
-    } on PlatformException catch (err, stack) {
-      // The contract's NOT_FOUND (device copy gone) and NO_ACTIVITY.
-      developer.log('Open with failed: ${err.code}: ${err.message}',
+      // A false answer: Android says no app handles the type, Web says the
+      // tab could not be opened (FR-003: a tap never fails silently).
+      failure = opened ? null : shareOpenFailedMessage(isWeb: kIsWeb);
+    } catch (err, stack) {
+      // E.g. the contract's NOT_FOUND (device copy gone) or an unknown size.
+      developer.log('Open with failed: $err',
           name: 'seraph.share', error: err, stackTrace: stack);
       if (context.mounted) {
-        _openFailedMessage(context);
+        _showOpenFailed(context, 'The file could not be opened');
       }
       return;
     }
-    if (!opened && context.mounted) {
-      // A false answer: Android says no app handles the type, Web says the
-      // tab could not be opened (FR-003: a tap never fails silently).
-      _openFailedMessage(context);
+    if (failure != null && context.mounted) {
+      _showOpenFailed(context, failure);
     }
   }
 
-  void _openFailedMessage(BuildContext context) {
+  void _showOpenFailed(BuildContext context, String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-          content: Text(shareOpenFailedMessage(isWeb: kIsWeb))));
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
@@ -572,68 +578,65 @@ final List<List<ShareTarget>> openedSheets = [];
 @visibleForTesting
 final List<String?> openedSheetDefaultTitles = [];
 
+/// The Share Sheet's actions for [targets] on this platform, in the current
+/// share mode (FR-024) and with FR-015's existing share of a single target.
+List<ShareSheetAction> _actionsFor(List<ShareTarget> targets) {
+  final shareController =
+      Get.isRegistered<ShareController>() ? Get.find<ShareController>() : null;
+  final serverPath = targets.length == 1 ? targets.single.serverPath : null;
+  return shareSheetActions(
+    targets: targets,
+    isWeb: kIsWeb,
+    android: !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+    shareMode: shareController?.shareMode.value ?? false,
+    existingShareId:
+        serverPath == null ? null : shareController?.getShareFor(serverPath),
+  );
+}
+
+/// Whether the Share Sheet has anything to offer for [targets]; Share
+/// buttons are hidden when it has not (a folder in share mode).
+bool canShare(List<ShareTarget> targets) => _actionsFor(targets).isNotEmpty;
+
 /// Opens the Share Sheet for [targets] (FR-001: one sheet, one layout, from
-/// every Share button). [shareMode] marks a sheet opened while viewing
-/// someone else's share, which offers no Share link (FR-024). [existingShareId]
-/// is set when the single target already has a share of exactly that item
-/// (FR-015). [sendFiles] is an injectable Send seam; null uses the
+/// every Share button); does nothing when there is no action to offer. The
+/// share mode and an existing share come from the registered
+/// [ShareController]. [sendFiles] is an injectable Send seam; null uses the
 /// registered services. [defaultTitle] overrides the multi-selection's
 /// default link title (FR-014; R12/T049: the album page passes the album
 /// name); the single-target path ignores it and keeps its item-name title
 /// and existing-share lookup.
+///
+/// The sheet closes with the chosen action, which then runs on the
+/// navigator's context: the calling widget may be a menu or list row that is
+/// gone by then, and a SnackBar must not hide behind the sheet.
 Future<void> showShareSheet(
   BuildContext context,
   List<ShareTarget> targets, {
-  bool shareMode = false,
-  String? existingShareId,
   ShareOpenWith? openWith,
   SendFiles? sendFiles,
   String? defaultTitle,
-}) {
+}) async {
+  final actions = _actionsFor(targets);
+  if (actions.isEmpty) {
+    return;
+  }
   if (recordOpenedSheets) {
     openedSheets.add(List.of(targets));
     openedSheetDefaultTitles.add(defaultTitle);
   }
-  final actions = shareSheetActions(
-    targets: targets,
-    isWeb: kIsWeb,
-    android: !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
-    shareMode: shareMode,
-    existingShareId: existingShareId,
-  );
-  return showModalBottomSheet<void>(
+  final navigator = Navigator.of(context);
+  final sheet = ShareSheet(
+      targets: targets,
+      actions: actions,
+      openWith: openWith,
+      sendFiles: sendFiles,
+      defaultTitle: defaultTitle);
+  final kind = await showModalBottomSheet<ShareSheetActionKind>(
     context: context,
-    builder: (_) => ShareSheet(
-        targets: targets,
-        actions: actions,
-        openWith: openWith,
-        sendFiles: sendFiles,
-        defaultTitle: defaultTitle),
+    builder: (_) => sheet,
   );
-}
-
-/// The Send progress dialog's mutable state: the bytes received so far and
-/// the total, with a notifier the dialog's StatefulBuilder captures. The
-/// progress callback updates the holder and calls the notifier; the dialog
-/// rebuilds on every tick (FR-011, US4-AS2).
-class _SendProgress {
-  _SendProgress({required this.totalBytes});
-
-  /// The bytes the selection needs; 0 when unknown (indeterminate bar).
-  final int totalBytes;
-
-  /// Bytes received so far.
-  int received = 0;
-
-  /// The dialog's rebuild trigger, wired once the dialog is open.
-  void Function()? onChanged;
-
-  /// The 0..1 bar value, or null when indeterminate.
-  double? get value =>
-      totalBytes == 0 ? null : (received / totalBytes).clamp(0.0, 1.0);
-
-  void update(int bytes) {
-    received = bytes;
-    onChanged?.call();
+  if (kind != null && navigator.mounted) {
+    await sheet.run(kind, navigator.context);
   }
 }

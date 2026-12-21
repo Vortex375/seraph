@@ -18,20 +18,30 @@
 package webdav
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
+	"encoding/xml"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/webdav"
 	"umbasa.net/seraph/file-provider/fileprovider"
 	"umbasa.net/seraph/logging"
 	"umbasa.net/seraph/shares/shares"
+	"umbasa.net/seraph/tracing"
 )
 
 // newShareResolveRig starts an embedded NATS with a stubbed
@@ -74,8 +84,33 @@ func newShareResolveRig(t *testing.T, respond func(req shares.ShareResolveReques
 		sweeper: newStagingSweeper(slog),
 	}
 
-	ctx := context.WithValue(context.Background(), shareResolveCacheKey{}, make(map[string]shares.ShareResolveResponse))
+	ctx := context.WithValue(context.Background(), shareResolveCacheKey{}, newShareRequestCache())
 	return fs, ctx
+}
+
+// startProvider serves a temp dir with the given files (a name ending in "/"
+// is a directory) as file provider "prov-1" on the rig's NATS and returns it.
+func startProvider(t *testing.T, dfs *delegatingFs, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		full := filepath.Join(dir, name)
+		if strings.HasSuffix(name, "/") {
+			require.NoError(t, os.MkdirAll(full, 0755))
+			continue
+		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0644))
+	}
+	srv, err := fileprovider.NewFileProviderServer(fileprovider.ServerParams{
+		Logger:  logging.New(logging.Params{}),
+		Tracing: tracing.NewNoopTracing(),
+		Nc:      dfs.server.nc,
+	}, "prov-1", webdav.Dir(dir), false)
+	require.NoError(t, err)
+	require.NoError(t, srv.Start())
+	t.Cleanup(func() { srv.Stop(true) })
+	return dir
 }
 
 // The review finding: the case "s" glue itself must be exercised. A share
@@ -101,11 +136,12 @@ func TestDelegatingFsShareRootServesVirtualDirectory(t *testing.T) {
 		}
 		return shares.ShareResolveResponse{
 			ProviderId: "prov-1",
-			Path:       "/space/" + req.Path,
+			Path:       "/" + req.Path,
 			ReadOnly:   true,
 		}
 	}
 	dfs, ctx := newShareResolveRig(t, respond)
+	startProvider(t, dfs, map[string]string{"IMG_1.jpg": "picture", "Docs/": ""})
 
 	// the glue serves the virtual root itself, not a provider file system
 	rootFs, rootPath, err := dfs.getFsAndPath(ctx, "Stat", "s/multi")
@@ -128,6 +164,7 @@ func TestDelegatingFsShareRootServesVirtualDirectory(t *testing.T) {
 	require.Len(t, infos, 2, "the unreachable entry is omitted")
 	assert.Equal(t, "IMG_1.jpg", infos[0].Name())
 	assert.False(t, infos[0].IsDir())
+	assert.Equal(t, int64(len("picture")), infos[0].Size())
 	assert.Equal(t, "Docs", infos[1].Name())
 	assert.True(t, infos[1].IsDir())
 
@@ -184,4 +221,122 @@ func TestDelegatingFsRootWithoutReachableEntries(t *testing.T) {
 
 	_, _, err = dfs.getFsAndPath(ctx, "Stat", "s/unknown")
 	assert.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+// shareWithFiles stubs a share "multi" whose entries are the given
+// name -> provider path pairs, in order; paths missing at the provider model
+// deleted targets. resolves counts the entry-level resolve requests.
+func shareWithFiles(t *testing.T, names []string, paths map[string]string, files map[string]string) (*delegatingFs, context.Context, *atomic.Int32) {
+	t.Helper()
+	var resolves atomic.Int32
+	respond := func(req shares.ShareResolveRequest) shares.ShareResolveResponse {
+		if req.Path == "" {
+			entries := make([]shares.ShareEntry, 0, len(names))
+			for _, n := range names {
+				entries = append(entries, shares.ShareEntry{Name: n})
+			}
+			return shares.ShareResolveResponse{ReadOnly: true, Entries: entries}
+		}
+		resolves.Add(1)
+		return shares.ShareResolveResponse{ProviderId: "prov-1", Path: paths[req.Path], ReadOnly: true}
+	}
+	dfs, ctx := newShareResolveRig(t, respond)
+	startProvider(t, dfs, files)
+	return dfs, ctx, &resolves
+}
+
+// A target deleted at the provider is omitted: PROPFIND lists the rest with
+// real sizes and ends cleanly, and zipping the share works.
+func TestShareRootWithDeletedItem(t *testing.T) {
+	names := []string{"a.txt", "gone.txt", "z.txt"}
+	paths := map[string]string{"a.txt": "/a.txt", "gone.txt": "/gone.txt", "z.txt": "/z.txt"}
+	dfs, ctx, _ := shareWithFiles(t, names, paths, map[string]string{"a.txt": "aaa", "z.txt": "zzzzz"})
+
+	h := &webdav.Handler{Prefix: "/dav", FileSystem: dfs, LockSystem: webdav.NewMemLS()}
+	req := httptest.NewRequest("PROPFIND", "/dav/s/multi", nil).WithContext(ctx)
+	req.Header.Set("Depth", "1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusMultiStatus, w.Code)
+	body := w.Body.String()
+	assert.NotContains(t, body, "Internal Server Error")
+	assert.NoError(t, xml.Unmarshal(w.Body.Bytes(), new(any)), "well-formed XML")
+	assert.Contains(t, body, "/dav/s/multi/a.txt")
+	assert.Contains(t, body, "/dav/s/multi/z.txt")
+	assert.NotContains(t, body, "gone.txt")
+	assert.Contains(t, body, "<D:getcontentlength>3</D:getcontentlength>")
+	assert.Contains(t, body, "<D:getcontentlength>5</D:getcontentlength>")
+
+	var zipped strings.Builder
+	zw := zip.NewWriter(&zipped)
+	require.NoError(t, zw.AddFS(AsFs(ctx, dfs, "s/multi")))
+	require.NoError(t, zw.Close())
+	zr, err := zip.NewReader(strings.NewReader(zipped.String()), int64(zipped.Len()))
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		require.NoError(t, err)
+		b, err := io.ReadAll(rc)
+		require.NoError(t, err)
+		rc.Close()
+		got[f.Name] = string(b)
+	}
+	assert.Equal(t, map[string]string{"a.txt": "aaa", "z.txt": "zzzzz"}, got)
+}
+
+// All targets gone: the root is not found, over WebDAV as 404.
+func TestShareRootAllItemsGone(t *testing.T) {
+	names := []string{"a.txt", "b.txt"}
+	paths := map[string]string{"a.txt": "/a.txt", "b.txt": "/b.txt"}
+	dfs, ctx, _ := shareWithFiles(t, names, paths, nil)
+
+	_, err := dfs.Stat(ctx, "s/multi")
+	assert.ErrorIs(t, err, fs.ErrNotExist)
+
+	h := &webdav.Handler{Prefix: "/dav", FileSystem: dfs, LockSystem: webdav.NewMemLS()}
+	req := httptest.NewRequest("PROPFIND", "/dav/s/multi", nil).WithContext(ctx)
+	req.Header.Set("Depth", "1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+// A de-duplicated entry keeps its entry name, with the file's real size.
+func TestShareRootKeepsEntryName(t *testing.T) {
+	names := []string{"a.txt", "a (2).txt"}
+	paths := map[string]string{"a.txt": "/one/a.txt", "a (2).txt": "/two/a.txt"}
+	dfs, ctx, _ := shareWithFiles(t, names, paths, map[string]string{"one/a.txt": "1", "two/a.txt": "22"})
+
+	file, err := dfs.OpenFile(ctx, "s/multi", os.O_RDONLY, 0)
+	require.NoError(t, err)
+	defer file.Close()
+	infos, err := file.Readdir(-1)
+	require.NoError(t, err)
+	require.Len(t, infos, 2)
+	assert.Equal(t, "a.txt", infos[0].Name())
+	assert.Equal(t, int64(1), infos[0].Size())
+	assert.Equal(t, "a (2).txt", infos[1].Name())
+	assert.Equal(t, int64(2), infos[1].Size())
+	assert.Equal(t, fs.FileMode(0444), infos[1].Mode())
+}
+
+// The root is built once per request: further accesses do not resolve or
+// stat the entries again.
+func TestShareRootBuiltOncePerRequest(t *testing.T) {
+	names := []string{"a.txt", "z.txt"}
+	paths := map[string]string{"a.txt": "/a.txt", "z.txt": "/z.txt"}
+	dfs, ctx, resolves := shareWithFiles(t, names, paths, map[string]string{"a.txt": "a", "z.txt": "z"})
+
+	_, err := dfs.Stat(ctx, "s/multi")
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), resolves.Load())
+
+	file, err := dfs.OpenFile(ctx, "s/multi", os.O_RDONLY, 0)
+	require.NoError(t, err)
+	file.Close()
+	_, err = dfs.Stat(ctx, "s/multi")
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), resolves.Load(), "no per-entry resolve on later root accesses")
 }

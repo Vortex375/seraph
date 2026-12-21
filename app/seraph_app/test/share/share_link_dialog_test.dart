@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/share/android_share_bridge.dart';
+import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_dialog.dart';
 import 'package:seraph_app/src/share/share_edit_controller.dart';
 import 'package:seraph_app/src/share/share_link_dialog.dart';
@@ -10,6 +11,7 @@ import 'package:seraph_app/src/share/share_service.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
 
 import '../gallery/gallery_test_support.dart';
+import '../music/fake_share_controller.dart' as music;
 
 /// A [ShareService] whose every seam is the test's: [existingShareFor],
 /// [create], [update] and [revoke] record their arguments and answer from
@@ -28,6 +30,19 @@ class _FakeShareService extends ShareService {
   /// What [create] throws, when the test wants a failed creation.
   Object? createError;
 
+  /// What [revoke] throws; what [get] answers (null = no such share) or throws.
+  Object? revokeError;
+  ShareData? stored;
+  Object? getError;
+
+  @override
+  Future<ShareData?> get(String shareId) async {
+    if (getError != null) {
+      throw getError!;
+    }
+    return stored;
+  }
+
   @override
   Future<ShareData?> existingShareFor(String serverPath) async => existing;
 
@@ -44,7 +59,38 @@ class _FakeShareService extends ShareService {
       updates.add((shareId, body));
 
   @override
-  Future<void> revoke(String shareId) async => revokes.add(shareId);
+  Future<void> revoke(String shareId) async {
+    if (revokeError != null) {
+      throw revokeError!;
+    }
+    revokes.add(shareId);
+  }
+}
+
+/// A controller that records forgotten shares and can fail Edit.
+class _TestShareController extends music.FakeShareController {
+  final forgotten = <String>[];
+  Object? editError;
+
+  @override
+  void forgetShare(String shareId) => forgotten.add(shareId);
+
+  @override
+  Future<void> editShare(String shareId) async {
+    if (editError != null) {
+      throw editError!;
+    }
+  }
+}
+
+/// The real [ShareController.editShare] over a fake service.
+class _RealEditShareController extends ShareController {
+  _RealEditShareController(this._service);
+
+  final ShareService _service;
+
+  @override
+  ShareService get shareService => _service;
 }
 
 /// A bridge that records Send link texts instead of opening a chooser.
@@ -56,9 +102,15 @@ class _RecordingBridge extends AndroidShareBridge {
             channel: const MethodChannel('seraph/share-test'));
 
   final texts = <String>[];
+  Object? sendError;
 
   @override
-  Future<void> sendText(String text) async => texts.add(text);
+  Future<void> sendText(String text) async {
+    if (sendError != null) {
+      throw sendError!;
+    }
+    texts.add(text);
+  }
 }
 
 /// One item the sheet's Share link tile was pressed on.
@@ -440,6 +492,126 @@ void main() {
       // The result dialog is gone with the confirmation flow.
       expect(find.text('https://seraph.test/app/#/share?path=abc123'),
           findsNothing);
+    });
+
+    testWidgets('a successful Unshare forgets the share in the controller',
+        (tester) async {
+      final controller = _TestShareController();
+      Get.put<ShareController>(controller);
+      await pumpDialog(tester, 'abc123');
+
+      await tester.tap(find.text('Unshare'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unshare').last);
+      await tester.pumpAndSettle();
+
+      expect(controller.forgotten, ['abc123']);
+    });
+
+    testWidgets('a failed Unshare shows the error inline and stays open',
+        (tester) async {
+      final controller = _TestShareController();
+      Get.put<ShareController>(controller);
+      _shareService.revokeError = Exception('network down');
+      await pumpDialog(tester, 'abc123');
+
+      await tester.tap(find.text('Unshare'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unshare').last);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Could not revoke the share'),
+          findsOneWidget);
+      expect(find.text('https://seraph.test/app/#/share?path=abc123'),
+          findsOneWidget);
+      expect(controller.forgotten, isEmpty);
+    });
+
+    testWidgets('a failed Send link shows the error inline', (tester) async {
+      _bridge.sendError = Exception('no chooser');
+      await pumpDialog(tester, 'abc123', showSendLink: true);
+
+      await tester.tap(find.text('Send link'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Could not send the link'), findsOneWidget);
+      expect(find.text('https://seraph.test/app/#/share?path=abc123'),
+          findsOneWidget);
+    });
+
+    testWidgets('a failed Edit… shows the error inline', (tester) async {
+      Get.put<ShareController>(
+          _TestShareController()..editError = Exception('boom'));
+      await pumpDialog(tester, 'abc123');
+
+      await tester.tap(find.text('Edit…'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Could not edit the share'), findsOneWidget);
+    });
+
+    group('ShareController.editShare', () {
+      // Returns the editShare future wrapped, so `async` does not await it.
+      Future<Future<void> Function()> pumpEdit(WidgetTester tester) async {
+        final controller = _RealEditShareController(_shareService);
+        Get.put<ShareController>(controller);
+        late Future<void> done;
+        await tester.pumpWidget(GetMaterialApp(
+          home: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => done = controller.editShare('abc123'),
+              child: const Text('edit'),
+            ),
+          ),
+        ));
+        await tester.tap(find.text('edit'));
+        await tester.pumpAndSettle();
+        return () => done;
+      }
+
+      testWidgets('a missing share shows the message and opens no dialog',
+          (tester) async {
+        await pumpEdit(tester);
+
+        expect(find.text('Share not found'), findsOneWidget);
+        expect(find.text('Edit Share'), findsNothing);
+        // Nothing underneath was closed.
+        expect(find.text('edit'), findsOneWidget);
+        expect(Get.isRegistered<ShareEditController>(), isFalse);
+        // Let the snackbar's timer run out.
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('a load error shows a message instead of throwing',
+          (tester) async {
+        _shareService.getError = Exception('offline');
+        await pumpEdit(tester);
+
+        expect(find.text('Could not load the share'), findsOneWidget);
+        expect(find.text('Edit Share'), findsNothing);
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('completes when the edit dialog closes', (tester) async {
+        _shareService.stored = ShareData(
+            shareId: 'abc123',
+            title: 'a.jpg',
+            readOnly: true,
+            items: const []);
+        final done = (await pumpEdit(tester))();
+        var completed = false;
+        done.then((_) => completed = true);
+        await tester.pump();
+
+        expect(find.text('Edit Share'), findsOneWidget);
+        expect(completed, isFalse);
+
+        Get.back();
+        await tester.pumpAndSettle();
+        expect(completed, isTrue);
+      });
     });
 
     testWidgets('Edit… opens the ShareDialog for the share', (tester) async {

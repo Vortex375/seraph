@@ -15,7 +15,6 @@ import 'package:seraph_app/src/gallery/gallery_tile.dart';
 import 'package:seraph_app/src/gallery/local/local_image_loader.dart';
 import 'package:seraph_app/src/gallery/local/local_source.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror.dart';
-import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
 
 /// Gallery Mode: the user's photos in Seraph, as a grid of thumbnails ordered
@@ -387,16 +386,8 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
     if (!mounted || items.isEmpty) {
       return;
     }
-    final shareController = Get.find<ShareController>();
-    final targets = items.map(shareTargetForGalleryItem).toList();
     await showShareSheet(
-      context,
-      targets,
-      existingShareId:
-          targets.length == 1 && targets.single.serverPath != null
-              ? shareController.getShareFor(targets.single.serverPath!)
-              : null,
-    );
+        context, items.map(shareTargetForGalleryItem).toList());
   }
 
   Future<void> _freeUpSelected() => _freeUpSpace(controller.selected.toSet());

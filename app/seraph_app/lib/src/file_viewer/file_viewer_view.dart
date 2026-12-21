@@ -9,7 +9,6 @@ import 'package:seraph_app/src/gallery/hdr_photo_view.dart';
 import 'package:seraph_app/src/gallery/web_photo_view.dart';
 import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 import 'package:seraph_app/src/media_player/video_player_controller.dart';
-import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
 
 import '../file_browser/file_service.dart';
@@ -46,16 +45,8 @@ class FileViewerView extends StatelessWidget{
               if (page < 0 || page >= controller.files.length) {
                 return;
               }
-              final file = controller.files[page];
-              final shareController = Get.find<ShareController>();
               showShareSheet(
-                context,
-                [shareTargetForFile(file)],
-                shareMode: shareController.shareMode.value,
-                existingShareId: file.path == null
-                    ? null
-                    : shareController.getShareFor(file.path!),
-              );
+                  context, [shareTargetForFile(controller.files[page])]);
             },
           ),
         ],

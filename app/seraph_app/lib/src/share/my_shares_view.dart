@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart' show DioException;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -81,7 +82,7 @@ class MySharesView extends StatefulWidget {
   final Future<void> Function(String shareId)? openShare;
 
   /// What the row's Edit action does; defaults to [ShareController.editShare].
-  final void Function(String shareId)? editShare;
+  final Future<void> Function(String shareId)? editShare;
 
   @override
   State<MySharesView> createState() => _MySharesViewState();
@@ -93,9 +94,13 @@ class _MySharesViewState extends State<MySharesView> {
   bool _loading = true;
   String? _loadError;
 
-  /// shareId -> reachable; absent means "not checked yet" (lazy, R9).
-  final Map<String, bool> _reachable = {};
+  /// shareId -> reachable; absent means "not checked yet" (lazy, R9), null
+  /// means the check failed transiently (no verdict, retried on refresh).
+  final Map<String, bool?> _reachable = {};
   final Set<String> _checking = {};
+
+  /// Bumped by every [_load]: a check from before it must not write back.
+  int _generation = 0;
 
   ShareService get _service => widget.shareService ?? Get.find<ShareService>();
 
@@ -114,6 +119,10 @@ class _MySharesViewState extends State<MySharesView> {
     setState(() {
       _loading = true;
       _loadError = null;
+      // Refresh rechecks the visible rows; in-flight checks are stale.
+      _generation++;
+      _reachable.clear();
+      _checking.clear();
     });
     try {
       // A copy: the list may be immutable (const []) or shared with the
@@ -161,7 +170,8 @@ class _MySharesViewState extends State<MySharesView> {
   /// Kicks off the lazy reachability check for one row when it has no result
   /// yet (research.md R9: per *visible* row - called from the list item
   /// builder, so only built rows are checked). A failing check means
-  /// unreachable (FR-030).
+  /// unreachable only when the check answers that the target is gone
+  /// (FR-030).
   void _checkRowIfPending(ShareData share) {
     if (_reachable.containsKey(share.shareId) ||
         _checking.contains(share.shareId)) {
@@ -171,18 +181,21 @@ class _MySharesViewState extends State<MySharesView> {
   }
 
   Future<void> _checkRow(ShareData share) async {
+    final generation = _generation;
     _checking.add(share.shareId);
-    bool reachable;
+    bool? reachable;
     try {
       reachable = await _checkReachable(share);
-    } catch (_) {
-      // The target is gone or no longer accessible to the owner (FR-030).
-      reachable = false;
+    } catch (err) {
+      // The target is gone or no longer accessible to the owner (FR-030);
+      // any other error (offline, timeout, 5xx) gives no verdict.
+      final status = err is DioException ? err.response?.statusCode : null;
+      reachable = status == 404 || status == 403 ? false : null;
     }
-    _checking.remove(share.shareId);
-    if (!mounted) {
+    if (!mounted || generation != _generation) {
       return;
     }
+    _checking.remove(share.shareId);
     setState(() => _reachable[share.shareId] = reachable);
   }
 
@@ -219,15 +232,17 @@ class _MySharesViewState extends State<MySharesView> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _edit(ShareData share) {
+  Future<void> _edit(ShareData share) async {
     final editShare = widget.editShare;
-    if (editShare != null) {
-      editShare(share.shareId);
-      return;
-    }
     // The existing edit options (title, description, allow editing,
     // subfolders) live in ShareDialog (FR-015, US3-AS3).
-    Get.find<ShareController>().editShare(share.shareId);
+    await (editShare != null
+        ? editShare(share.shareId)
+        : Get.find<ShareController>().editShare(share.shareId));
+    // The dialog closes only after a successful save or unshare.
+    if (mounted) {
+      _load();
+    }
   }
 
   Future<void> _revoke(ShareData share) async {
@@ -258,6 +273,9 @@ class _MySharesViewState extends State<MySharesView> {
       // The row stays; the user gets told why.
       _showError('Could not revoke the share: $err');
       return;
+    }
+    if (Get.isRegistered<ShareController>()) {
+      Get.find<ShareController>().forgetShare(share.shareId);
     }
     if (!mounted) {
       return;

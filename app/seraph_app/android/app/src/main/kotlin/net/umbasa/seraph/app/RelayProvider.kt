@@ -85,14 +85,14 @@ class RelayProvider : ContentProvider() {
         /** Read-ahead window of every Range GET, per the contract. */
         const val READ_AHEAD_BYTES = 1024 * 1024
 
-        /** Suffix of the manifest authority (`${applicationId}.relay`). */
-        const val AUTHORITY_SUFFIX = ".relay"
+        /** The manifest authority (`${applicationId}.relay`), for both sides. */
+        fun authority(packageName: String?) = "$packageName.relay"
     }
 
     private lateinit var authority: String
 
     override fun onCreate(): Boolean {
-        authority = "${context?.packageName}$AUTHORITY_SUFFIX"
+        authority = authority(context?.packageName)
         return true
     }
 

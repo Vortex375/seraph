@@ -103,7 +103,7 @@ void main() {
     expect(prev().onPressed, isNotNull);
   });
 
-  group('the Share button resolves the track size (R2-F2)', () {
+  group('the Share button (R2-F2)', () {
     late _FakeFileService fileService;
 
     setUp(() {
@@ -120,38 +120,22 @@ void main() {
       openedSheets.clear();
     });
 
-    MediaItem track() => MediaItem(
-          id: 'space/track.mp3',
-          title: 'Track',
-          extras: {'path': 'space/track.mp3'},
-        );
-
-    testWidgets('the sheet opens with the size from the WebDAV stat',
-        (tester) async {
-      player.currentMediaItem.value = track();
+    testWidgets('the target is named by the file, with no stat before the '
+        'sheet opens', (tester) async {
+      player.currentMediaItem.value = MediaItem(
+        id: 'space/AC-DC/track.mp3',
+        title: 'AC/DC',
+        extras: {'path': 'space/AC-DC/track.mp3'},
+      );
       await pumpPlayer(tester);
 
       await tester.tap(find.byTooltip('Share'));
       await tester.pumpAndSettle();
 
-      expect(fileService.statCalls, ['space/track.mp3']);
+      expect(fileService.statCalls, isEmpty);
       final target = openedSheets.single.single;
-      expect(target.serverPath, 'space/track.mp3');
-      expect(target.size, 4242);
-    });
-
-    testWidgets('a failed stat leaves the size null - the documented '
-        '0-byte relay fallback', (tester) async {
-      player.currentMediaItem.value = track();
-      fileService.statError = Exception('offline');
-      await pumpPlayer(tester);
-
-      await tester.tap(find.byTooltip('Share'));
-      await tester.pumpAndSettle();
-
-      // The sheet still opens; ShareTarget.size stays null and
-      // share_sheet.dart falls back to `target.size ?? 0` for the relay.
-      expect(openedSheets.single.single.size, isNull);
+      expect(target.name, 'track.mp3');
+      expect(target.serverPath, 'space/AC-DC/track.mp3');
     });
   });
 }

@@ -612,7 +612,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final targets = openedSheets.single;
-      expect(targets.map((t) => t.name), ['First', 'Second', 'Third']);
+      expect(targets.map((t) => t.name), ['first.flac', 'second.flac', 'third.flac']);
       expect(targets.map((t) => t.serverPath), [
         'space-a/first.flac',
         'space-a/second.flac',

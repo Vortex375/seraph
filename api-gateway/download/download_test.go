@@ -270,12 +270,11 @@ func TestDownloadOneFileUnchanged(t *testing.T) {
 	assert.Equal(t, map[string]string{"single": "the file"}, readZip(t, w.Body.Bytes()))
 }
 
-// An unknown share is not found; the download path keeps its existing
-// error behaviour (unchanged by T012).
+// An unknown share is not found.
 func TestDownloadUnknownShare(t *testing.T) {
 	fileSystem := &fakeShareFs{root: dir("s")}
 	engine := newDownloadRig(t, fileSystem)
 
 	w := get(t, engine, "/download/s/nope")
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }

@@ -110,15 +110,24 @@ func (f *delegatingFs) getFsAndPath(ctx context.Context, op string, name string)
 			}
 			// a share that presents its items as a folder: serve its root
 			// as a read-only virtual directory of the reachable entries
-			rootFs, err := newShareRootFs(ctx, resolveRes.Entries, func(ctx context.Context, name string) (bool, error) {
-				entryRes, err := f.resolveShareResponse(ctx, providerId, name)
+			// (built once per request)
+			cache := shareCacheFrom(ctx)
+			rootFs := cache.root(providerId)
+			if rootFs == nil {
+				rootFs, err = newShareRootFs(ctx, resolveRes.Entries, func(ctx context.Context, name string) (fs.FileInfo, error) {
+					entryRes, err := f.resolveShareResponse(ctx, providerId, name)
+					if err != nil {
+						return nil, err
+					}
+					if entryRes.ProviderId == "" {
+						return nil, fs.ErrNotExist
+					}
+					return f.providerFs(entryRes.ProviderId, entryRes.ReadOnly).Stat(ctx, entryRes.Path)
+				})
 				if err != nil {
-					return false, err
+					return nil, "", err
 				}
-				return entryRes.ProviderId != "", nil
-			})
-			if err != nil {
-				return nil, "", err
+				cache.setRoot(providerId, rootFs)
 			}
 			f.log.Debug("serving virtual share root", "shareId", providerId, "entries", len(rootFs.entries))
 			return rootFs, providerId, nil
@@ -212,9 +221,9 @@ func (f *delegatingFs) resolveSpace(ctx context.Context, spaceProviderId string,
 }
 
 func (f *delegatingFs) resolveShareResponse(ctx context.Context, shareId string, filePath string) (shares.ShareResolveResponse, error) {
-	cache := ctx.Value(shareResolveCacheKey{}).(map[string]shares.ShareResolveResponse)
+	cache := shareCacheFrom(ctx)
 	var resolveRes shares.ShareResolveResponse
-	if fromCache, ok := cache[shareId+filePath]; ok {
+	if fromCache, ok := cache.get(shareId + filePath); ok {
 		return fromCache, nil
 	}
 	resolveReq := shares.ShareResolveRequest{
@@ -228,6 +237,6 @@ func (f *delegatingFs) resolveShareResponse(ctx context.Context, shareId string,
 	if resolveRes.Error != "" {
 		return shares.ShareResolveResponse{}, errors.New(resolveRes.Error)
 	}
-	cache[shareId+filePath] = resolveRes
+	cache.put(shareId+filePath, resolveRes)
 	return resolveRes, nil
 }

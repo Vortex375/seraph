@@ -133,10 +133,19 @@ class ShareController extends GetxController {
     sharedPaths["/${item.providerId}$path"] = share.shareId;
   }
 
+  /// Forgets a revoked share, so badges and labels do not go stale.
+  void forgetShare(String shareId) =>
+      sharedPaths.removeWhere((_, id) => id == shareId);
+
+  /// Opens the edit dialog; completes when it closes. Opens none (the
+  /// message is shown) when the share cannot be loaded.
   Future<void> editShare(String shareId) async {
     final controller = ShareEditController();
-    await controller.existingShare(shareId);
+    if (!await controller.existingShare(shareId)) {
+      return;
+    }
     Get.put(controller);
-    Get.dialog(const ShareDialog()).then((_) => Get.delete<ShareEditController>());
+    await Get.dialog(const ShareDialog());
+    Get.delete<ShareEditController>();
   }
 }

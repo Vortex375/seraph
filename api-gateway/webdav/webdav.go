@@ -79,6 +79,50 @@ type spaceResolveCacheKey struct{}
 // key for request-scoped cache for delegatingFs.resolveShare()
 type shareResolveCacheKey struct{}
 
+// shareRequestCache is the per-request share cache: resolve responses and
+// built virtual share roots. Entry checks run concurrently, so it is locked.
+type shareRequestCache struct {
+	mu       sync.Mutex
+	resolved map[string]shares.ShareResolveResponse
+	roots    map[string]*shareRootFs
+}
+
+func newShareRequestCache() *shareRequestCache {
+	return &shareRequestCache{
+		resolved: make(map[string]shares.ShareResolveResponse),
+		roots:    make(map[string]*shareRootFs),
+	}
+}
+
+func shareCacheFrom(ctx context.Context) *shareRequestCache {
+	return ctx.Value(shareResolveCacheKey{}).(*shareRequestCache)
+}
+
+func (c *shareRequestCache) get(key string) (shares.ShareResolveResponse, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	res, ok := c.resolved[key]
+	return res, ok
+}
+
+func (c *shareRequestCache) put(key string, res shares.ShareResolveResponse) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.resolved[key] = res
+}
+
+func (c *shareRequestCache) root(shareId string) *shareRootFs {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.roots[shareId]
+}
+
+func (c *shareRequestCache) setRoot(shareId string, root *shareRootFs) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.roots[shareId] = root
+}
+
 func New(p Params) Result {
 	server := &webDavServer{
 		logger:     p.Log,
@@ -122,7 +166,7 @@ func (server *webDavServer) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, pu
 	app.Use(scoped(PathPrefix, false, CacheMiddleware()),
 		scoped(PathPrefix, true, func(ctx *gin.Context) {
 			spaceCache := make(map[string]spaces.SpaceResolveResponse)
-			shareCache := make(map[string]shares.ShareResolveResponse)
+			shareCache := newShareRequestCache()
 			r := ctx.Request.WithContext(context.WithValue(ctx.Request.Context(), spaceResolveCacheKey{}, spaceCache))
 			r = r.WithContext(context.WithValue(r.Context(), shareResolveCacheKey{}, shareCache))
 			w := &fastResponseWriter{ctx.Writer}
@@ -176,7 +220,7 @@ func (server *webDavServer) getClient(providerId string) fileprovider.Client {
 func CacheMiddleware() func(*gin.Context) {
 	return func(ctx *gin.Context) {
 		spaceCache := make(map[string]spaces.SpaceResolveResponse)
-		shareCache := make(map[string]shares.ShareResolveResponse)
+		shareCache := newShareRequestCache()
 		r := ctx.Request.WithContext(context.WithValue(ctx.Request.Context(), spaceResolveCacheKey{}, spaceCache))
 		r = r.WithContext(context.WithValue(r.Context(), shareResolveCacheKey{}, shareCache))
 		w := &fastResponseWriter{ctx.Writer}

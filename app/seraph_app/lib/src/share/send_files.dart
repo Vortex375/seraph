@@ -266,9 +266,15 @@ class SendFiles {
 
   /// A unique file name for [name] within one session: the first use keeps
   /// [name]; every later one gets " (2)", " (3)"… before the extension -
-  /// the suffix share entries use (research.md R5). [used] accumulates the
+  /// the suffix share entries use (research.md R5). Separators in [rawName]
+  /// become `_`. [used] accumulates the
   /// names already taken.
-  static String _sessionFileName(String name, Set<String> used) {
+  static String _sessionFileName(String rawName, Set<String> used) {
+    // A separator would escape or break the session dir; '.'/'..' are not files.
+    var name = rawName.replaceAll(RegExp(r'[/\\]'), '_');
+    if (name.isEmpty || name == '.' || name == '..') {
+      name = 'file';
+    }
     var candidate = name;
     var suffix = 1;
     while (!used.add(candidate)) {

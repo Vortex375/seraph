@@ -4,7 +4,6 @@ import 'package:get/get.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/file_browser/selection_controller.dart';
-import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
 import 'package:webdav_client/webdav_client.dart';
 
@@ -35,6 +34,7 @@ class FileBrowserGridView extends StatelessWidget {
         final item = items[index];
         final selected = selectionController.isSelected(item.path);
         final hasPreview = fileService.isImageFile(item);
+        final canQueue = (item.isDir ?? false) || fileService.isAudioFile(item);
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -67,6 +67,7 @@ class FileBrowserGridView extends StatelessWidget {
                   Positioned.fill(
                     child: icon
                   ),
+                  if (canShare([shareTargetForFile(item)]) || canQueue)
                   Positioned(
                     top: 4,
                     right: 4,
@@ -86,8 +87,9 @@ class FileBrowserGridView extends StatelessWidget {
                         },
                         itemBuilder: (_) => [
                           // FR-002: every grid item offers Share, whatever
-                          // its type; the queue entries stay for folders
-                          // and audio files.
+                          // its type, unless the sheet would be empty; the
+                          // queue entries stay for folders and audio files.
+                          if (canShare([shareTargetForFile(item)]))
                           const PopupMenuItem(
                             value: 'share',
                             child: Row(children: [
@@ -95,7 +97,7 @@ class FileBrowserGridView extends StatelessWidget {
                               Expanded(child: Text('Share')),
                             ]),
                           ),
-                          if ((item.isDir ?? false) || fileService.isAudioFile(item)) ...[
+                          if (canQueue) ...[
                             const PopupMenuItem(
                               value: 'next',
                               child: Row(children: [
@@ -151,14 +153,7 @@ class FileBrowserGridView extends StatelessWidget {
 
   /// The grid item's Share (FR-002): the Share Sheet for this one item.
   void _openShareSheet(BuildContext context, File item) {
-    final ShareController shareController = Get.find();
-    showShareSheet(
-      context,
-      [shareTargetForFile(item)],
-      shareMode: shareController.shareMode.value,
-      existingShareId:
-          item.path == null ? null : shareController.getShareFor(item.path!),
-    );
+    showShareSheet(context, [shareTargetForFile(item)]);
   }
 
   Widget _outlinedText(String t) {

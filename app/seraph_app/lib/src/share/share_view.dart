@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/file_browser/file_browser_view.dart';
+import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/file_viewer/file_viewer_view.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
 
@@ -38,7 +39,7 @@ class ShareView extends StatelessWidget {
               const Icon(Icons.not_interested, size: 80, color: Colors.grey),
               const SizedBox(height: 16),
               Text(
-                "Sorry, there's nothing here",
+                kNothingHere,
                 style: TextStyle(fontSize: 18, color: Colors.grey[700]),
                 textAlign: TextAlign.center,
               ),
