@@ -25,6 +25,7 @@ import 'package:seraph_app/src/music/music_service.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 import 'package:seraph_app/src/search/search_service.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
+import 'package:seraph_app/src/share/send_files.dart';
 import 'package:seraph_app/src/share/share_service.dart';
 import 'package:seraph_app/src/spaces_admin/spaces_list_controller.dart';
 import 'package:seraph_app/src/jobs/jobs_service.dart';
@@ -44,6 +45,11 @@ class InitialBinding extends Bindings {
     if (!Get.isRegistered<ShareService>()) {
       Get.put(ShareService(Get.find<SettingsController>()));
     }
+    // T040 / FR-013 / SC-007: at app start on Android, delete send/ sessions
+    // older than 1 h - the cleanup window research.md R3 defines. Send
+    // also cleans up before each Send; this is the startup half. Fire and
+    // forget: the cleanup is best-effort and must never block startup.
+    SendFiles().cleanupOldSendSessions();
     Get.put(ChatController(Get.find()));
     Get.put(SelectionController());
     Get.put(FileBrowserController());

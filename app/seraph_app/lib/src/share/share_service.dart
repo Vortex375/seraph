@@ -194,7 +194,7 @@ class ShareService {
   /// `<spaceProviderId>/<path>`; only shares with exactly one item match
   /// (R8), so a file inside a multi-item share is not reported as shared.
   Future<ShareData?> existingShareFor(String serverPath) async {
-    final target = _normalizeServerPath(serverPath);
+    final target = normalizeServerPath(serverPath);
     if (target == null) {
       return null;
     }
@@ -204,7 +204,7 @@ class ShareService {
         continue;
       }
       final item = share.items.single;
-      final itemTarget = _normalizeServerPath('${item.providerId}/${item.path}');
+      final itemTarget = normalizeServerPath('${item.providerId}/${item.path}');
       if (itemTarget != null && itemTarget == target) {
         return share;
       }
@@ -214,8 +214,10 @@ class ShareService {
 
   /// `"<providerId>/<path>"` -> `(providerId, "/path")`, collapsing repeated
   /// slashes and dropping trailing ones; null when there is no provider id
-  /// or no path.
-  static (String, String)? _normalizeServerPath(String serverPath) {
+  /// or no path. The one parser for the ShareTarget.serverPath shape - the
+  /// Share Sheet's create paths and the Share link dialog use it too, so
+  /// the copies cannot drift.
+  static (String, String)? normalizeServerPath(String serverPath) {
     var p = serverPath.trim();
     while (p.endsWith('/')) {
       p = p.substring(0, p.length - 1);

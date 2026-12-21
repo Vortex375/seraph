@@ -177,7 +177,7 @@ signed out shows the photo.
 
 ### Tests
 
-- [ ] T031 [P] [US3] In `app/test/share/share_link_dialog_test.dart`, use a fake `ShareService` to cover:
+- [x] T031 [P] [US3] In `app/test/share/share_link_dialog_test.dart`, use a fake `ShareService` to cover:
   - a new target creates a share with `readOnly: true`, the item's name as title, and `recursive: true` for a folder (data-model.md Share.readOnly, Share.title, ShareItem.recursive)
   - an existing one-item share is shown without a create call
   - Copy puts `linkFor(id)` on the clipboard
@@ -185,8 +185,8 @@ signed out shows the photo.
 
 ### Implementation
 
-- [ ] T032 [US3] Create `app/lib/src/share/share_link_dialog.dart` per contracts/share-ui.md "Share link result": the title, the selectable link, Copy (`Clipboard`), Send link (Android), Edit… (opens `ShareDialog`) and Unshare with a confirmation
-- [ ] T033 [US3] In `app/lib/src/share/share_sheet.dart`, wire the Share link tile. For one target, use `ShareService.existingShareFor` or create a share with defaults, then open the dialog. Label the tile "Show share link" when one exists (FR-014, FR-015).
+- [x] T032 [US3] Create `app/lib/src/share/share_link_dialog.dart` per contracts/share-ui.md "Share link result": the title, the selectable link, Copy (`Clipboard`), Send link (Android), Edit… (opens `ShareDialog`) and Unshare with a confirmation
+- [x] T033 [US3] In `app/lib/src/share/share_sheet.dart`, wire the Share link tile. For one target, use `ShareService.existingShareFor` or create a share with defaults, then open the dialog. Label the tile "Show share link" when one exists (FR-014, FR-015).
 - [x] T034 [US3] Add `sendText` to `MainActivity.kt` (`ACTION_SEND` `text/plain` through a chooser) and to `app/lib/src/share/android_share_bridge.dart`, for Send link
 
 **Checkpoint**: Share links work from every single-item placement on both platforms.
@@ -202,7 +202,7 @@ as an image.
 
 ### Tests
 
-- [ ] T035 [P] [US4] In `app/test/share/send_files_test.dart`, cover:
+- [x] T035 [P] [US4] In `app/test/share/send_files_test.dart`, cover:
   - the download writes `<name>.part` and renames it only on completion
   - a cancel or failure leaves no file and hands nothing over
   - a free-space shortfall refuses before downloading
@@ -210,14 +210,14 @@ as an image.
 
 ### Implementation
 
-- [ ] T036 [US4] Create `app/lib/src/share/send_files.dart`, per research.md R3:
+- [x] T036 [US4] Create `app/lib/src/share/send_files.dart`, per research.md R3:
   - downloads server targets into `<cacheDir>/send/<session>/` through `FileService.fetchFileStream` wrapped in `retryOnTokenFailure`, with byte progress and a Dio `CancelToken`
   - checks total size (ShareTarget.size) against free space first
   - provides `cleanupOldSendSessions()` (>1 h)
 - [x] T037 [US4] Add `send` to `MainActivity.kt`: `ACTION_SEND`/`ACTION_SEND_MULTIPLE`, `FileProvider` URIs for cache paths, MediaStore URIs for device copies, and a read grant through a chooser. Add it to `app/lib/src/share/android_share_bridge.dart` too.
 - [x] T038 [US4] In `app/android/app/src/main/AndroidManifest.xml`, declare the `androidx.core.content.FileProvider` (`${applicationId}.files`). Add `app/android/app/src/main/res/xml/file_paths.xml` with `<cache-path name="send" path="send/"/>`.
-- [ ] T039 [US4] In `app/lib/src/share/share_sheet.dart`, wire the Send tile. Show the progress dialog per contracts/share-ui.md, with "Preparing N files (X MB)…" and Cancel. Device copies skip the download.
-- [ ] T040 [US4] Call `cleanupOldSendSessions()` at startup on Android (`app/lib/src/initial_binding.dart`) and before each Send
+- [x] T039 [US4] In `app/lib/src/share/share_sheet.dart`, wire the Send tile. Show the progress dialog per contracts/share-ui.md, with "Preparing N files (X MB)…" and Cancel. Device copies skip the download.
+- [x] T040 [US4] Call `cleanupOldSendSessions()` at startup on Android (`app/lib/src/initial_binding.dart`) and before each Send
 
 **Checkpoint**: Send works for single items from every feature.
 

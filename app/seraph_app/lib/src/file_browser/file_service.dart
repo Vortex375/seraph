@@ -1,6 +1,10 @@
+import 'dart:io' show Directory, Platform;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart' show MethodChannel;
+import 'package:path_provider/path_provider.dart';
 import 'package:seraph_app/src/gallery/gallery_tile.dart' show galleryThumbnailSize;
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/media_player/audio_tags.dart';
@@ -12,6 +16,12 @@ import 'package:flutter/material.dart';
 /// FR-009: the message a link's destination shows when the thing it points
 /// at no longer exists (WebDAV 404), instead of an error page.
 const String kNoLongerAvailable = 'No longer available';
+
+/// The `seraph/share` channel's Dart handle for the free-space query - the
+/// same channel [AndroidShareBridge] owns; a MethodChannel is a lightweight
+/// handle, so a second one needs no registration. The native side is
+/// MainActivity's `freeSpace` (StatFs).
+const MethodChannel _freeSpaceChannel = MethodChannel('seraph/share');
 
 class FileService {
   FileService(this.settingsController, this.loginController, this.shareController) {
@@ -75,11 +85,15 @@ class FileService {
   /// Streamed GET of [url] for the audio player's [AuthenticatedAudioSource]
   /// (../media_player/authenticated_audio_source.dart), with the CURRENT
   /// bearer read at call time - never one captured when the queue was built.
-  /// [range] is a full `Range` header value, or null for the whole file. The
-  /// caller owns refresh-and-retry (it wraps this in [retryOnTokenFailure]).
-  Future<Response<ResponseBody>> fetchFileStream(String url, String? range) async {
+  /// [range] is a full `Range` header value, or null for the whole file.
+  /// [cancelToken] cancels the in-flight request (Send's Cancel button,
+  /// research.md R3). The caller owns refresh-and-retry (it wraps this in
+  /// [retryOnTokenFailure]).
+  Future<Response<ResponseBody>> fetchFileStream(String url, String? range,
+      {CancelToken? cancelToken}) async {
     return dio.get<ResponseBody>(
       url,
+      cancelToken: cancelToken,
       options: Options(
         responseType: ResponseType.stream,
         headers: {
@@ -176,6 +190,36 @@ class FileService {
       path = '/$path';
     }
     return '${settingsController.serverUrl}$pathPrefix$path';
+  }
+
+  /// The app's cache directory - where Send stages its downloads
+  /// (research.md R3, `<cacheDir>/send/<session>/`). Overridable seam for
+  /// tests; the cache dir is never scanned by MediaStore, so staged files
+  /// never appear in the Gallery (FR-013, SC-007).
+  Future<Directory> getCacheDir() => getApplicationCacheDirectory();
+
+  /// Free bytes on the volume holding [path], or null when the platform
+  /// cannot report it. The Send free-space check (research.md R3) compares
+  /// against this; null means "do not refuse". Backed by Android's `StatFs`
+  /// through the `seraph/share` channel's `freeSpace` method (contract:
+  /// contracts/android-platform-channel.md) - Send is Android-only
+  /// (FR-010), so every other platform answers null and the check simply
+  /// does not refuse. Call it with a path that exists (the app's cache
+  /// dir).
+  Future<int?> freeSpaceBytes(String path) async {
+    if (kIsWeb || !Platform.isAndroid) {
+      return null;
+    }
+    try {
+      return await _freeSpaceChannel.invokeMethod<int>('freeSpace', {
+        'path': path,
+      });
+    } catch (_) {
+      // MissingPluginException (a non-Android host running the tests),
+      // PlatformException (a path that cannot be stat'ed): "cannot
+      // report", never a refusal.
+      return null;
+    }
   }
 
   /// Best-effort MIME type from a path's suffix, for callers that hold only
