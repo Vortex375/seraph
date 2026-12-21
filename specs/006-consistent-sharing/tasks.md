@@ -233,18 +233,18 @@ attachments).
 
 ### Tests
 
-- [ ] T041 [P] [US5] Extend `app/test/share/share_link_dialog_test.dart` and `app/test/share/share_sheet_test.dart`:
+- [x] T041 [P] [US5] Extend `app/test/share/share_link_dialog_test.dart` and `app/test/share/share_sheet_test.dart`:
   - several targets create one share with all items, title "N items", and duplicates dropped (data-model.md Share.items)
   - a partial selection asks "N of M items are not in Seraph yet. Share the other K?"
   - Send with folders offers to send only the files
 
 ### Implementation
 
-- [ ] T042 [US5] In `app/lib/src/share/share_sheet.dart`, handle several targets:
+- [x] T042 [US5] In `app/lib/src/share/share_sheet.dart`, handle several targets:
   - Share link always creates a new share, after the partial-selection confirmation
   - Send drops folders with a notice
-- [ ] T043 [P] [US5] In `app/lib/src/file_browser/file_browser_view.dart`, add Share to the selection AppBar. Targets come from `SelectionController` paths.
-- [ ] T044 [P] [US5] In `app/lib/src/gallery/gallery_view.dart` `_SelectionBar`, add Share. Targets come from the selected Gallery Items, as in T023.
+- [x] T043 [P] [US5] In `app/lib/src/file_browser/file_browser_view.dart`, add Share to the selection AppBar. Targets come from `SelectionController` paths.
+- [x] T044 [P] [US5] In `app/lib/src/gallery/gallery_view.dart` `_SelectionBar`, add Share. Targets come from the selected Gallery Items, as in T023.
 
 **Checkpoint**: Multi-selection sharing works. Recipients of a multi-item link see exactly the selected items.
 

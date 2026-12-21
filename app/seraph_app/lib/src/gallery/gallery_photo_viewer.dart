@@ -160,30 +160,14 @@ class _GalleryPhotoViewerViewState extends State<GalleryPhotoViewerView> {
 
   /// FR-002's Gallery placement: the Share Sheet for this Gallery Item.
   ///
-  /// The target carries both locators (data-model.md ShareTarget): the
-  /// server original's `serverPath` from `spaceDisplayPath` when the item
-  /// has a provider, and the device copy's `deviceRef` when there is one -
-  /// Open with and Send then use the device copy when it exists and the
-  /// server original otherwise, never a thumbnail (FR-008).
+  /// The target carries both locators (data-model.md ShareTarget) through
+  /// the builder the selection bar shares (T044): the server original's
+  /// `serverPath` from `spaceDisplayPath` when the item has a provider, and
+  /// the device copy's `deviceRef` when there is one - Open with and Send
+  /// then use the device copy when it exists and the server original
+  /// otherwise, never a thumbnail (FR-008).
   void _share(GalleryItem item) {
-    final providerId = item.providerId;
-    final localRelativePath = item.localRelativePath;
-    final localDisplayName = item.localDisplayName;
-    showShareSheet(
-      context,
-      [
-        ShareTarget(
-          name: item.fileName,
-          serverPath:
-              providerId != null && providerId.isNotEmpty ? item.spaceDisplayPath : null,
-          deviceRef: localRelativePath != null && localDisplayName != null
-              ? (relativePath: localRelativePath, displayName: localDisplayName)
-              : null,
-          mimeType: item.mime.isEmpty ? null : item.mime,
-          size: item.size,
-        ),
-      ],
-    );
+    showShareSheet(context, [shareTargetForGalleryItem(item)]);
   }
 
   /// Ticket 19's "user presses a button on a photo and it lands in Seraph":

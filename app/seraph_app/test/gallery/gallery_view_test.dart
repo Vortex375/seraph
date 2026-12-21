@@ -27,6 +27,7 @@ import 'package:seraph_app/src/gallery/mirror/gallery_mirror_database.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
 
 import 'gallery_test_support.dart';
 
@@ -47,7 +48,8 @@ void main() {
       String placeCountryCode = '',
       String placeAdmin1Code = '',
       int placeLocalityId = 0,
-      String placeLocality = ''}) async {
+      String placeLocality = '',
+      ShareController? shareController}) async {
     Get.testMode = true;
     Get.reset();
 
@@ -69,7 +71,10 @@ void main() {
       handler.resolve(Response(requestOptions: options, data: onePixelPng));
     }));
 
-    Get.put<ShareController>(FakeShareController());
+    // get 4.7 does not replace an existing registration when a later
+    // Get.put hands it a SUBTYPE instance (verified), so a test needing
+    // another ShareController passes it here instead of re-putting.
+    Get.put<ShareController>(shareController ?? FakeShareController());
     Get.put<SettingsController>(FakeSettingsController());
     Get.put<LoginController>(FakeLoginController());
     // The real app puts the file browser controller in initial_binding.dart;
@@ -1012,6 +1017,74 @@ void main() {
     expect(controller.selected.length, 1);
   });
 
+  testWidgets('the selection bar offers Share; it opens the sheet for the '
+      'selected Gallery Items (T044, FR-016)', (tester) async {
+    recordOpenedSheets = true;
+    openedSheets.clear();
+    addTearDown(() {
+      recordOpenedSheets = false;
+      openedSheets.clear();
+    });
+    await setUpGallery(itemCount: 6);
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.byType(GalleryTile).first);
+    await tester.tap(find.byType(GalleryTile).at(1));
+    await tester.pumpAndSettle();
+    expect(find.text('2 selected'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Share'));
+    await tester.pumpAndSettle();
+
+    // Both selected items reached the sheet as targets, built as in T023:
+    // the server original's path from spaceDisplayPath.
+    final targets = openedSheets.single;
+    expect(targets, hasLength(2));
+    expect(
+        targets.map((t) => t.serverPath).toSet(),
+        {
+          '/space-a/Photos/photo-0.jpg',
+          '/space-a/Photos/photo-1.jpg'
+        });
+    expect(targets.every((t) => t.mimeType == 'image/jpeg'), isTrue);
+    expect(targets.every((t) => !t.isDir), isTrue);
+
+    // Two files: Send + Share link, no Open with (US5-AS1).
+    expect(find.text('Send 2 files'), findsOneWidget);
+    expect(find.text('Create share link'), findsOneWidget);
+    expect(find.text('Open with…'), findsNothing);
+  });
+
+  testWidgets('a single Gallery selection keeps FR-015: an existing share '
+      'shows instead of creating another', (tester) async {
+    recordOpenedSheets = true;
+    openedSheets.clear();
+    addTearDown(() {
+      recordOpenedSheets = false;
+      openedSheets.clear();
+    });
+    // A ShareController that answers getShareFor over its sharedPaths, so
+    // the placement's FR-015 lookup resolves like the real one.
+    final shareController = _ShareControllerWithShares()
+      ..sharedPaths['/space-a/Photos/photo-0.jpg'] = 'share7';
+    await setUpGallery(itemCount: 6, shareController: shareController);
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.byType(GalleryTile).first);
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Share'));
+    await tester.pumpAndSettle();
+
+    expect(openedSheets.single, hasLength(1));
+    expect(openedSheets.single.single.serverPath,
+        '/space-a/Photos/photo-0.jpg');
+    expect(find.text('Show share link'), findsOneWidget);
+  });
+
   testWidgets('a narrow phone window keeps a usable column count',
       (tester) async {
     await setUpGallery(itemCount: 20);
@@ -1769,6 +1842,15 @@ class TwoNamedPeopleService extends FakeGalleryService {
         GalleryPerson(id: 'p1', name: 'Anna', photoCount: 2),
         GalleryPerson(id: 'p2', name: 'Ben', photoCount: 1),
       ];
+}
+
+/// [FakeShareController] plus the `getShareFor` answer the selection bar's
+/// Share asks for on a single selection (FR-015); the fake's inherited
+/// noSuchMethod would throw on it otherwise.
+class _ShareControllerWithShares extends FakeShareController {
+  @override
+  String? getShareFor(String path) =>
+      sharedPaths[path.startsWith('/') ? path : '/$path'];
 }
 
 String _monthName(int month) => const [
