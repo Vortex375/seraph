@@ -1,8 +1,9 @@
 // T018 (US2): every single-item placement shows a Share button that opens
 // the Share Sheet with the expected targets - the file viewer app bar, a
-// Track menu (TrackMenuButton) and the now-playing view. The targets are
-// read back through the `openedSheets` test seam of `showShareSheet`; the
-// sheet itself renders its tiles for real, so a placement whose targets
+// Track menu (TrackMenuButton) and the now-playing view. T043 adds the
+// file browser's selection bar as a multi-selection placement. The targets
+// are read back through the `openedSheets` test seam of `showShareSheet`;
+// the sheet itself renders its tiles for real, so a placement whose targets
 // resolve to nothing would show an empty sheet instead.
 //
 // Uses the fakes of `test/music/` (FakeAudioPlayer) and
@@ -13,7 +14,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response;
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
+import 'package:seraph_app/src/file_browser/file_browser_view.dart';
 import 'package:seraph_app/src/file_browser/file_service.dart';
+import 'package:seraph_app/src/file_browser/selection_controller.dart';
 import 'package:seraph_app/src/file_viewer/file_viewer_controller.dart';
 import 'package:seraph_app/src/file_viewer/file_viewer_view.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
@@ -165,6 +168,81 @@ void main() {
       expect(find.text('Open with…'), findsOneWidget);
       expect(find.text('Create share link'), findsNothing);
       expect(find.text('Send file'), findsNothing);
+    });
+  });
+
+  group('file browser selection bar (T043)', () {
+    final report = File(
+      path: 'space-a/docs/report.pdf',
+      name: 'report.pdf',
+      mimeType: 'application/pdf',
+      size: 1234,
+    );
+    final notes = File(
+      path: 'space-a/docs/notes.txt',
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      size: 200,
+    );
+    final docs = File(
+      path: 'space-a/docs/Docs',
+      name: 'Docs',
+      isDir: true,
+    );
+
+    /// Pumps the file browser with [files] loaded and every one of them
+    /// (or just [selected]) picked, so the selection AppBar is up.
+    Future<void> pumpBrowser(WidgetTester tester, List<File> files,
+        {List<String>? selected}) async {
+      Get.put(SelectionController());
+      Get.find<FileBrowserController>().files.value = files;
+      final selection = Get.find<SelectionController>();
+      for (final path in selected ?? files.map((f) => f.path!).toList()) {
+        selection.add(path);
+      }
+      await tester.pumpWidget(const GetMaterialApp(home: FileBrowserView()));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the selection AppBar offers Share beside the queue '
+        'actions', (tester) async {
+      await pumpBrowser(tester, [report, notes]);
+
+      expect(find.text('2 Selected'), findsOneWidget);
+      expect(find.byTooltip('Play next'), findsOneWidget);
+      expect(find.byTooltip('Add to queue'), findsOneWidget);
+      expect(find.byTooltip('Share'), findsOneWidget);
+    });
+
+    testWidgets('Share opens the sheet for every selected item, folders '
+        'included (FR-016, US5-AS1)', (tester) async {
+      await pumpBrowser(tester, [report, docs]);
+      await tester.tap(find.byTooltip('Share'));
+      await tester.pumpAndSettle();
+
+      final targets = openedSheets.single;
+      expect(targets.map((t) => t.name), ['report.pdf', 'Docs']);
+      expect(targets.map((t) => t.serverPath),
+          ['space-a/docs/report.pdf', 'space-a/docs/Docs']);
+      expect(targets.first.isDir, isFalse);
+      expect(targets.last.isDir, isTrue);
+
+      // Two items: Send (counting the one file) + Share link, no Open with.
+      expect(find.text('Send file'), findsOneWidget);
+      expect(find.text('Create share link'), findsOneWidget);
+      expect(find.text('Open with…'), findsNothing);
+    });
+
+    testWidgets('a single selection keeps FR-015: an existing share shows '
+        'instead of creating another', (tester) async {
+      shareController.sharedPaths['/space-a/docs/report.pdf'] = 'share9';
+      await pumpBrowser(tester, [report]);
+
+      await tester.tap(find.byTooltip('Share'));
+      await tester.pumpAndSettle();
+
+      expect(openedSheets.single, hasLength(1));
+      expect(find.text('Show share link'), findsOneWidget);
     });
   });
 

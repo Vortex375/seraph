@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:get/get.dart';
 import 'package:seraph_app/src/file_browser/file_service.dart';
+import 'package:seraph_app/src/gallery/gallery_item_display.dart';
+import 'package:seraph_app/src/gallery/mirror/gallery_mirror_database.dart';
 import 'package:seraph_app/src/share/android_share_bridge.dart';
 import 'package:seraph_app/src/share/send_files.dart';
 import 'package:seraph_app/src/share/share_edit_controller.dart';
@@ -53,6 +55,29 @@ ShareTarget shareTargetForFile(File file) => ShareTarget(
       mimeType: file.mimeType,
       size: file.size,
     );
+
+/// The ShareTarget the Gallery placements build for a mirrored
+/// [GalleryItem] - T023's shape (data-model.md ShareTarget), shared by the
+/// photo viewer and the selection bar so the two cannot drift: the server
+/// original's `serverPath` from `spaceDisplayPath` when the item has a
+/// provider, the device copy's `deviceRef` when there is one. Open with
+/// and Send use the device copy when it exists and the server original
+/// otherwise, never a thumbnail (FR-008).
+ShareTarget shareTargetForGalleryItem(GalleryItem item) {
+  final providerId = item.providerId;
+  final localRelativePath = item.localRelativePath;
+  final localDisplayName = item.localDisplayName;
+  return ShareTarget(
+    name: item.fileName,
+    serverPath:
+        providerId != null && providerId.isNotEmpty ? item.spaceDisplayPath : null,
+    deviceRef: localRelativePath != null && localDisplayName != null
+        ? (relativePath: localRelativePath, displayName: localDisplayName)
+        : null,
+    mimeType: item.mime.isEmpty ? null : item.mime,
+    size: item.size,
+  );
+}
 
 /// The MIME the Android relay falls back to when a target carries none
 /// (data-model.md ShareTarget.mimeType).
@@ -159,27 +184,21 @@ List<ShareSheetAction> shareSheetActions({
     ));
   }
 
-  // Share link: signed in (not share mode, FR-024). Disabled, with the
-  // count of excluded items as the reason, when some targets are Device
-  // only; not offered at all when every target is (FR-021).
-  if (!shareMode) {
-    if (notInSeraph == 0) {
-      actions.add(ShareSheetAction(
-        kind: ShareSheetActionKind.shareLink,
-        // FR-015: an existing share of exactly this one item shows its link.
-        label: targets.length == 1 && existingShareId != null
-            ? 'Show share link'
-            : 'Create share link',
-      ));
-    } else if (notInSeraph < targets.length) {
-      actions.add(ShareSheetAction(
-        kind: ShareSheetActionKind.shareLink,
-        label: 'Create share link',
-        disabledReason: notInSeraph == 1
-            ? '1 item is not in Seraph yet'
-            : '$notInSeraph items are not in Seraph yet',
-      ));
-    }
+  // Share link: signed in (not share mode, FR-024); not offered at all
+  // when every target is Device only (FR-021). A partial selection keeps
+  // the tile ENABLED: its tap runs the partial-selection confirmation
+  // ("N of M items are not in Seraph yet. Share the other K?",
+  // contracts/share-ui.md) before creating, which is what FR-021 and
+  // US5-AS4 mean by "say how many are excluded and offer to share the
+  // rest" - a disabled tile could be neither chosen nor confirmed.
+  if (!shareMode && notInSeraph < targets.length) {
+    actions.add(ShareSheetAction(
+      kind: ShareSheetActionKind.shareLink,
+      // FR-015: an existing share of exactly this one item shows its link.
+      label: targets.length == 1 && existingShareId != null
+          ? 'Show share link'
+          : 'Create share link',
+    ));
   }
 
   // Open with: exactly one item, and it is a file (FR-007).
@@ -395,11 +414,12 @@ class ShareSheet extends StatelessWidget {
       '$bytes bytes'.replaceAllMapped(
           RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
 
-  /// Share link (T033, FR-014/FR-015): one target uses the existing
-  /// one-item share or creates a read-only share of the item's defaults,
-  /// then opens the link result dialog. Multi-target: creates a new share
-  /// of the selection (WP07 owns the multi-target selection rules; the
-  /// sheet here only offers Share link for the single-target path).
+  /// Share link (T033/T042, FR-014/FR-015/FR-016): one target uses the
+  /// existing one-item share or creates a read-only share of the item's
+  /// defaults; several targets ALWAYS create a new share of the whole
+  /// selection (FR-015/FR-016), after the partial-selection confirmation
+  /// when some targets are not in Seraph (FR-021, US5-AS4). Then opens
+  /// the link result dialog.
   Future<void> _shareLink(BuildContext context) async {
     final service = Get.find<ShareService>();
     final ShareData? share;
@@ -407,8 +427,37 @@ class ShareSheet extends StatelessWidget {
       if (targets.length == 1) {
         share = await showShareLinkForTarget(service, targets.single);
       } else {
-        // Multi-selection always creates a new link (FR-015).
-        share = await _createMultiShare(service);
+        // FR-021: before creating from a partial selection, the
+        // confirmation says how many items are not in Seraph and offers
+        // the rest; cancelling creates nothing.
+        final partition = partitionMultiTargets(targets);
+        if (partition.excluded > 0) {
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('Share link'),
+              content: Text(
+                  '${partition.excluded} of ${targets.length} items are '
+                  'not in Seraph yet. Share the other '
+                  '${partition.shareable.length}?'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('Cancel'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: const Text('Share'),
+                ),
+              ],
+            ),
+          );
+          if (confirmed != true || !context.mounted) {
+            return;
+          }
+        }
+        share = await createMultiShareLink(service, targets,
+            shareIdGenerator: () => ShareEditController.randomShareId(24));
       }
     } catch (err) {
       developer.log('Share link failed: $err', name: 'seraph.share', error: err);
@@ -435,48 +484,6 @@ class ShareSheet extends StatelessWidget {
         shareService: service,
         showSendLink: android,
       ),
-    );
-  }
-
-  /// Creates a share of every target in the selection (FR-014's "N items"
-  /// default title; data-model.md Share.title).
-  Future<ShareData?> _createMultiShare(ShareService service) async {
-    final items = <Map<String, dynamic>>[];
-    for (final target in targets) {
-      final serverPath = target.serverPath;
-      if (serverPath == null) {
-        continue;
-      }
-      // The one parser for the ShareTarget.serverPath shape (ShareService);
-      // a malformed target is skipped rather than shared as a broken item.
-      final normalized = ShareService.normalizeServerPath(serverPath);
-      if (normalized == null) {
-        continue;
-      }
-      final (providerId, itemPath) = normalized;
-      items.add(ShareItemData(
-        providerId: providerId,
-        path: itemPath,
-        isDir: target.isDir,
-        recursive: target.isDir,
-      ).toJson());
-    }
-    if (items.isEmpty) {
-      return null;
-    }
-    final title = targets.length == 1 ? targets.single.name : '${targets.length} items';
-    final body = <String, dynamic>{
-      'shareId': ShareEditController.randomShareId(24),
-      'title': title,
-      'readOnly': true,
-      'items': items,
-    };
-    await service.create(body);
-    return ShareData(
-      shareId: body['shareId'] as String,
-      title: title,
-      readOnly: true,
-      items: items.map(ShareItemData.fromJson).toList(),
     );
   }
 

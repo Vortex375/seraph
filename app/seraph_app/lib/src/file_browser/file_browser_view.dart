@@ -12,6 +12,7 @@ import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 import 'package:seraph_app/src/search/search_view.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
 import 'package:webdav_client/webdav_client.dart';
 
 class FileBrowserView extends StatelessWidget {
@@ -34,6 +35,28 @@ class FileBrowserView extends StatelessWidget {
     final files = _selectedFiles(controller, selectionController);
     await controller.enqueue(files, playNext: playNext);
     selectionController.clearSelection();
+  }
+
+  /// The selection bar's Share (T043, FR-016): the Share Sheet for every
+  /// selected item, targets built like the list/grid item menus'. A single
+  /// selection keeps FR-015's existing-share behaviour; share mode passes
+  /// through like every other placement (FR-024). The selection survives
+  /// the sheet - sharing does not consume it.
+  void _shareSelection(BuildContext context,
+      FileBrowserController controller, SelectionController selectionController) {
+    final ShareController shareController = Get.find();
+    final targets = _selectedFiles(controller, selectionController)
+        .map(shareTargetForFile)
+        .toList();
+    showShareSheet(
+      context,
+      targets,
+      shareMode: shareController.shareMode.value,
+      existingShareId:
+          targets.length == 1 && targets.single.serverPath != null
+              ? shareController.getShareFor(targets.single.serverPath!)
+              : null,
+    );
   }
 
   List<BreadCrumbItem> _breadCrumbItems(String path) {    final ShareController shareController = Get.find();
@@ -135,6 +158,12 @@ class FileBrowserView extends StatelessWidget {
                         ? () => _enqueueSelected(controller, selectionController,
                             playNext: false)
                         : null,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.share),
+                    tooltip: 'Share',
+                    onPressed: () => _shareSelection(context, controller,
+                        selectionController),
                   ),
                 ]);
               }),

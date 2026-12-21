@@ -1,7 +1,10 @@
+// drift's SQL `isNull` operator would collide with the matcher's.
+import 'package:drift/drift.dart' hide isNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seraph_app/src/gallery/gallery_item_display.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror_database.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
 
 import 'gallery_test_support.dart';
 
@@ -164,6 +167,81 @@ void main() {
 
     test('day labels are what one photo shows', () {
       expect(galleryDayLabel(DateTime(2026, 8, 2)), '2 August 2026');
+    });
+  });
+
+  group('shareTargetForGalleryItem (the T023 builder shared with T044)', () {
+    late GalleryMirrorDatabase db;
+    late GalleryMirror mirror;
+
+    setUp(() {
+      db = openTestMirrorDatabase();
+      mirror = GalleryMirror(db);
+    });
+
+    tearDown(() async {
+      await db.close();
+    });
+
+    Future<GalleryItem> single() async {
+      final rows = await mirror.queryItems(limit: 1);
+      return rows.single;
+    }
+
+    test('a cloud item carries the server original and no device ref',
+        () async {
+      await insertMirrorItem(db, path: '/Photos/a.jpg', capturedAt: 1000);
+
+      final target = shareTargetForGalleryItem(await single());
+
+      expect(target.name, 'a.jpg');
+      expect(target.serverPath, '/space-a/Photos/a.jpg');
+      expect(target.deviceRef, isNull);
+      expect(target.isDir, isFalse);
+      expect(target.mimeType, 'image/jpeg');
+      expect(target.size, 1024);
+    });
+
+    test('a Device only item carries the device copy and no server path',
+        () async {
+      await db.into(db.galleryItems).insert(GalleryItemsCompanion.insert(
+            capturedAt: 1000,
+            origin: const Value('device'),
+            localRelativePath: const Value('DCIM/Camera/d.jpg'),
+            localDisplayName: const Value('d.jpg'),
+            localSize: const Value(2048),
+            localDateTaken: const Value(1700000000000),
+            mime: const Value('image/jpeg'),
+          ));
+
+      final target = shareTargetForGalleryItem(await single());
+
+      // MediaStore's display name is exactly the file name already.
+      expect(target.name, 'd.jpg');
+      expect(target.serverPath, isNull);
+      expect(target.deviceRef,
+          (relativePath: 'DCIM/Camera/d.jpg', displayName: 'd.jpg'));
+      expect(target.mimeType, 'image/jpeg');
+    });
+
+    test('a synced item carries both locators', () async {
+      await db.into(db.galleryItems).insert(GalleryItemsCompanion.insert(
+            providerId: const Value('space-a'),
+            path: const Value('/Photos/s.jpg'),
+            capturedAt: 1000,
+            origin: const Value('both'),
+            localRelativePath: const Value('DCIM/Camera/s.jpg'),
+            localDisplayName: const Value('s.jpg'),
+            localSize: const Value(300),
+            localDateTaken: const Value(1700000000000),
+          ));
+
+      final target = shareTargetForGalleryItem(await single());
+
+      expect(target.serverPath, '/space-a/Photos/s.jpg');
+      expect(
+          target.deviceRef,
+          (relativePath: 'DCIM/Camera/s.jpg', displayName: 's.jpg'));
     });
   });
 }
