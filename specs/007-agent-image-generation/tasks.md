@@ -29,9 +29,9 @@ calls the paid image API.
 
 ## Phase 1: Setup
 
-- [ ] T001 Add **Generated Image** and **Reference Photo** to the "Chat agent" section of `CONTEXT.md`, in the words of spec.md Key Entities, each with an _Avoid_ line. Must land before code uses the terms
-- [ ] T002 [P] Write `docs/adr/0005-generated-images-live-with-the-chat.md` in the form of the existing ADRs: decision, rejected alternatives and consequences from research.md R3
-- [ ] T003 [P] Add `image_generation_model_name: str | None = None` to `agents/app/settings.py`, with a blank value treated as unset (FR-024), and pass `IMAGE_GENERATION_MODEL_NAME: ${IMAGE_GENERATION_MODEL_NAME:-}` to the agents service in `docker-compose.yml`, `docker-compose.dev.yml` and `agents/compose.yaml`
+- [x] T001 Add **Generated Image** and **Reference Photo** to the "Chat agent" section of `CONTEXT.md`, in the words of spec.md Key Entities, each with an _Avoid_ line. Must land before code uses the terms
+- [x] T002 [P] Write `docs/adr/0005-generated-images-live-with-the-chat.md` in the form of the existing ADRs: decision, rejected alternatives and consequences from research.md R3
+- [x] T003 [P] Add `image_generation_model_name: str | None = None` to `agents/app/settings.py`, with a blank value treated as unset (FR-024), and pass `IMAGE_GENERATION_MODEL_NAME: ${IMAGE_GENERATION_MODEL_NAME:-}` to the agents service in `docker-compose.yml`, `docker-compose.dev.yml` and `agents/compose.yaml`
 
 ---
 

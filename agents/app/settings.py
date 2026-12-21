@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +14,7 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openai_base_url: str | None = None
     chat_model_name: str = "gpt-5.2"
+    image_generation_model_name: str | None = None
     embedding_model_name: str = "text-embedding-3-small"
     embedding_dimensions: int = 1536
 
@@ -35,6 +37,13 @@ class Settings(BaseSettings):
 
     seraph_auth_enabled: bool = True
     seraph_auth_user_header: str = "X-Seraph-User"
+
+    @field_validator("image_generation_model_name")
+    @classmethod
+    def blank_image_generation_model_is_unset(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip() or None
 
 
 @lru_cache
