@@ -153,6 +153,73 @@ class ChatLink {
   }
 }
 
+/// A library photo used as input to a Generated Image. These coordinates are
+/// metadata only; the bytes remain in their original Space.
+class ChatReferencePhoto {
+  const ChatReferencePhoto({
+    required this.person,
+    required this.providerId,
+    required this.path,
+  });
+
+  final String person;
+  final String providerId;
+  final String path;
+
+  factory ChatReferencePhoto.fromJson(dynamic json) {
+    if (json is! Map) {
+      throw FormatException('Unknown reference photo payload: $json');
+    }
+    final parsed = json.cast<String, dynamic>();
+    return ChatReferencePhoto(
+      person: parsed['person'] as String? ?? '',
+      providerId: parsed['provider_id'] as String? ?? '',
+      path: parsed['path'] as String? ?? '',
+    );
+  }
+}
+
+/// A Generated Image belongs to a chat answer, not to a Gallery Item. The
+/// app deliberately keeps only its id and metadata here; pixels are fetched
+/// through the authenticated chat endpoint when they are displayed.
+class ChatImage {
+  const ChatImage({
+    required this.id,
+    this.sessionId = '',
+    required this.mediaType,
+    required this.createdAt,
+    this.basedOnId,
+    this.referencePhotos = const [],
+  });
+
+  final String id;
+  final String sessionId;
+  final String mediaType;
+  final DateTime createdAt;
+  final String? basedOnId;
+  final List<ChatReferencePhoto> referencePhotos;
+
+  factory ChatImage.fromJson(dynamic json, {String? sessionId}) {
+    if (json is! Map) {
+      throw FormatException('Unknown chat image payload: $json');
+    }
+    final parsed = json.cast<String, dynamic>();
+    final rawSessionId = parsed['session_id'] ?? parsed['sessionId'];
+    return ChatImage(
+      id: parsed['id'] as String,
+      sessionId: rawSessionId is String && rawSessionId.isNotEmpty
+          ? rawSessionId
+          : sessionId ?? '',
+      mediaType: parsed['media_type'] as String,
+      createdAt: DateTime.parse(parsed['created_at'] as String),
+      basedOnId: parsed['based_on_id'] as String?,
+      referencePhotos: ((parsed['reference_photos'] as List?) ?? const [])
+          .map(ChatReferencePhoto.fromJson)
+          .toList(),
+    );
+  }
+}
+
 class ChatSession {
   ChatSession({
     required this.id,
@@ -204,6 +271,8 @@ class ChatSession {
 }
 
 class ChatMessage {
+  static const Object _unset = Object();
+
   ChatMessage({
     required this.id,
     required this.role,
@@ -212,6 +281,8 @@ class ChatMessage {
     required this.citations,
     this.status = ChatMessageStatus.finished,
     this.error,
+    this.images = const [],
+    this.activity,
   });
 
   final String id;
@@ -221,6 +292,13 @@ class ChatMessage {
   final List<ChatLink> citations;
   final ChatMessageStatus status;
   final String? error;
+  final List<ChatImage> images;
+
+  /// The current stream activity, if any. `generating_image` is the US1
+  /// progress state; the next non-status event clears it.
+  final String? activity;
+
+  bool get isGeneratingImage => activity == 'generating_image';
 
   ChatMessage copyWith({
     String? id,
@@ -230,6 +308,8 @@ class ChatMessage {
     List<ChatLink>? citations,
     ChatMessageStatus? status,
     String? error,
+    List<ChatImage>? images,
+    Object? activity = _unset,
   }) {
     return ChatMessage(
       id: id ?? this.id,
@@ -239,6 +319,8 @@ class ChatMessage {
       citations: citations ?? this.citations,
       status: status ?? this.status,
       error: error ?? this.error,
+      images: images ?? this.images,
+      activity: identical(activity, _unset) ? this.activity : activity as String?,
     );
   }
 
@@ -259,7 +341,7 @@ class ChatMessage {
     throw FormatException('Unknown chat message status: $value');
   }
 
-  factory ChatMessage.fromJson(Map json) {
+  factory ChatMessage.fromJson(Map json, {String? sessionId}) {
     final parsed = json.cast();
     return ChatMessage(
       id: parsed['id'] as String,
@@ -271,6 +353,10 @@ class ChatMessage {
           .toList(),
       status: _parseStatus(parsed['status'] as String?),
       error: parsed['error'] as String?,
+      images: ((parsed['images'] as List?) ?? const [])
+          .map((image) => ChatImage.fromJson(image, sessionId: sessionId))
+          .toList(),
+      activity: parsed['activity'] as String?,
     );
   }
 }

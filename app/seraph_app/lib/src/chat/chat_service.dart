@@ -1,10 +1,14 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:http/http.dart' as http;
 import 'package:seraph_app/src/chat/chat_models.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
+
+typedef ChatImageFetcher = Future<Uint8List> Function(
+    String sessionId, String imageId);
 
 class ChatService {
   ChatService(this.settingsController, this.loginController, {Dio? dio, http.Client? httpClient})
@@ -58,8 +62,43 @@ class ChatService {
     );
 
     return (response.data ?? const [])
-        .map((item) => ChatMessage.fromJson(item as Map<String, dynamic>))
+        .map((item) => ChatMessage.fromJson(
+              item as Map<String, dynamic>,
+              sessionId: sessionId,
+            ))
         .toList();
+  }
+
+  /// Fetches a Generated Image's stored bytes from its chat. The endpoint is
+  /// owner-scoped by the server; the app never turns these bytes into a
+  /// Gallery Item or a file-search result.
+  ///
+  /// As with the other authenticated byte loaders, an expired token gets one
+  /// forced refresh and one retry. Other failures (including 404) propagate
+  /// unchanged so the UI can distinguish "No longer available" from a
+  /// retryable network failure.
+  Future<Uint8List> fetchImage(String sessionId, String imageId) async {
+    Future<Uint8List> request() async {
+      final response = await dio.get<List<int>>(
+        '/api/v1/chat/sessions/$sessionId/images/$imageId',
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: await _getRequestHeaders(),
+        ),
+      );
+      return Uint8List.fromList(response.data ?? const []);
+    }
+
+    try {
+      return await request();
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      if (status != 401 && status != 403) {
+        rethrow;
+      }
+      await loginController.refreshTokenIfNeeded(force: true);
+      return request();
+    }
   }
 
   Stream<Map<String, dynamic>> sendMessageAndStreamReply(String sessionId, String message) async* {

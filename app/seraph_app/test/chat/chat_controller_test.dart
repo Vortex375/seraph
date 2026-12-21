@@ -619,6 +619,181 @@ void main() {
       expect(chatService.refreshedSessionIds, contains('session-1'));
     });
 
+    test('status shows image progress and cumulative images survive later rebuilds', () async {
+      final streamController = StreamController<Map<String, dynamic>>();
+      chatService.replyStreams['session-1'] = streamController.stream;
+
+      await controller.selectSession('session-1');
+      controller.draftController.text = 'Generate a lighthouse';
+      final sendFuture = controller.sendCurrentMessage();
+      await Future<void>.microtask(() {});
+
+      streamController.add({
+        'id': 'assistant-remote-1',
+        'type': 'status',
+        'activity': 'generating_image',
+        'citations': [],
+      });
+      await Future<void>.microtask(() {});
+      expect(controller.messages.last.isGeneratingImage, isTrue);
+
+      streamController.add({
+        'id': 'assistant-remote-1',
+        'type': 'delta',
+        'content': 'Creating…',
+        'citations': [],
+        'images': [
+          {
+            'id': 'image-1',
+            'media_type': 'image/png',
+            'created_at': '2026-04-12T00:00:04Z',
+          },
+        ],
+      });
+      await Future<void>.microtask(() {});
+      expect(controller.messages.last.isGeneratingImage, isFalse);
+      expect(controller.messages.last.images.single.id, 'image-1');
+      expect(controller.messages.last.images.single.sessionId, 'session-1');
+
+      streamController.add({
+        'id': 'assistant-remote-1',
+        'type': 'delta',
+        'content': ' done',
+        'citations': [],
+      });
+      await Future<void>.microtask(() {});
+      expect(controller.messages.last.content, 'Creating… done');
+      expect(controller.messages.last.images.single.id, 'image-1',
+          reason: 'a content rebuild must not drop cumulative images');
+
+      await streamController.close();
+      await sendFuture;
+      expect(controller.messages.last.images.single.id, 'image-1');
+    });
+
+    test('done and error events retain images even without answer content', () async {
+      final doneStream = StreamController<Map<String, dynamic>>();
+      chatService.replyStreams['session-1'] = doneStream.stream;
+      await controller.selectSession('session-1');
+      controller.draftController.text = 'Generate';
+      final doneSend = controller.sendCurrentMessage();
+      await Future<void>.microtask(() {});
+      doneStream.add({
+        'id': 'assistant-done',
+        'type': 'done',
+        'images': [
+          {
+            'id': 'image-done',
+            'media_type': 'image/webp',
+            'created_at': '2026-04-12T00:00:04Z',
+          },
+        ],
+      });
+      await Future<void>.microtask(() {});
+      expect(controller.messages.last.images.single.id, 'image-done');
+      expect(controller.messages.last.content, isEmpty);
+      await doneStream.close();
+      await doneSend;
+      expect(controller.messages.last.images.single.id, 'image-done');
+
+      final errorStream = StreamController<Map<String, dynamic>>();
+      chatService.replyStreams['session-1'] = errorStream.stream;
+      controller.draftController.text = 'Generate again';
+      final errorSend = controller.sendCurrentMessage();
+      await Future<void>.microtask(() {});
+      errorStream.add({
+        'id': 'assistant-error',
+        'type': 'error',
+        'content': 'provider failed',
+        'images': [
+          {
+            'id': 'image-error',
+            'media_type': 'image/png',
+            'created_at': '2026-04-12T00:00:04Z',
+          },
+        ],
+      });
+      await Future<void>.microtask(() {});
+      await errorStream.close();
+      await errorSend;
+      expect(controller.messages.last.status, ChatMessageStatus.failed);
+      expect(controller.messages.last.images.single.id, 'image-error');
+    });
+
+    test('a stale final history refresh cannot erase streamed images', () async {
+      final streamController = StreamController<Map<String, dynamic>>();
+      chatService.replyStreams['session-1'] = streamController.stream;
+      await controller.selectSession('session-1');
+      controller.draftController.text = 'Generate';
+      final sendFuture = controller.sendCurrentMessage();
+      await Future<void>.microtask(() {});
+      streamController.add({
+        'id': 'assistant-remote',
+        'type': 'delta',
+        'content': 'Image ready',
+        'images': [
+          {
+            'id': 'image-1',
+            'media_type': 'image/png',
+            'created_at': '2026-04-12T00:00:04Z',
+          },
+        ],
+      });
+      await Future<void>.microtask(() {});
+      chatService.refreshedMessagesBySession['session-1'] = [
+        _message(
+          id: 'assistant-remote',
+          role: 'assistant',
+          content: 'Older history response',
+        ),
+      ];
+
+      await streamController.close();
+      await sendFuture;
+      expect(controller.messages.last.images.single.id, 'image-1');
+    });
+
+    testWidgets('a running last message reloads every three seconds and stops when finished',
+        (tester) async {
+      chatService.messageSequence['session-1'] = [
+        [_message(id: 'assistant-1', role: 'assistant', content: 'Working', status: ChatMessageStatus.running)],
+        [_message(id: 'assistant-1', role: 'assistant', content: 'Still working', status: ChatMessageStatus.running)],
+        [_message(id: 'assistant-1', role: 'assistant', content: 'Done', status: ChatMessageStatus.finished)],
+      ];
+
+      await controller.selectSession('session-1');
+      await tester.pump();
+      expect(chatService.refreshedSessionIds.where((id) => id == 'session-1'), hasLength(1));
+
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(controller.messages.single.content, 'Still working');
+      expect(chatService.refreshedSessionIds.where((id) => id == 'session-1'), hasLength(2));
+
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(controller.messages.single.content, 'Done');
+      expect(chatService.refreshedSessionIds.where((id) => id == 'session-1'), hasLength(3));
+
+      await tester.pump(const Duration(seconds: 3));
+      expect(chatService.refreshedSessionIds.where((id) => id == 'session-1'), hasLength(3),
+          reason: 'a finished message must cancel the periodic reload');
+    });
+
+    testWidgets('closing a chat cancels its running-message reload', (tester) async {
+      chatService.messagesBySession['session-1'] = [
+        _message(id: 'assistant-1', role: 'assistant', content: 'Working', status: ChatMessageStatus.running),
+      ];
+      await controller.selectSession('session-1');
+      await tester.pump();
+      final callsBeforeClose = chatService.refreshedSessionIds.length;
+
+      controller.clearActiveSession();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 3));
+      expect(chatService.refreshedSessionIds.length, callsBeforeClose);
+    });
+
     test('stream finalization refreshes session metadata at the end', () async {
       final streamController = StreamController<Map<String, dynamic>>();
       chatService.replyStreams['session-1'] = streamController.stream;
@@ -659,6 +834,7 @@ class _FakeChatService extends ChatService {
   final List<ChatSession> sessions;
   final Map<String, List<ChatMessage>> messagesBySession;
   final Map<String, Future<List<ChatMessage>>> messageFutures = {};
+  final Map<String, List<List<ChatMessage>>> messageSequence = {};
   final Map<String, Stream<Map<String, dynamic>>> replyStreams = {};
   final Map<String, List<ChatMessage>> refreshedMessagesBySession = {};
   final List<_SentMessage> sentMessages = [];
@@ -690,6 +866,10 @@ class _FakeChatService extends ChatService {
   @override
   Future<List<ChatMessage>> listMessages(String sessionId) async {
     refreshedSessionIds.add(sessionId);
+    final sequence = messageSequence[sessionId];
+    if (sequence != null && sequence.isNotEmpty) {
+      return List<ChatMessage>.from(sequence.removeAt(0));
+    }
     final refreshed = refreshedMessagesBySession[sessionId];
     if (refreshed != null) {
       return List<ChatMessage>.from(refreshed);
@@ -893,12 +1073,20 @@ ChatSession _session({
   );
 }
 
-ChatMessage _message({required String id, required String role, required String content}) {
+ChatMessage _message({
+  required String id,
+  required String role,
+  required String content,
+  ChatMessageStatus status = ChatMessageStatus.finished,
+  List<ChatImage> images = const [],
+}) {
   return ChatMessage(
     id: id,
     role: role,
     content: content,
     createdAt: DateTime.parse('2026-04-12T00:00:03Z'),
     citations: const [],
+    status: status,
+    images: images,
   );
 }
