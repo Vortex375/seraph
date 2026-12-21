@@ -106,6 +106,10 @@ ticket — on `flutter analyze` alone; gate it on the web release build above.
   Seed such state via `tester.runAsync(...)` and flush save chains after taps with
   `tester.runAsync(() => Future.delayed(...))` + `pumpAndSettle`
   (see `app/seraph_app/test/media_player/history_view_test.dart`).
+  Create `Completer` gates inside the `testWidgets` body, not `setUp`: completing
+  one created in the outer zone may not resume the fake-async test. Likewise,
+  `pumpAndSettle` cannot finish while an indeterminate progress indicator is
+  visible; advance a fixed duration instead.
 - Test fakes that extend another fake which `implements` a controller with
   fields (e.g. `FakeAudioPlayer implements AudioPlayerController`): declaring
   same-named *fields* in the subclass trips the `overridden_fields` lint (an

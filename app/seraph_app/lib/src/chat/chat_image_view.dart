@@ -4,9 +4,18 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/chat/chat_image_save.dart';
+import 'package:seraph_app/src/chat/chat_models.dart';
 import 'package:seraph_app/src/chat/chat_service.dart';
+import 'package:seraph_app/src/file_browser/file_service.dart';
+import 'package:seraph_app/src/gallery/folder_picker_dialog.dart';
 import 'package:seraph_app/src/gallery/hdr_photo_view.dart';
+import 'package:seraph_app/src/gallery/mirror/gallery_upload_backend.dart';
+import 'package:seraph_app/src/gallery/mirror/webdav_gallery_upload_backend.dart';
 import 'package:seraph_app/src/gallery/web_photo_view.dart';
+
+typedef ChatImageFolderPicker = Future<PickedFolder?> Function(
+    BuildContext context);
 
 /// Full-screen preview of one Generated Image (`/chat/image`).
 ///
@@ -18,14 +27,20 @@ class ChatImageView extends StatefulWidget {
     super.key,
     this.sessionId,
     this.imageId,
+    this.image,
     this.fetchImage,
+    this.uploadBackend,
+    this.pickFolder,
   });
 
   static const routeName = '/chat/image';
 
   final String? sessionId;
   final String? imageId;
+  final ChatImage? image;
   final ChatImageFetcher? fetchImage;
+  final GalleryUploadBackend? uploadBackend;
+  final ChatImageFolderPicker? pickFolder;
 
   @override
   State<ChatImageView> createState() => _ChatImageViewState();
@@ -36,18 +51,22 @@ class _ChatImageViewState extends State<ChatImageView> {
   late String _imageId;
   late final TransformationController _transformationController;
   Uint8List? _bytes;
+  ChatImage? _image;
   Object? _error;
   bool _loading = true;
+  bool _saving = false;
   bool _uiVisible = true;
   bool _zoomed = false;
   int _uiGeneration = 0;
   int _loadGeneration = 0;
+  int _saveGeneration = 0;
 
   @override
   void initState() {
     super.initState();
     _sessionId = widget.sessionId ?? Get.parameters['session'] ?? '';
     _imageId = widget.imageId ?? Get.parameters['image'] ?? '';
+    _image = _routeImage();
     _transformationController = TransformationController()
       ..addListener(_handleTransform);
     unawaited(_load());
@@ -58,9 +77,11 @@ class _ChatImageViewState extends State<ChatImageView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sessionId != widget.sessionId ||
         oldWidget.imageId != widget.imageId ||
+        oldWidget.image != widget.image ||
         oldWidget.fetchImage != widget.fetchImage) {
       _sessionId = widget.sessionId ?? Get.parameters['session'] ?? '';
       _imageId = widget.imageId ?? Get.parameters['image'] ?? '';
+      _image = _routeImage();
       unawaited(_load());
     }
   }
@@ -71,6 +92,7 @@ class _ChatImageViewState extends State<ChatImageView> {
     // strand the rest of the app in immersive mode.
     _uiGeneration++;
     _loadGeneration++;
+    _saveGeneration++;
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     _transformationController
       ..removeListener(_handleTransform)
@@ -78,11 +100,21 @@ class _ChatImageViewState extends State<ChatImageView> {
     super.dispose();
   }
 
+  ChatImage? _routeImage() {
+    final direct = widget.image;
+    if (direct != null) return direct;
+    final arguments = Get.arguments;
+    if (arguments is ChatImage && arguments.id == _imageId) return arguments;
+    return null;
+  }
+
   Future<void> _load() async {
     final generation = ++_loadGeneration;
+    _saveGeneration++;
     if (mounted) {
       setState(() {
         _loading = true;
+        _saving = false;
         _error = null;
         _bytes = null;
       });
@@ -91,16 +123,40 @@ class _ChatImageViewState extends State<ChatImageView> {
       if (_sessionId.isEmpty || _imageId.isEmpty) {
         throw StateError('Missing chat image coordinates');
       }
+      final chatService = Get.isRegistered<ChatService>()
+          ? Get.find<ChatService>()
+          : null;
       final fetcher = widget.fetchImage;
       final bytes = fetcher != null
           ? await fetcher(_sessionId, _imageId)
-          : await Get.find<ChatService>().fetchImage(_sessionId, _imageId);
+          : await (chatService ?? Get.find<ChatService>())
+              .fetchImage(_sessionId, _imageId);
       if (bytes.isEmpty) {
         throw StateError('Empty image response');
+      }
+
+      var image = _image;
+      if (image == null && chatService != null) {
+        try {
+          final messages = await chatService.listMessages(_sessionId);
+          for (final message in messages) {
+            for (final candidate in message.images) {
+              if (candidate.id == _imageId) {
+                image = candidate;
+                break;
+              }
+            }
+            if (image != null) break;
+          }
+        } catch (_) {
+          // A direct-link preview can still display its bytes if metadata is
+          // unavailable. Save explains that it needs the image details.
+        }
       }
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _bytes = bytes;
+        _image = image;
         _loading = false;
       });
     } catch (error) {
@@ -153,6 +209,63 @@ class _ChatImageViewState extends State<ChatImageView> {
     }
   }
 
+  bool _saveIsCurrent(int generation) =>
+      mounted && generation == _saveGeneration;
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final bytes = _bytes;
+    if (bytes == null) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    final generation = ++_saveGeneration;
+    setState(() => _saving = true);
+    try {
+      final image = _image;
+      if (image == null) {
+        throw const GalleryUploadException(
+          'Image details are unavailable. Reopen the image from its chat and try again.',
+        );
+      }
+
+      final picker = widget.pickFolder;
+      final folder = picker != null
+          ? await picker(context)
+          : await showDialog<PickedFolder>(
+              context: context,
+              builder: (context) => const FolderPickerDialog(),
+            );
+      if (folder == null) return;
+
+      final backend = widget.uploadBackend ??
+          WebDavGalleryUploadBackend(Get.find<FileService>());
+      final result = await saveChatImage(
+        image: image,
+        bytes: bytes,
+        folder: folder,
+        backend: backend,
+      );
+      if (!_saveIsCurrent(generation)) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text('Saved to ${result.displayPath}'),
+        ));
+    } catch (error) {
+      if (!_saveIsCurrent(generation)) return;
+      final message = error is GalleryUploadException
+          ? error.message
+          : 'Could not save image: $error';
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (_saveIsCurrent(generation)) {
+        setState(() => _saving = false);
+      }
+    }
+  }
+
   bool _isMissing(Object error) =>
       error is DioException && error.response?.statusCode == 404;
 
@@ -178,6 +291,28 @@ class _ChatImageViewState extends State<ChatImageView> {
                   onPressed: _handleBack,
                 ),
                 title: const Text('Generated image'),
+                actions: [
+                  IconButton(
+                    key: const Key('chat-image-save-button'),
+                    tooltip: 'Save',
+                    onPressed: !_loading &&
+                            _error == null &&
+                            _bytes != null &&
+                            !_saving
+                        ? () => unawaited(_save())
+                        : null,
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                              strokeWidth: 2,
+                            ),
+                          )
+                        : const Icon(Icons.save_outlined),
+                  ),
+                ],
               )
             : null,
         body: _buildBody(),
