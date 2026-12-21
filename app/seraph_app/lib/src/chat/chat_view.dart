@@ -27,6 +27,26 @@ class _ChatViewState extends State<ChatView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final isLargeLayout = MediaQuery.sizeOf(context).width >= 800;
+    final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    if (isLargeLayout && isCurrent) {
+      controller.showConversation(this);
+    } else {
+      // A compact ChatView is only the session list. In particular, it must
+      // not keep polling after ChatSessionView backs out to this route.
+      controller.hideConversation(this);
+    }
+  }
+
+  @override
+  void dispose() {
+    controller.hideConversation(this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final isLargeLayout = MediaQuery.sizeOf(context).width >= 800;
     return Obx(() {

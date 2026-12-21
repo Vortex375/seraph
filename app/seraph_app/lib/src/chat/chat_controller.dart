@@ -31,11 +31,17 @@ class ChatController extends GetxController {
   int _replyGeneration = 0;
   Timer? _runningReloadTimer;
   String? _runningReloadSessionId;
+  Object? _conversationOwner;
+  // Controller-only users (including unit tests) retain the original
+  // behaviour until a route explicitly registers its visibility.
+  bool _conversationVisible = true;
   int _runningReloadGeneration = 0;
   bool _runningReloadInFlight = false;
 
   @override
   void onClose() {
+    _conversationVisible = false;
+    _conversationOwner = null;
     _stopRunningReload();
     draftController.dispose();
     _cancelReplySubscription(resetSending: true);
@@ -275,6 +281,29 @@ class ChatController extends GetxController {
     return null;
   }
 
+  /// Marks the route owned by [owner] as showing a conversation. Only the
+  /// current owner may hide it, so a compact ChatView underneath a pushed
+  /// ChatSessionView cannot accidentally stop the conversation's poll.
+  void showConversation(Object owner) {
+    _conversationOwner = owner;
+    _conversationVisible = true;
+    final sessionId = activeSessionId.value;
+    if (sessionId != null) {
+      _updateRunningReload(sessionId, messages.toList(growable: false));
+    }
+  }
+
+  /// Hides the conversation owned by [owner] and cancels its poll. A route
+  /// that is not the current owner leaves the visible conversation alone.
+  void hideConversation(Object owner) {
+    if (_conversationOwner != null && !identical(_conversationOwner, owner)) {
+      return;
+    }
+    _conversationOwner = null;
+    _conversationVisible = false;
+    _stopRunningReload();
+  }
+
   void clearActiveSession() {
     _stopRunningReload();
     _cancelReplySubscription(resetSending: true);
@@ -427,7 +456,9 @@ class ChatController extends GetxController {
   /// running. A single timer belongs to the active session; selecting another
   /// chat, closing it, or disposing the controller invalidates its callbacks.
   void _updateRunningReload(String sessionId, List<ChatMessage> latestMessages) {
-    if (activeSessionId.value != sessionId || sending.value) {
+    if (!_conversationVisible ||
+        activeSessionId.value != sessionId ||
+        sending.value) {
       _stopRunningReload();
       return;
     }

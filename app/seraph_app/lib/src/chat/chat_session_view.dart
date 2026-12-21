@@ -37,12 +37,18 @@ class _ChatSessionViewState extends State<ChatSessionView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final isLargeLayout = MediaQuery.sizeOf(context).width >= 800;
+    final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    if (!isLargeLayout && isCurrent) {
+      controller.showConversation(this);
+    } else {
+      controller.hideConversation(this);
+    }
     if (_layoutHandled) {
       return;
     }
     _layoutHandled = true;
     final sessionId = Get.parameters['id'];
-    final isLargeLayout = MediaQuery.sizeOf(context).width >= 800;
     // Navigate from a post-frame callback: the route must not be replaced
     // while the first frame is still being built.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -62,6 +68,12 @@ class _ChatSessionViewState extends State<ChatSessionView> {
         unawaited(controller.selectSession(sessionId!));
       }
     });
+  }
+
+  @override
+  void dispose() {
+    controller.hideConversation(this);
+    super.dispose();
   }
 
   bool _hasSessionId(String? sessionId) => sessionId != null && sessionId.isNotEmpty;
