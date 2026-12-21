@@ -300,14 +300,14 @@ attachments).
 
 ## Phase 10: Polish & cross-cutting
 
-- [ ] T050 Run the Go gates with `DOCKER_HOST=unix:///home/vortex/.rd/docker.sock`: `go build ./... && go test ./...` in `shares/` and in `api-gateway/`. Confirm T002/T003 ran and did not skip, and report any skip as a skip.
-- [ ] T051 Run the Flutter gates in `app/seraph_app/`:
+- [x] T050 Run the Go gates with `DOCKER_HOST=unix:///home/vortex/.rd/docker.sock`: `go build ./... && go test ./...` in `shares/` and in `api-gateway/`. Confirm T002/T003 ran and did not skip, and report any skip as a skip.
+- [x] T051 Run the Flutter gates in `app/seraph_app/`:
   - `flutter analyze` with zero issues
   - `flutter test`
   - `flutter build web --release --base-href=/app/`
   - `flutter build apk`, required because `android/` changed
-- [ ] T052 Walk quickstart.md Q1–Q16 on an Android device and in a browser, and record the results in `specs/006-consistent-sharing/quickstart.md`, including Q15 against a database holding pre-migration shares
-- [ ] T053 [P] Update `AGENTS.md` (Flutter app notes): describe the `seraph/share` channel, `RelayProvider`, and that Android sharing changes need `flutter build apk`
+- [x] T052 Walk quickstart.md Q1–Q16 on an Android device and in a browser, and record the results in `specs/006-consistent-sharing/quickstart.md`, including Q15 against a database holding pre-migration shares
+- [x] T053 [P] Update `AGENTS.md` (Flutter app notes): describe the `seraph/share` channel, `RelayProvider`, and that Android sharing changes need `flutter build apk`
 
 ---
 
