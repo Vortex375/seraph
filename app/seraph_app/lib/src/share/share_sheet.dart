@@ -10,6 +10,7 @@ import 'package:seraph_app/src/gallery/gallery_item_display.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror_database.dart';
 import 'package:seraph_app/src/share/android_share_bridge.dart';
 import 'package:seraph_app/src/share/send_files.dart';
+import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_edit_controller.dart';
 import 'package:seraph_app/src/share/share_link_dialog.dart';
 import 'package:seraph_app/src/share/share_service.dart';
@@ -490,6 +491,12 @@ class ShareSheet extends StatelessWidget {
       return;
     }
     final created = share;
+    // R2-F1 (FR-001's labels): record the created share with the
+    // ShareController, so reopening the sheet on the same page reads
+    // 'Show share link' for the item instead of 'Create share link'.
+    if (Get.isRegistered<ShareController>()) {
+      Get.find<ShareController>().noteCreatedShare(created);
+    }
     // FR-022: the same dialog on Android as on Web; Send link is the
     // Android-only extra (FR-014).
     final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;

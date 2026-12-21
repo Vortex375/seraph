@@ -458,7 +458,6 @@ void main() {
       // -> ShareDialog. Wire a seeded controller and pump the real dialog.
       final controller = ShareEditController();
       Get.put(controller);
-      controller.isNew.value = false;
       controller.shareId.text = 'abc123';
       controller.title.text = 'a.jpg';
 

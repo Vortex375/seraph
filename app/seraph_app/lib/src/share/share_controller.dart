@@ -5,7 +5,6 @@ import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/share/share_dialog.dart';
 import 'package:seraph_app/src/share/share_edit_controller.dart';
 import 'package:seraph_app/src/share/share_service.dart';
-import 'package:webdav_client/webdav_client.dart';
 
 class ShareController extends GetxController {
   static const String routeName = '/share';
@@ -117,11 +116,21 @@ class ShareController extends GetxController {
     developer.log("sharedPaths: $sharedPaths", name: 'seraph.share');
   }
 
-  Future<void> createShare(File file) async {
-    final controller = ShareEditController();
-    await controller.newShare(file);
-    Get.put(controller);
-    Get.dialog(const ShareDialog()).then((_) => Get.delete<ShareEditController>());
+  /// FR-001's labels (R2-F1): records a share the Share Sheet just created,
+  /// so the tile for its item reads 'Show share link' when the sheet is
+  /// reopened on the same page, without a full reload. Applies the same R8
+  /// rule as [loadShares]: only a share of exactly one item makes its item
+  /// "shared".
+  void noteCreatedShare(ShareData share) {
+    if (share.items.length != 1) {
+      return;
+    }
+    final item = share.items.single;
+    String path = item.path;
+    if (!path.startsWith('/')) {
+      path = "/$path";
+    }
+    sharedPaths["/${item.providerId}$path"] = share.shareId;
   }
 
   Future<void> editShare(String shareId) async {
