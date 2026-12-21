@@ -18,8 +18,11 @@ String mySharesTargetLabel(ShareData share) {
     return '${share.items.length} items';
   }
   final item = share.items.single;
-  final normalized =
-      ShareService.normalizeServerPath('${item.providerId}${item.path}');
+  // The '/' separator matches the other call site of the one parser
+  // (ShareService.existingShareFor); item.path already carries its leading
+  // slash, so the join is provider + "/" + path without doubling.
+  final normalized = ShareService.normalizeServerPath(
+      '${item.providerId}/${item.path.replaceFirst(RegExp(r'^/+'), '')}');
   final path = normalized?.$2 ?? item.path;
   final trimmed =
       path.endsWith('/') ? path.substring(0, path.length - 1) : path;
@@ -137,7 +140,6 @@ class _MySharesViewState extends State<MySharesView> {
       });
       return;
     }
-    _ensureReachabilityChecked();
   }
 
   static final DateTime _epoch = DateTime.fromMillisecondsSinceEpoch(0);
@@ -156,16 +158,16 @@ class _MySharesViewState extends State<MySharesView> {
         .toList();
   }
 
-  /// Kicks off the lazy reachability check for every visible row that has no
-  /// result yet (research.md R9). A failing check means unreachable (FR-030).
-  void _ensureReachabilityChecked() {
-    for (final share in _filtered) {
-      if (_reachable.containsKey(share.shareId) ||
-          _checking.contains(share.shareId)) {
-        continue;
-      }
-      _checkRow(share);
+  /// Kicks off the lazy reachability check for one row when it has no result
+  /// yet (research.md R9: per *visible* row - called from the list item
+  /// builder, so only built rows are checked). A failing check means
+  /// unreachable (FR-030).
+  void _checkRowIfPending(ShareData share) {
+    if (_reachable.containsKey(share.shareId) ||
+        _checking.contains(share.shareId)) {
+      return;
     }
+    _checkRow(share);
   }
 
   Future<void> _checkRow(ShareData share) async {
@@ -195,14 +197,26 @@ class _MySharesViewState extends State<MySharesView> {
   }
 
   Future<void> _open(ShareData share) async {
-    final openShare = widget.openShare;
-    if (openShare != null) {
-      await openShare(share.shareId);
+    try {
+      final openShare = widget.openShare;
+      if (openShare != null) {
+        await openShare(share.shareId);
+        return;
+      }
+      // Open goes to the share view (/share?path=<id>), which shows what a
+      // recipient sees (contracts/share-ui.md "My Shares").
+      await launchUrl(Uri.parse(_service.linkFor(share.shareId)));
+    } catch (err) {
+      _showError('Could not open the share: $err');
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) {
       return;
     }
-    // Open goes to the share view (/share?path=<id>), which shows what a
-    // recipient sees (contracts/share-ui.md "My Shares").
-    await launchUrl(Uri.parse(_service.linkFor(share.shareId)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _edit(ShareData share) {
@@ -238,7 +252,13 @@ class _MySharesViewState extends State<MySharesView> {
     if (confirmed != true) {
       return;
     }
-    await _service.revoke(share.shareId);
+    try {
+      await _service.revoke(share.shareId);
+    } catch (err) {
+      // The row stays; the user gets told why.
+      _showError('Could not revoke the share: $err');
+      return;
+    }
     if (!mounted) {
       return;
     }
@@ -289,6 +309,8 @@ class _MySharesViewState extends State<MySharesView> {
         itemCount: shares.length,
         itemBuilder: (context, index) {
           final share = shares[index];
+          // Lazy per visible row (R9): only built rows are checked.
+          _checkRowIfPending(share);
           return _MySharesRow(
             share: share,
             reachable: _reachable[share.shareId],

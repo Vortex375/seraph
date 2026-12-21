@@ -22,6 +22,7 @@ class _FakeShareService extends ShareService {
   final reachabilityCalls = <String>[];
   Set<String> unreachable = const {};
   Object? listError;
+  Object? revokeError;
 
   @override
   Future<List<ShareData>> list() async {
@@ -34,6 +35,9 @@ class _FakeShareService extends ShareService {
   @override
   Future<void> revoke(String shareId) async {
     revokes.add(shareId);
+    if (revokeError != null) {
+      throw revokeError!;
+    }
     shares = shares.where((s) => s.shareId != shareId).toList();
   }
 
@@ -297,6 +301,46 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(editedShares, ['s1']);
+    });
+
+    testWidgets('a failed revoke keeps the row and tells the user',
+        (tester) async {
+      _shareService.shares = [kVacation(), kDocs()];
+      _shareService.revokeError = Exception('network down');
+      await pumpView(tester);
+
+      await tester.tap(find.byIcon(Icons.more_vert).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Revoke'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Revoke').last);
+      await tester.pumpAndSettle();
+
+      // The failure is visible and the row stays.
+      expect(find.textContaining('Could not revoke the share'),
+          findsOneWidget);
+      expect(find.text('Vacation photos'), findsOneWidget);
+    });
+
+    testWidgets('a failed Open tells the user', (tester) async {
+      _shareService.shares = [kVacation()];
+      Get.reset();
+      Get.put<ShareController>(FakeShareController());
+      await tester.pumpWidget(GetMaterialApp(
+        home: MySharesView(
+          shareService: _shareService,
+          openShare: (shareId) async => throw Exception('no browser'),
+          editShare: editedShares.add,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.more_vert).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Could not open the share'), findsOneWidget);
     });
 
     testWidgets('tapping a row opens the share result dialog',

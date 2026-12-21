@@ -11,17 +11,25 @@ import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_service.dart';
 
 /// Records every request and answers from [responses], keyed by the URL
-/// path. Unknown paths answer an empty list.
+/// path. Unknown paths answer an empty list. [rawResponses] serves canned
+/// non-JSON bodies (PROPFIND multistatus XML) with their own status codes.
 class _FakeAdapter implements HttpClientAdapter {
-  _FakeAdapter(this.responses);
+  _FakeAdapter(this.responses, {this.rawResponses = const {}});
 
   final Map<String, List<dynamic>> responses;
+  final Map<String, ({String body, int status})> rawResponses;
   final requests = <RequestOptions>[];
 
   @override
   Future<ResponseBody> fetch(RequestOptions options,
       Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     requests.add(options);
+    final raw = rawResponses[options.uri.path];
+    if (raw != null) {
+      return ResponseBody.fromString(raw.body, raw.status, headers: {
+        Headers.contentTypeHeader: ['application/xml; charset=utf-8'],
+      });
+    }
     final data = responses[options.uri.path] ?? const <dynamic>[];
     return ResponseBody.fromString(jsonEncode(data), 200, headers: {
       Headers.contentTypeHeader: [Headers.jsonContentType],
@@ -31,6 +39,24 @@ class _FakeAdapter implements HttpClientAdapter {
   @override
   void close({bool force = false}) {}
 }
+
+/// A PROPFIND multistatus body: one `<d:response>` per [entries], the first
+/// of which is the share root.
+String kMultistatus(List<String> hrefs) => '''
+<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+${hrefs.map((href) => '''  <d:response>
+    <d:href>$href</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:resourcetype><d:collection/></d:resourcetype>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+''').join()}
+</d:multistatus>
+''';
 
 class _FakeSettingsController extends GetxController
     implements SettingsController {
@@ -83,8 +109,9 @@ void main() {
   late _FakeAdapter adapter;
   late ShareService service;
 
-  ShareService buildService(Map<String, List<dynamic>> responses) {
-    adapter = _FakeAdapter(responses);
+  ShareService buildService(Map<String, List<dynamic>> responses,
+      {Map<String, ({String body, int status})> rawResponses = const {}}) {
+    adapter = _FakeAdapter(responses, rawResponses: rawResponses);
     final dio = Dio(BaseOptions(baseUrl: _FakeSettingsController.url));
     dio.httpClientAdapter = adapter;
     return ShareService(settings, dio: dio);
@@ -288,6 +315,155 @@ void main() {
       expect(await service.existingShareFor('home/other.txt'), isNull);
       // Leading slashes and trailing slashes normalise.
       expect(await service.existingShareFor('/home//a.txt/'), isNotNull);
+    });
+
+    group('propfindResponseCount (FR-030, R9)', () {
+      test('counts <d:response> elements with the DAV prefix', () {
+        expect(
+          ShareService.propfindResponseCount(kMultistatus(
+              ['/dav/s/s1/', '/dav/s/s1/a.txt', '/dav/s/s1/b.txt'])),
+          3,
+        );
+      });
+
+      test('counts unprefixed <response> elements', () {
+        const body = '<D:response xmlns:D="DAV:"><D:href>/x</D:href>'
+            '</D:response><D:response><D:href>/y</D:href></D:response>';
+        expect(ShareService.propfindResponseCount(body), 2);
+      });
+
+      test('a root-only body counts 1 and an empty body 0', () {
+        expect(
+          ShareService.propfindResponseCount(kMultistatus(['/dav/s/s1/'])),
+          1,
+        );
+        expect(ShareService.propfindResponseCount(''), 0);
+      });
+
+      test('only opening tags count, not closing ones', () {
+        expect(ShareService.propfindResponseCount('</d:response>'), 0);
+        expect(ShareService.propfindResponseCount('</d:response></d:response>'),
+            0);
+        expect(ShareService.propfindResponseCount('<d:response>'), 1);
+        expect(ShareService.propfindResponseCount('<d:response attr="1">'), 1);
+      });
+    });
+
+    group('isReachable (FR-030, R9)', () {
+      const folderShare = ShareData(
+        shareId: 's1',
+        title: 'Docs',
+        readOnly: true,
+        items: [
+          ShareItemData(
+              providerId: 'home',
+              path: '/Docs',
+              isDir: true,
+              recursive: true),
+        ],
+      );
+      const oneFileShare = ShareData(
+        shareId: 's2',
+        title: 'a.txt',
+        readOnly: true,
+        items: [
+          ShareItemData(
+              providerId: 'home',
+              path: '/a.txt',
+              isDir: false,
+              recursive: false),
+        ],
+      );
+      const multiItemShare = ShareData(
+        shareId: 's3',
+        title: 'Mixed',
+        readOnly: true,
+        items: [
+          ShareItemData(
+              providerId: 'home',
+              path: '/a.txt',
+              isDir: false,
+              recursive: false),
+          ShareItemData(
+              providerId: 'home', path: '/Docs', isDir: true, recursive: true),
+        ],
+      );
+
+      test('sends PROPFIND Depth:1 on /dav/s/<id>/ with auth headers',
+          () async {
+        service = buildService({}, rawResponses: {
+          '/dav/s/s1/': (
+            body: kMultistatus(['/dav/s/s1/', '/dav/s/s1/a.txt']),
+            status: 207,
+          ),
+        });
+        await service.isReachable(folderShare);
+
+        final request = adapter.requests.single;
+        expect(request.method, 'PROPFIND');
+        expect(request.uri.path, '/dav/s/s1/');
+        expect(request.headers['Depth'], '1');
+        expect(request.headers['Authorization'], 'Bearer test-token');
+      });
+
+      test('a folder share with at least one entry is reachable', () async {
+        service = buildService({}, rawResponses: {
+          '/dav/s/s1/': (
+            body: kMultistatus(['/dav/s/s1/', '/dav/s/s1/a.txt']),
+            status: 207,
+          ),
+        });
+        expect(await service.isReachable(folderShare), isTrue);
+      });
+
+      test('a folder share whose root lists nothing is unreachable',
+          () async {
+        service = buildService({}, rawResponses: {
+          '/dav/s/s1/': (
+            body: kMultistatus(['/dav/s/s1/']),
+            status: 207,
+          ),
+        });
+        expect(await service.isReachable(folderShare), isFalse);
+      });
+
+      test('a multi-item share follows the folder rule', () async {
+        service = buildService({}, rawResponses: {
+          '/dav/s/s3/': (
+            body: kMultistatus(['/dav/s/s3/', '/dav/s/s3/a.txt']),
+            status: 207,
+          ),
+        });
+        expect(await service.isReachable(multiItemShare), isTrue);
+      });
+
+      test('a one-file share is reachable when the file answers', () async {
+        service = buildService({}, rawResponses: {
+          '/dav/s/s2/': (
+            body: kMultistatus(['/dav/s/s2/a.txt']),
+            status: 207,
+          ),
+        });
+        expect(await service.isReachable(oneFileShare), isTrue);
+      });
+
+      test('a one-file share with no answer is unreachable', () async {
+        service = buildService({}, rawResponses: {
+          '/dav/s/s2/': (body: '', status: 207),
+        });
+        expect(await service.isReachable(oneFileShare), isFalse);
+      });
+
+      test('a failing request (404: gone or inaccessible) throws, which the '
+          'caller reads as unreachable', () async {
+        service = buildService({}, rawResponses: {
+          '/dav/s/s1/': (body: '', status: 404),
+        });
+        await expectLater(
+          service.isReachable(folderShare),
+          throwsA(isA<DioException>()),
+        );
+      });
     });
   });
 }
