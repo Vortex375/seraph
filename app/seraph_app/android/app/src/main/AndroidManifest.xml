@@ -100,6 +100,31 @@
             android:foregroundServiceType="dataSync"
             android:exported="false" />
 
+        <!-- Consistent sharing (specs/006-consistent-sharing,
+             contracts/android-platform-channel.md): the local relay that
+             streams "Open with" files to the app the user picked. Not
+             exported; entries are in-memory only and URIs are granted per
+             intent, so only the chosen app can read them and the relay dies
+             with the process (FR-005, FR-007b). -->
+        <provider
+            android:name=".RelayProvider"
+            android:authorities="${applicationId}.relay"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!-- Send (research.md R3): cache files under <cacheDir>/send/ handed
+             to the system share chooser as content:// URIs. Not exported;
+             roots and the read-only grant are per intent. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
@@ -128,6 +153,28 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- Consistent sharing: package visibility for "Open with" -
+             ACTION_VIEW on content:// URIs of any MIME type, so
+             MainActivity can tell "no app handles this type" before it
+             starts the chooser. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="content"/>
+        </intent>
+        <!-- And for Send / Send link: ACTION_SEND (text/plain for links,
+             any type for files) and ACTION_SEND_MULTIPLE. -->
+        <intent>
+            <action android:name="android.intent.action.SEND"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND"/>
+            <data android:mimeType="*/*"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND_MULTIPLE"/>
+            <data android:mimeType="*/*"/>
         </intent>
     </queries>
 </manifest>

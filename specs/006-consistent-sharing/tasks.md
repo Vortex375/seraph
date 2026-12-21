@@ -148,17 +148,17 @@ device copy.
 
 ### Implementation
 
-- [ ] T026 [US1] Create `app/android/app/src/main/kotlin/net/umbasa/seraph/app/RelayProvider.kt` per contracts/android-platform-channel.md:
+- [x] T026 [US1] Create `app/android/app/src/main/kotlin/net/umbasa/seraph/app/RelayProvider.kt` per contracts/android-platform-channel.md:
   - an in-memory registry keyed by a 128-bit `SecureRandom` id, evicting the oldest entry beyond 64 (data-model.md RelayEntry.id)
   - `getType` and `query` (`DISPLAY_NAME`, `SIZE`)
   - `openFile("r")` through `StorageManager.openProxyFileDescriptor` with a 1 MiB read-ahead window of Range GETs; 401/403 → `authHeaders(force)` and one retry; other failures → `EIO`
   - write modes → `SecurityException`
-- [ ] T027 [US1] In `app/android/app/src/main/kotlin/net/umbasa/seraph/app/MainActivity.kt`, add the `seraph/share` MethodChannel:
+- [x] T027 [US1] In `app/android/app/src/main/kotlin/net/umbasa/seraph/app/MainActivity.kt`, add the `seraph/share` MethodChannel:
   - `openWith`: register an entry, then `ACTION_VIEW` with a read grant through a chooser; return `false` when no activity resolves
   - `openDeviceCopy`: MediaStore lookup by `relativePath` + `displayName`, then `ACTION_VIEW`
   - the native→Dart `authHeaders` call, posted to the main looper with a 10 s timeout
-- [ ] T028 [US1] In `app/android/app/src/main/AndroidManifest.xml`, declare `RelayProvider` (`${applicationId}.relay`, `exported="false"`, `grantUriPermissions="true"`). Add `<queries>` intents for `ACTION_VIEW` on `content` with any MIME type.
-- [ ] T029 [US1] Create `app/lib/src/share/android_share_bridge.dart`, the Dart client for the `seraph/share` channel. It handles `authHeaders` by returning `FileService.getRequestHeaders()` after `LoginController.refreshTokenIfNeeded(force: ...)`.
+- [x] T028 [US1] In `app/android/app/src/main/AndroidManifest.xml`, declare `RelayProvider` (`${applicationId}.relay`, `exported="false"`, `grantUriPermissions="true"`). Add `<queries>` intents for `ACTION_VIEW` on `content` with any MIME type.
+- [x] T029 [US1] Create `app/lib/src/share/android_share_bridge.dart`, the Dart client for the `seraph/share` channel. It handles `authHeaders` by returning `FileService.getRequestHeaders()` after `LoginController.refreshTokenIfNeeded(force: ...)`.
 - [ ] T030 [US1] In `app/lib/src/share/share_sheet.dart`, implement Open with on Android:
   - a device copy goes to `openDeviceCopy`
   - otherwise call `openWith(url, name, mimeType, size)`, with the URL from `FileService.getFileUrl` (`/dav/s` in share mode) and `size`/`mimeType` per data-model.md ShareTarget.size and ShareTarget.mimeType
@@ -187,7 +187,7 @@ signed out shows the photo.
 
 - [ ] T032 [US3] Create `app/lib/src/share/share_link_dialog.dart` per contracts/share-ui.md "Share link result": the title, the selectable link, Copy (`Clipboard`), Send link (Android), Edit… (opens `ShareDialog`) and Unshare with a confirmation
 - [ ] T033 [US3] In `app/lib/src/share/share_sheet.dart`, wire the Share link tile. For one target, use `ShareService.existingShareFor` or create a share with defaults, then open the dialog. Label the tile "Show share link" when one exists (FR-014, FR-015).
-- [ ] T034 [US3] Add `sendText` to `MainActivity.kt` (`ACTION_SEND` `text/plain` through a chooser) and to `app/lib/src/share/android_share_bridge.dart`, for Send link
+- [x] T034 [US3] Add `sendText` to `MainActivity.kt` (`ACTION_SEND` `text/plain` through a chooser) and to `app/lib/src/share/android_share_bridge.dart`, for Send link
 
 **Checkpoint**: Share links work from every single-item placement on both platforms.
 
@@ -214,8 +214,8 @@ as an image.
   - downloads server targets into `<cacheDir>/send/<session>/` through `FileService.fetchFileStream` wrapped in `retryOnTokenFailure`, with byte progress and a Dio `CancelToken`
   - checks total size (ShareTarget.size) against free space first
   - provides `cleanupOldSendSessions()` (>1 h)
-- [ ] T037 [US4] Add `send` to `MainActivity.kt`: `ACTION_SEND`/`ACTION_SEND_MULTIPLE`, `FileProvider` URIs for cache paths, MediaStore URIs for device copies, and a read grant through a chooser. Add it to `app/lib/src/share/android_share_bridge.dart` too.
-- [ ] T038 [US4] In `app/android/app/src/main/AndroidManifest.xml`, declare the `androidx.core.content.FileProvider` (`${applicationId}.files`). Add `app/android/app/src/main/res/xml/file_paths.xml` with `<cache-path name="send" path="send/"/>`.
+- [x] T037 [US4] Add `send` to `MainActivity.kt`: `ACTION_SEND`/`ACTION_SEND_MULTIPLE`, `FileProvider` URIs for cache paths, MediaStore URIs for device copies, and a read grant through a chooser. Add it to `app/lib/src/share/android_share_bridge.dart` too.
+- [x] T038 [US4] In `app/android/app/src/main/AndroidManifest.xml`, declare the `androidx.core.content.FileProvider` (`${applicationId}.files`). Add `app/android/app/src/main/res/xml/file_paths.xml` with `<cache-path name="send" path="send/"/>`.
 - [ ] T039 [US4] In `app/lib/src/share/share_sheet.dart`, wire the Send tile. Show the progress dialog per contracts/share-ui.md, with "Preparing N files (X MB)…" and Cancel. Device copies skip the download.
 - [ ] T040 [US4] Call `cleanupOldSendSessions()` at startup on Android (`app/lib/src/initial_binding.dart`) and before each Send
 

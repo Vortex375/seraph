@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider roots for Send (specs/006-consistent-sharing, T038): only
+     the cache/send/ tree - where the share layer downloads server files
+     before handing them to the chooser (research.md R3). Nothing else in
+     cacheDir, and cacheDir is never scanned by MediaStore, so shared files
+     stay out of the user's files and the Gallery (FR-013, SC-007). -->
+<paths>
+    <cache-path
+        name="send"
+        path="send/" />
+</paths>
