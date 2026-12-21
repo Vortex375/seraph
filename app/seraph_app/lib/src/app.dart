@@ -23,6 +23,7 @@ import 'package:seraph_app/src/media_player/video_player_controller.dart';
 import 'package:seraph_app/src/search/search_controller.dart';
 import 'package:seraph_app/src/search/search_view.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
+import 'package:seraph_app/src/share/my_shares_view.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_view.dart';
 import 'package:seraph_app/src/jobs/jobs_view.dart';
@@ -141,6 +142,13 @@ class MyApp extends StatelessWidget {
           page: () => const ApiKeysView(),
         ),
         GetPage(name: HistoryView.routeName, page: () => const HistoryView()),
+        // FR-025 / FR-032: My Shares for signed-in users; the share-mode
+        // branch above deliberately has no such route, so a share-link
+        // recipient never sees it.
+        GetPage(
+          name: MySharesView.routeName,
+          page: () => const MySharesView(),
+        ),
         GetPage(name: SettingsView.routeName, page: () => const SettingsView()),
         GetPage(
           name: SpacesListView.routeName,
