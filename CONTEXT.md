@@ -20,6 +20,24 @@ users. Spaces are the unit of access control; clients browse spaces, never raw
 providers.
 _Avoid_: share, volume, folder
 
+**Share Link**:
+A public link that makes one or more items (files or folders) available to
+recipients without an account. A share of exactly one file opens that file
+directly; every other share opens a folder of its items. Distinct from a
+Space (which is access control) and from an SMB share (a file provider).
+_Avoid_: share (alone), public folder, guest link
+
+**Share Sheet**:
+The modal bottom sheet opened from a Share button. It derives its actions
+from the selected targets and the platform: Send, Share link (creates a
+Share Link for the selected items) and Open with (one non-folder target).
+_Avoid_: context menu, action sheet
+
+**My Shares**:
+The signed-in user's list of the Share Links they own, with edit and revoke
+for each. Reachable from the app bar on every platform except share mode.
+_Avoid_: shared links, my shares (lowercase is fine in prose)
+
 **File Index**:
 The searchable record of every known file, derived from file provider events.
 _Avoid_: database, catalogue

@@ -31,7 +31,7 @@ repo, so they are validated by the manual quickstart scenarios.
 
 **Purpose**: Domain vocabulary first. The constitution requires new terms in `CONTEXT.md` before code uses them.
 
-- [ ] T001 Add **Share Link** (one or more items; a one-file share opens the file, every other share opens a folder of its items; distinct from Space and from an SMB share), **Share Sheet** and **My Shares** to `CONTEXT.md` (research.md R13)
+- [x] T001 Add **Share Link** (one or more items; a one-file share opens the file, every other share opens a folder of its items; distinct from Space and from an SMB share), **Share Sheet** and **My Shares** to `CONTEXT.md` (research.md R13)
 
 ---
 
@@ -44,12 +44,12 @@ the Share Sheet skeleton. Every story builds on these.
 
 ### Tests (write first, must fail)
 
-- [ ] T002 Extend `shares/shares/shares_integration_test.go` (Testcontainers Mongo + embedded NATS) with these tests. Run them with `DOCKER_HOST=unix:///home/vortex/.rd/docker.sock`; a skip is not a pass.
+- [x] T002 Extend `shares/shares/shares_integration_test.go` (Testcontainers Mongo + embedded NATS) with these tests. Run them with `DOCKER_HOST=unix:///home/vortex/.rd/docker.sock`; a skip is not a pass.
   - (a) Migration `000002`: an old-shape document becomes one with a single `items` entry, and the top-level target fields are gone (data-model.md Share.items).
   - (b) CREATE validation per data-model.md Share.items and ShareItem.providerId / ShareItem.path: an empty list, more than 1000 items, a duplicate `providerId`+`path` and an empty path are each rejected.
   - (c) The R7 regression: user B's UPDATE of user A's share changes nothing and leaves `owner` as A (data-model.md Share.owner). This test must fail on the current code.
   - (d) An owner READ is sorted newest first.
-- [ ] T003 Extend `TestShareResolve` in `shares/shares/shares_integration_test.go`. Cover the root rules from data-model.md ShareResolveResponse.entries and contracts/shares-api.md:
+- [x] T003 Extend `TestShareResolve` in `shares/shares/shares_integration_test.go`. Cover the root rules from data-model.md ShareResolveResponse.entries and contracts/shares-api.md:
   - a one-file share: an empty path gives the file's triple, and any sub-path is not found
   - a one-folder share: an empty path gives one entry
   - a three-item share with two items named `IMG_1.jpg`: the entries are `IMG_1.jpg` and `IMG_1 (2).jpg`
@@ -59,14 +59,14 @@ the Share Sheet skeleton. Every story builds on these.
 
 ### Backend: shares service
 
-- [ ] T004 In `shares/shares/entities.go`, add the `ShareItem` struct and replace `Share`/`SharePrototype` `ProviderId`, `Path`, `Recursive` and `IsDir` with `Items []ShareItem` (data-model.md Share.items, ShareItem.providerId, ShareItem.path, ShareItem.isDir, ShareItem.recursive)
-- [ ] T005 [P] Add `shares/shares/migrations/000002_share_items.up.json` with the pipeline update from data-model.md (Migration). Add `000002_share_items.down.json`, which deletes shares with more than one item and then restores the top-level fields from `items[0]`. Migration JSON cannot hold comments, so state that data loss in the commit message (data-model.md, Migration).
-- [ ] T006 In `shares/shares/messages.go`, add `Entries []ShareEntry` (`name`, `isDir`) to `ShareResolveResponse` (data-model.md ShareResolveResponse.entries)
-- [ ] T007 In `shares/shares/shares.go` `handleCrud`, change three things (depends on T004):
+- [x] T004 In `shares/shares/entities.go`, add the `ShareItem` struct and replace `Share`/`SharePrototype` `ProviderId`, `Path`, `Recursive` and `IsDir` with `Items []ShareItem` (data-model.md Share.items, ShareItem.providerId, ShareItem.path, ShareItem.isDir, ShareItem.recursive)
+- [x] T005 [P] Add `shares/shares/migrations/000002_share_items.up.json` with the pipeline update from data-model.md (Migration). Add `000002_share_items.down.json`, which deletes shares with more than one item and then restores the top-level fields from `items[0]`. Migration JSON cannot hold comments, so state that data loss in the commit message (data-model.md, Migration).
+- [x] T006 In `shares/shares/messages.go`, add `Entries []ShareEntry` (`name`, `isDir`) to `ShareResolveResponse` (data-model.md ShareResolveResponse.entries)
+- [x] T007 In `shares/shares/shares.go` `handleCrud`, change three things (depends on T004):
   - Validate CREATE and UPDATE per data-model.md Share.items, ShareItem.providerId and ShareItem.path, returning an error string the gateway maps to `400`.
   - UPDATE: filter on `shareId` and `req.Share.Owner`, and `$set` only `title`, `description`, `readOnly` and `items`, never `owner` or `shareId` (research.md R7, data-model.md Share.owner).
   - READ: sort by `_id` descending.
-- [ ] T008 In `shares/shares/shares.go` `resolveShare`, implement the root rules (depends on T004, T006):
+- [x] T008 In `shares/shares/shares.go` `resolveShare`, implement the root rules (depends on T004, T006):
   - one file item: the root is that file
   - otherwise an empty path returns `Entries`; derive each name per data-model.md (Derived, Entry name)
   - `<name>[/<rest>]` resolves that item through the owner's Space per item, keeping today's file and non-recursive rules (ShareItem.recursive)
