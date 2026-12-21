@@ -382,6 +382,10 @@ Pydantic AI patterns:
 # Agent Notes
 
 - A repo-wide `go.work` exists at `go.work` listing the Go modules; use it for multi-module work.
+- Mongo pipeline updates in migration JSON (golang-migrate): reading an array element with the
+  field-path syntax `$items.0.field` silently evaluated to an empty array on mongo:8 (observed in the
+  shares `000002` down migration, 2026-12). Use `{"$arrayElemAt": ["$items.field", 0]}` instead.
+  The `shares/shares` integration tests exercise both migration directions.
 - Avoid changing generated files unless updating the source schema/inputs.
 - Follow existing patterns around NATS topics, tracing, and Mongo DB access.
 - Keep changes localized to the service/module you are working on.

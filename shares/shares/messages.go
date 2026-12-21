@@ -23,11 +23,25 @@ type ShareResolveRequest struct {
 	Path    string `bson:"path" json:"path"`
 }
 
+// One top-level entry of a share root that presents its items as a folder.
+type ShareEntry struct {
+	// the entry's name: the base name of the item's path, with " (2)",
+	// " (3)"... before the extension when several items share a base name
+	Name string `bson:"name" json:"name"`
+
+	// whether the entry is a folder
+	IsDir bool `bson:"isDir" json:"isDir"`
+}
+
 type ShareResolveResponse struct {
 	Error      string `bson:"error" json:"error"`
 	ProviderId string `bson:"providerId" json:"providerId"`
 	Path       string `bson:"path" json:"path"`
 	ReadOnly   bool   `bson:"readOnly" json:"readOnly"`
+
+	// set when the request addresses the share root (path == "") of any
+	// share except a one-file share; providerId is then empty
+	Entries []ShareEntry `bson:"entries" json:"entries"`
 }
 
 type ShareCrudRequest struct {
