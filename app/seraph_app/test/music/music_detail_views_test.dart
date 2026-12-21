@@ -13,6 +13,7 @@ import 'package:seraph_app/src/music/music_models.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
 
 import 'fake_audio_player.dart';
 
@@ -532,6 +533,142 @@ void main() {
 
       expect(find.text('Go to artist'), findsNothing);
       expect(find.text('Add to playlist'), findsOneWidget);
+    });
+  });
+
+  group('Album page Share (US6, T048)', () {
+    /// An album whose tracks carry the Space paths, MIME types and sizes
+    /// the Share targets are built from (research.md R12).
+    _FakeSubsonicClient shareAlbumClient() => _FakeSubsonicClient(
+          (method, params) {
+            if (method != 'getAlbum') return _ok({});
+            return _ok({
+              'album': {
+                'id': 'al-1',
+                'name': 'Greatest',
+                'artist': 'Ada Lovelace',
+                'song': [
+                  {
+                    'id': 't1',
+                    'title': 'First',
+                    'path': 'space-a/first.flac',
+                    'contentType': 'audio/flac',
+                    'size': 100,
+                  },
+                  {
+                    'id': 't2',
+                    'title': 'Second',
+                    'path': 'space-a/second.flac',
+                    'contentType': 'audio/flac',
+                    'size': 200,
+                  },
+                  {
+                    'id': 't3',
+                    'title': 'Third',
+                    'path': 'space-a/third.flac',
+                    'contentType': 'audio/flac',
+                    'size': 300,
+                  },
+                ],
+              },
+            });
+          },
+        );
+
+    Future<void> pumpAlbum(
+      WidgetTester tester,
+      _FakeSubsonicClient client,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumDetailView(albumId: 'al-1', client: client)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    setUp(() {
+      recordOpenedSheets = true;
+      openedSheets.clear();
+      openedSheetDefaultTitles.clear();
+    });
+
+    tearDown(() {
+      recordOpenedSheets = false;
+      openedSheets.clear();
+      openedSheetDefaultTitles.clear();
+    });
+
+    testWidgets('the app bar has a Share button', (tester) async {
+      await pumpAlbum(tester, shareAlbumClient());
+
+      expect(find.byIcon(Icons.share), findsOneWidget);
+      expect(find.byTooltip('Share'), findsOneWidget);
+    });
+
+    testWidgets('Share opens the sheet with one target per album Track and '
+        'the album name as the default link title (T049)', (tester) async {
+      await pumpAlbum(tester, shareAlbumClient());
+
+      await tester.tap(find.byTooltip('Share'));
+      await tester.pumpAndSettle();
+
+      final targets = openedSheets.single;
+      expect(targets.map((t) => t.name), ['First', 'Second', 'Third']);
+      expect(targets.map((t) => t.serverPath), [
+        'space-a/first.flac',
+        'space-a/second.flac',
+        'space-a/third.flac',
+      ]);
+      expect(targets.map((t) => t.mimeType), everyElement('audio/flac'));
+      expect(targets.map((t) => t.size), [100, 200, 300]);
+      // R12: the share link defaults its title to the album name.
+      expect(openedSheetDefaultTitles.single, 'Greatest');
+
+      // US6-AS2: the sheet behaves as a multi-selection - Send (Android)
+      // and Share link, no Open with.
+      expect(find.text('Send 3 files'), findsOneWidget);
+      expect(find.text('Create share link'), findsOneWidget);
+      expect(find.text('Open with…'), findsNothing);
+      expect(find.text('Open in new tab'), findsNothing);
+    });
+
+    testWidgets('Share is disabled when the album has no tracks',
+        (tester) async {
+      final client = _FakeSubsonicClient((method, params) => _ok({
+            'album': {
+              'id': 'al-1',
+              'name': 'Empty',
+            },
+          }));
+      await pumpAlbum(tester, client);
+
+      final button = tester.widget<IconButton>(find
+          .ancestor(
+            of: find.byIcon(Icons.share),
+            matching: find.byType(IconButton),
+          )
+          .first);
+      expect(button.onPressed, isNull);
+      expect(openedSheets, isEmpty);
+    });
+
+    testWidgets('the artist page has no Share button (FR-023a)',
+        (tester) async {
+      final client = _FakeSubsonicClient((method, params) => _ok({
+            'artist': {
+              'id': 'ar-1',
+              'name': 'Ada Lovelace',
+              'album': <Map<String, dynamic>>[],
+            },
+          }));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ArtistDetailView(artistId: 'ar-1', client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Share'), findsNothing);
+      expect(find.byIcon(Icons.share), findsNothing);
     });
   });
 

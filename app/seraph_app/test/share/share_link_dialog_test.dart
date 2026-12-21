@@ -263,6 +263,26 @@ void main() {
       expect(created.items, hasLength(3));
     });
 
+    test('a caller-provided defaultTitle wins over "N items" (R12, T049: '
+        'an album share is titled with the album name)', () async {
+      final service = _FakeShareService();
+
+      final created = await createMultiShareLink(
+        service,
+        [
+          kFileTarget(),
+          const ShareTarget(name: 'b.jpg', serverPath: 'space/b.jpg'),
+        ],
+        shareIdGenerator: () => 'album1',
+        defaultTitle: 'Greatest',
+      );
+
+      expect(service.creates, hasLength(1));
+      expect(service.creates.single['title'], 'Greatest');
+      expect(created!.title, 'Greatest');
+      expect(created.items, hasLength(2));
+    });
+
     test('duplicate paths collapse to one entry; the title counts what '
         'the share holds', () async {
       final service = _FakeShareService();

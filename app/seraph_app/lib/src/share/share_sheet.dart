@@ -221,6 +221,7 @@ class ShareSheet extends StatelessWidget {
     required this.actions,
     this.openWith,
     this.sendFiles,
+    this.defaultTitle,
   });
 
   final List<ShareTarget> targets;
@@ -233,6 +234,11 @@ class ShareSheet extends StatelessWidget {
   /// Injectable Send side effects; null uses the registered services
   /// ([SendFiles] through the registered bridge). Tests inject their own.
   final SendFiles? sendFiles;
+
+  /// The default title for the multi-selection's share link (FR-014;
+  /// R12/T049: the album page passes the album name); null keeps the
+  /// "N items" default.
+  final String? defaultTitle;
 
   static const Map<ShareSheetActionKind, IconData> _icons = {
     ShareSheetActionKind.send: Icons.send,
@@ -457,7 +463,8 @@ class ShareSheet extends StatelessWidget {
           }
         }
         share = await createMultiShareLink(service, targets,
-            shareIdGenerator: () => ShareEditController.randomShareId(24));
+            shareIdGenerator: () => ShareEditController.randomShareId(24),
+            defaultTitle: defaultTitle);
       }
     } catch (err) {
       developer.log('Share link failed: $err', name: 'seraph.share', error: err);
@@ -541,12 +548,22 @@ bool recordOpenedSheets = false;
 @visibleForTesting
 final List<List<ShareTarget>> openedSheets = [];
 
+/// The default titles recorded while [recordOpenedSheets] is set, in the
+/// same call order as [openedSheets]; an entry is null when the caller
+/// passed no default title (T049: an album share defaults its link title
+/// to the album name).
+@visibleForTesting
+final List<String?> openedSheetDefaultTitles = [];
+
 /// Opens the Share Sheet for [targets] (FR-001: one sheet, one layout, from
 /// every Share button). [shareMode] marks a sheet opened while viewing
 /// someone else's share, which offers no Share link (FR-024). [existingShareId]
 /// is set when the single target already has a share of exactly that item
 /// (FR-015). [sendFiles] is an injectable Send seam; null uses the
-/// registered services.
+/// registered services. [defaultTitle] overrides the multi-selection's
+/// default link title (FR-014; R12/T049: the album page passes the album
+/// name); the single-target path ignores it and keeps its item-name title
+/// and existing-share lookup.
 Future<void> showShareSheet(
   BuildContext context,
   List<ShareTarget> targets, {
@@ -554,9 +571,11 @@ Future<void> showShareSheet(
   String? existingShareId,
   ShareOpenWith? openWith,
   SendFiles? sendFiles,
+  String? defaultTitle,
 }) {
   if (recordOpenedSheets) {
     openedSheets.add(List.of(targets));
+    openedSheetDefaultTitles.add(defaultTitle);
   }
   final actions = shareSheetActions(
     targets: targets,
@@ -571,7 +590,8 @@ Future<void> showShareSheet(
         targets: targets,
         actions: actions,
         openWith: openWith,
-        sendFiles: sendFiles),
+        sendFiles: sendFiles,
+        defaultTitle: defaultTitle),
   );
 }
 

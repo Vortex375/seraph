@@ -250,8 +250,10 @@ Future<ShareData?> showShareLinkForTarget(
 /// share whose items are every shareable target of [targets] (see
 /// [partitionMultiTargets]: Device only items dropped, duplicate paths
 /// collapsed). Folders are shared recursive, like single folder shares.
-/// Default title per FR-014: "N items" over the unique entries - or the
-/// single remaining item's name when de-duplication leaves exactly one.
+/// Default title per FR-014: [defaultTitle] when the caller supplies one
+/// (R12/T049: an album share is titled with the album name) - otherwise
+/// "N items" over the unique entries, or the single remaining item's name
+/// when de-duplication leaves exactly one.
 /// A multi-selection always creates a NEW share (FR-015): the existing
 /// one-item share lookup is never consulted here.
 ///
@@ -263,6 +265,7 @@ Future<ShareData?> createMultiShareLink(
   ShareService service,
   List<ShareTarget> targets, {
   required String Function() shareIdGenerator,
+  String? defaultTitle,
 }) async {
   final shareable = partitionMultiTargets(targets).shareable;
   if (shareable.isEmpty) {
@@ -281,9 +284,10 @@ Future<ShareData?> createMultiShareLink(
       recursive: target.isDir,
     ).toJson());
   }
-  final title = shareable.length == 1
-      ? shareable.single.name
-      : '${shareable.length} items';
+  final title = defaultTitle ??
+      (shareable.length == 1
+          ? shareable.single.name
+          : '${shareable.length} items');
   final body = <String, dynamic>{
     'shareId': shareIdGenerator(),
     'title': title,

@@ -288,11 +288,11 @@ attachments).
 
 ### Tests
 
-- [ ] T048 [P] [US6] In `app/test/music/music_detail_views_test.dart`, check that the album page has a Share action that opens the sheet with one target per album Track and the album name as the default link title
+- [x] T048 [P] [US6] In `app/test/music/music_detail_views_test.dart`, check that the album page has a Share action that opens the sheet with one target per album Track and the album name as the default link title
 
 ### Implementation
 
-- [ ] T049 [US6] In `app/lib/src/music/music_detail_views.dart`, add Share to the album page actions. Targets come from the loaded album Tracks' `path`s, with the album name passed as the default title (research.md R12).
+- [x] T049 [US6] In `app/lib/src/music/music_detail_views.dart`, add Share to the album page actions. Targets come from the loaded album Tracks' `path`s, with the album name passed as the default title (research.md R12).
 
 **Checkpoint**: Every placement in FR-002 is done.
 
