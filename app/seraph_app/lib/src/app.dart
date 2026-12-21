@@ -46,6 +46,40 @@ List<GetPage<dynamic>> musicPages() => [
       ...musicDeepLinkPages(),
     ];
 
+/// The share-mode routes; shared with the route tests so they exercise the
+/// real pages. The `/share` binding registers everything ShareView's
+/// single-file branch reads: the tagged FileViewerController and the
+/// VideoPlayerController the file viewer's app bar asks for (missing it
+/// crashed every single-file share link - T052 walkthrough).
+List<GetPage<dynamic>> shareModePages() => [
+      GetPage(
+          name: ShareController.routeName,
+          page: () {
+            if (Get.find<ShareController>().isDir.value) {
+              Get.find<FileBrowserController>()
+                  .setPathFromRoute(Get.parameters['path']);
+            }
+            return const ShareView();
+          },
+          transition: Transition.noTransition,
+          binding: BindingsBuilder(() {
+            Get.put(FileViewerController(), tag: 'shareview');
+            Get.put(VideoPlayerController());
+          })),
+      GetPage(
+          name: FileViewerView.routeName,
+          page: () => const FileViewerView(),
+          binding: BindingsBuilder(() {
+            Get.put(FileViewerController());
+            Get.put(VideoPlayerController());
+          })),
+      GetPage(
+          name: AudioPlayerView.routeName,
+          page: () => const AudioPlayerView(),
+          opaque: false,
+          transition: Transition.downToUp),
+    ];
+
 /// The Widget that configures your application.
 class MyApp extends StatelessWidget {
   const MyApp({
@@ -58,32 +92,7 @@ class MyApp extends StatelessWidget {
 
     List<GetPage<dynamic>> pages;
     if (shareController.shareMode.value) {
-      pages = [
-        GetPage(
-            name: ShareController.routeName,
-            page: () {
-              if (shareController.isDir.value) {
-                Get.find<FileBrowserController>()
-                    .setPathFromRoute(Get.parameters['path']);
-              }
-              return const ShareView();
-            },
-            transition: Transition.noTransition,
-            binding: BindingsBuilder(() {
-              Get.put(FileViewerController(), tag: 'shareview');
-            })),
-        GetPage(
-            name: FileViewerView.routeName,
-            page: () => const FileViewerView(),
-            binding: BindingsBuilder(() {
-              Get.put(FileViewerController());
-            })),
-        GetPage(
-            name: AudioPlayerView.routeName,
-            page: () => const AudioPlayerView(),
-            opaque: false,
-            transition: Transition.downToUp),
-      ];
+      pages = shareModePages();
     } else {
       pages = [
         GetPage(
