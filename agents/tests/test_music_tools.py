@@ -107,7 +107,7 @@ async def _run(
     tools: Sequence[tuple[str, dict[str, Any]]], music: FakeMusicClient
 ) -> tuple[list[ToolReturnPart], list]:
     """Run one turn calling ``tools`` in order; return its tool returns and collected links."""
-    chat_agent = _factory(tool_script(tools), music).create("alice", [])
+    chat_agent = _factory(tool_script(tools), music).create("alice", [], session_id="session-1")
     result = await chat_agent.agent.run("ask about music", deps=chat_agent.deps)
     returns = [
         part
@@ -278,7 +278,7 @@ async def test_the_tool_list_contains_no_playback_or_edit_tool() -> None:
         return ModelResponse(parts=[TextPart("done")])
 
     chat_agent = _factory(FunctionModel(respond), FakeMusicClient(folders=[FOLDER]), with_files=True).create(
-        "alice", []
+        "alice", [], session_id="session-1"
     )
     await chat_agent.agent.run("ask about music", deps=chat_agent.deps)
 

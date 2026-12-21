@@ -7,7 +7,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chat.agent_factory import load_history
-from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState
+from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState, GeneratedImage
 
 
 @dataclass(frozen=True)
@@ -132,6 +132,7 @@ class SessionService:
         if session is None:
             return False
 
+        await self._session.execute(delete(GeneratedImage).where(GeneratedImage.session_id == session_id))
         await self._session.execute(delete(ChatTurnSource).where(ChatTurnSource.session_id == session_id))
         await self._session.execute(delete(ChatTurnFailure).where(ChatTurnFailure.session_id == session_id))
         await self._session.execute(delete(ChatTurnState).where(ChatTurnState.session_id == session_id))

@@ -20,7 +20,7 @@ async def _agent_info(factory: AgentFactory) -> AgentInfo:
         captured.append(info)
         return ModelResponse(parts=[TextPart("ok")])
 
-    chat_agent = factory.create("alice", [])
+    chat_agent = factory.create("alice", [], session_id="session-1")
     with chat_agent.agent.override(model=FunctionModel(respond)):
         await chat_agent.agent.run("hi", deps=chat_agent.deps)
     return captured[0]
@@ -77,6 +77,24 @@ async def test_agent_factory_sends_the_prompt_and_current_time(monkeypatch: pyte
     assert info.instructions is not None
     assert info.instructions.startswith(DOCUMENT_CHAT_PROMPT.strip())
     assert "Current date/time: 2026-06-14T12:00+00:00" in info.instructions
+
+
+def test_agent_factory_scopes_per_turn_state_to_the_chat_session() -> None:
+    first = _factory().create("alice", [], session_id="session-1")
+    second = _factory().create("alice", [], session_id="session-2")
+
+    assert first.deps.session_id == "session-1"
+    assert second.deps.session_id == "session-2"
+    assert first.deps.images is None
+    assert first.deps.generated_image is None
+    assert first.deps.proposal is None
+    assert first.deps.photo_search_used is False
+    assert first.deps.generation_attempted is False
+
+    first.deps.photo_search_used = True
+    first.deps.generation_attempted = True
+    assert second.deps.photo_search_used is False
+    assert second.deps.generation_attempted is False
 
 
 def test_current_datetime_has_minute_precision_and_offset() -> None:

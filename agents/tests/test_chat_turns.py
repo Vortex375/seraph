@@ -3,15 +3,25 @@ from typing import Any
 
 import pytest
 from pydantic_ai import ModelAuthenticationError, ModelMessage, ModelResponse, TextPart, ToolReturnPart, UserPromptPart
-from pydantic_ai.models.function import AgentInfo, DeltaToolCall
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from chat.agent_factory import AgentFactory, load_history
+from chat.agent_factory import AgentFactory, ChatAgent, load_history
 from chat.session_service import SessionService
 from chat.turns import MISSING_CREDENTIALS_MESSAGE, TurnEvent, run_turn
 from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState
-from tests.support import SPEC_CITATION, search_then_answer
+from tests.support import SPEC_CITATION, StubRetrieval, StubSpaces, search_then_answer
+
+
+class _RecordingFactory(AgentFactory):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.created_session_ids: list[str] = []
+
+    def create(self, user_id: str, history: list[ModelMessage], session_id: str) -> ChatAgent:
+        self.created_session_ids.append(session_id)
+        return super().create(user_id, history, session_id)
 
 
 async def _seed_session(
@@ -54,6 +64,23 @@ async def test_run_turn_streams_reply_and_persists_turn(
     assert chat_session is not None
     history = load_history(chat_session.agent_state)
     assert history is not None and {m.run_id for m in history} == {turn_id}
+
+
+@pytest.mark.asyncio
+async def test_run_turn_passes_its_session_id_to_the_agent_factory(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await _seed_session(session_factory)
+    factory = _RecordingFactory(
+        model=FunctionModel(stream_function=search_then_answer),
+        retrieval_service=StubRetrieval(),
+        spaces_client=StubSpaces(),
+    )
+
+    events = await _run(session_factory, factory)
+
+    assert events[-1].type == "done"
+    assert factory.created_session_ids == ["session-1"]
 
 
 @pytest.mark.asyncio
