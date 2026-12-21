@@ -168,6 +168,16 @@ playlist), created only from what the agent's tools returned and stored with
 the answer so it keeps working.
 _Avoid_: citation, source, URL
 
+**Generated Image**:
+A picture created by the image model at the user's request. Belongs to one answer in one
+chat; knows the description it was made from, the Reference Photos used, and the earlier Generated Image it was
+refined from, if any. Not a Gallery Item unless the user saves it into a Gallery Source Folder.
+_Avoid_: generated photo, AI image, image (unqualified)
+
+**Reference Photo**:
+A photo from the user's library that the user confirmed as input for a Generated Image.
+_Avoid_: reference image, input photo, source photo
+
 ### Operations
 
 **Job**:
