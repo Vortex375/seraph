@@ -5,8 +5,7 @@
 // Seraph is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License
 // as published by the Free Software Foundation,
-// either version 3 of the License, or (at your option)
-// any later version.
+// either version 3 of the License, or (at your option) any later version.
 
 // Seraph is distributed in the hope that it will be useful,
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -22,6 +21,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats.go"
@@ -72,33 +73,88 @@ func New(p Params) Result {
 	}
 }
 
-func (h *sharesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicApiGroup *gin.RouterGroup) {
-	getShare := func(ctx *gin.Context, share *shares.SharePrototype) {
-		req := shares.ShareCrudRequest{
-			Operation: "READ",
-			Share:     entities.MakePrototype(share),
-		}
+const (
+	// validationErrorPrefix marks the shares service's validation errors,
+	// which the gateway maps to 400 (contracts/shares-api.md).
+	validationErrorPrefix = "invalid "
+	// notFoundError is the shares service's error string for a share that
+	// does not exist or does not belong to the caller.
+	notFoundError = "share not found"
+)
 
-		res := shares.ShareCrudResponse{}
-		err := messaging.Request(ctx.Request.Context(), h.nc, shares.ShareCrudTopic, messaging.Json(&req), messaging.Json(&res))
-		if err != nil {
-			ctx.AbortWithError(http.StatusInternalServerError, err)
-			return
-		}
+// abortWithCrudError aborts the request with the status contracts/shares-api.md
+// assigns to the shares service's error string: validation errors are 400, a
+// missing or foreign share on PUT/DELETE is 404, anything else is 500.
+// single enables the 404 mapping for the operations that address a single
+// share by id.
+func abortWithCrudError(ctx *gin.Context, errMsg string, single bool) {
+	switch {
+	case strings.HasPrefix(errMsg, validationErrorPrefix):
+		ctx.AbortWithError(http.StatusBadRequest, errors.New(errMsg))
+	case single && errMsg == notFoundError:
+		ctx.AbortWithError(http.StatusNotFound, errors.New(errMsg))
+	default:
+		ctx.AbortWithError(http.StatusInternalServerError, errors.New(errMsg))
+	}
+}
 
-		if res.Error != "" {
-			//TODO: make better
-			ctx.AbortWithError(http.StatusInternalServerError, errors.New(res.Error))
-			return
-		}
+// ownedShareResponse is a [shares.Share] as returned to its owner, adding the
+// share's creation time derived from its internal ObjectID.
+type ownedShareResponse struct {
+	shares.Share
+	CreatedAt string `json:"createdAt"`
+}
 
-		if res.Share == nil {
-			// a nil slice encodes as null, which the app cannot iterate
-			res.Share = []shares.Share{}
-		}
-		ctx.JSON(http.StatusOK, res.Share)
+// publicShareView is what GET /public-api/shares/:shareId returns: the only
+// fields a share recipient needs. It never carries the owner account, the
+// internal ObjectID, or the items' provider IDs and paths (FR-023, R6).
+type publicShareView struct {
+	ShareId     string `json:"shareId"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	ReadOnly    bool   `json:"readOnly"`
+	IsDir       bool   `json:"isDir"`
+}
+
+// readShares performs a READ against the shares service and returns the shares
+// it found, aborting the request on transport or service errors. The service
+// returns them newest first.
+func (h *sharesHandler) readShares(ctx *gin.Context, share *shares.SharePrototype) []shares.Share {
+	req := shares.ShareCrudRequest{
+		Operation: "READ",
+		Share:     entities.MakePrototype(share),
 	}
 
+	res := shares.ShareCrudResponse{}
+	err := messaging.Request(ctx.Request.Context(), h.nc, shares.ShareCrudTopic, messaging.Json(&req), messaging.Json(&res))
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, err)
+		return nil
+	}
+
+	if res.Error != "" {
+		abortWithCrudError(ctx, res.Error, false)
+		return nil
+	}
+
+	if res.Share == nil {
+		// a nil slice encodes as null, which the app cannot iterate
+		res.Share = []shares.Share{}
+	}
+	return res.Share
+}
+
+// ownedShares adds each share's creation time, derived from its internal
+// ObjectID, to the shares as returned to the owner.
+func ownedShares(found []shares.Share) []ownedShareResponse {
+	out := make([]ownedShareResponse, 0, len(found))
+	for _, s := range found {
+		out = append(out, ownedShareResponse{Share: s, CreatedAt: s.Id.Timestamp().Format(time.RFC3339)})
+	}
+	return out
+}
+
+func (h *sharesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicApiGroup *gin.RouterGroup) {
 	publicApiGroup.GET("shares/:shareId", func(ctx *gin.Context) {
 		shareId := ctx.Param("shareId")
 
@@ -111,7 +167,25 @@ func (h *sharesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 
 		share.ShareId.Set(shareId)
 
-		getShare(ctx, share)
+		found := h.readShares(ctx, share)
+		if ctx.IsAborted() {
+			return
+		}
+
+		views := make([]publicShareView, 0, len(found))
+		for _, s := range found {
+			views = append(views, publicShareView{
+				ShareId:     s.ShareId,
+				Title:       s.Title,
+				Description: s.Description,
+				ReadOnly:    s.ReadOnly,
+				// isDir is false only for a share of a single file (R6);
+				// every other share - including a share of one folder -
+				// opens a folder browser.
+				IsDir: !(len(s.Items) == 1 && !s.Items[0].IsDir),
+			})
+		}
+		ctx.JSON(http.StatusOK, views)
 	})
 
 	apiGroup.GET("shares", func(ctx *gin.Context) {
@@ -121,7 +195,11 @@ func (h *sharesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 
 		share.Owner.Set(owner)
 
-		getShare(ctx, share)
+		found := h.readShares(ctx, share)
+		if ctx.IsAborted() {
+			return
+		}
+		ctx.JSON(http.StatusOK, ownedShares(found))
 	})
 
 	apiGroup.GET("shares/:shareId", func(ctx *gin.Context) {
@@ -133,7 +211,11 @@ func (h *sharesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 		share.ShareId.Set(shareId)
 		share.Owner.Set(owner)
 
-		getShare(ctx, share)
+		found := h.readShares(ctx, share)
+		if ctx.IsAborted() {
+			return
+		}
+		ctx.JSON(http.StatusOK, ownedShares(found))
 	})
 
 	apiGroup.POST("shares", func(ctx *gin.Context) {
@@ -142,6 +224,7 @@ func (h *sharesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 
 		if err != nil {
 			h.log.Error("While creating share: error reading request", "error", err)
+			ctx.AbortWithError(http.StatusBadRequest, err)
 			return
 		}
 
@@ -160,8 +243,7 @@ func (h *sharesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 		}
 
 		if res.Error != "" {
-			//TODO: make better
-			ctx.AbortWithError(http.StatusInternalServerError, errors.New(res.Error))
+			abortWithCrudError(ctx, res.Error, false)
 			return
 		}
 
@@ -175,7 +257,8 @@ func (h *sharesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 		err := ctx.BindJSON(share)
 
 		if err != nil {
-			h.log.Error("While creating share: error reading request", "error", err)
+			h.log.Error("While updating share: error reading request", "error", err)
+			ctx.AbortWithError(http.StatusBadRequest, err)
 			return
 		}
 
@@ -195,8 +278,7 @@ func (h *sharesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 		}
 
 		if res.Error != "" {
-			//TODO: make better
-			ctx.AbortWithError(http.StatusInternalServerError, errors.New(res.Error))
+			abortWithCrudError(ctx, res.Error, true)
 			return
 		}
 
@@ -222,8 +304,7 @@ func (h *sharesHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, public
 		}
 
 		if res.Error != "" {
-			//TODO: make better
-			ctx.AbortWithError(http.StatusInternalServerError, errors.New(res.Error))
+			abortWithCrudError(ctx, res.Error, true)
 			return
 		}
 

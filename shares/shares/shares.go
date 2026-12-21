@@ -377,7 +377,7 @@ func (s *SharesProvider) handleCrud(ctx context.Context, req *ShareCrudRequest) 
 
 		if !req.Share.ShareId.IsDefined() {
 			return &ShareCrudResponse{
-				Error: "shareID is required for CREATE operation",
+				Error: validationErrorPrefix + "shareID is required for CREATE operation",
 			}
 		}
 		if !req.Share.Items.IsDefined() {
@@ -411,14 +411,14 @@ func (s *SharesProvider) handleCrud(ctx context.Context, req *ShareCrudRequest) 
 
 		if !req.Share.ShareId.IsDefined() {
 			return &ShareCrudResponse{
-				Error: "shareID is required for UPDATE operation",
+				Error: validationErrorPrefix + "shareID is required for UPDATE operation",
 			}
 		}
 		// R7: the shares service enforces ownership itself rather than trusting
 		// the caller, so an UPDATE without an owner is refused.
 		if !req.Share.Owner.IsDefined() {
 			return &ShareCrudResponse{
-				Error: "owner is required for UPDATE operation",
+				Error: validationErrorPrefix + "owner is required for UPDATE operation",
 			}
 		}
 
@@ -448,7 +448,7 @@ func (s *SharesProvider) handleCrud(ctx context.Context, req *ShareCrudRequest) 
 		}
 		if len(set) == 0 {
 			return &ShareCrudResponse{
-				Error: "at least one of title, description, readOnly or items must be set for UPDATE operation",
+				Error: validationErrorPrefix + "at least one of title, description, readOnly or items must be set for UPDATE operation",
 			}
 		}
 
@@ -476,14 +476,14 @@ func (s *SharesProvider) handleCrud(ctx context.Context, req *ShareCrudRequest) 
 
 		if !req.Share.ShareId.IsDefined() {
 			return &ShareCrudResponse{
-				Error: "shareID is required for DELETE operation",
+				Error: validationErrorPrefix + "shareID is required for DELETE operation",
 			}
 		}
 		// R7 (defence in depth): only the owner may revoke, so a DELETE without
 		// an owner is refused and the filter always matches shareId AND owner.
 		if !req.Share.Owner.IsDefined() {
 			return &ShareCrudResponse{
-				Error: "owner is required for DELETE operation",
+				Error: validationErrorPrefix + "owner is required for DELETE operation",
 			}
 		}
 

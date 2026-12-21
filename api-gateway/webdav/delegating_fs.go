@@ -98,18 +98,35 @@ func (f *delegatingFs) getFsAndPath(ctx context.Context, op string, name string)
 
 	// "share mode"
 	case "s":
-
-		resolvedProviderId, resolvedPath, readOnly, err := f.resolveShare(ctx, providerId, path)
+		resolveRes, err := f.resolveShareResponse(ctx, providerId, path)
 		if err != nil {
 			return nil, "", err
 		}
-		if resolvedProviderId == "" {
-			return nil, "", fs.ErrNotExist
+
+		if resolveRes.ProviderId == "" {
+			if len(resolveRes.Entries) == 0 {
+				// an unknown share, or a share whose root has no reachable entry
+				return nil, "", fs.ErrNotExist
+			}
+			// a share that presents its items as a folder: serve its root
+			// as a read-only virtual directory of the reachable entries
+			rootFs, err := newShareRootFs(ctx, resolveRes.Entries, func(ctx context.Context, name string) (bool, error) {
+				entryRes, err := f.resolveShareResponse(ctx, providerId, name)
+				if err != nil {
+					return false, err
+				}
+				return entryRes.ProviderId != "", nil
+			})
+			if err != nil {
+				return nil, "", err
+			}
+			f.log.Debug("serving virtual share root", "shareId", providerId, "entries", len(rootFs.entries))
+			return rootFs, providerId, nil
 		}
 
-		f.log.Debug(fmt.Sprintf("resolved %s:%s to %s:%s", providerId, path, resolvedProviderId, resolvedPath), "providerId", providerId, "path", path, "resolvedProviderId", resolvedProviderId, "resolvedPath", resolvedPath)
+		f.log.Debug(fmt.Sprintf("resolved %s:%s to %s:%s", providerId, path, resolveRes.ProviderId, resolveRes.Path), "providerId", providerId, "path", path, "resolvedProviderId", resolveRes.ProviderId, "resolvedPath", resolveRes.Path)
 
-		return f.providerFs(resolvedProviderId, readOnly), resolvedPath, nil
+		return f.providerFs(resolveRes.ProviderId, resolveRes.ReadOnly), resolveRes.Path, nil
 
 	// invalid mode
 	default:
@@ -194,24 +211,23 @@ func (f *delegatingFs) resolveSpace(ctx context.Context, spaceProviderId string,
 	return res.ProviderId, path.Join(res.Path, filePath), res.ReadOnly, nil
 }
 
-func (f *delegatingFs) resolveShare(ctx context.Context, shareId string, filePath string) (string, string, bool, error) {
+func (f *delegatingFs) resolveShareResponse(ctx context.Context, shareId string, filePath string) (shares.ShareResolveResponse, error) {
 	cache := ctx.Value(shareResolveCacheKey{}).(map[string]shares.ShareResolveResponse)
 	var resolveRes shares.ShareResolveResponse
 	if fromCache, ok := cache[shareId+filePath]; ok {
-		resolveRes = fromCache
-	} else {
-		resolveReq := shares.ShareResolveRequest{
-			ShareId: shareId,
-			Path:    filePath,
-		}
-		err := messaging.Request(ctx, f.server.nc, shares.ShareResolveTopic, messaging.Json(&resolveReq), messaging.Json(&resolveRes))
-		if err != nil {
-			return "", "", false, err
-		}
-		if resolveRes.Error != "" {
-			return "", "", false, errors.New(resolveRes.Error)
-		}
-		cache[shareId+filePath] = resolveRes
+		return fromCache, nil
 	}
-	return resolveRes.ProviderId, resolveRes.Path, resolveRes.ReadOnly, nil
+	resolveReq := shares.ShareResolveRequest{
+		ShareId: shareId,
+		Path:    filePath,
+	}
+	err := messaging.Request(ctx, f.server.nc, shares.ShareResolveTopic, messaging.Json(&resolveReq), messaging.Json(&resolveRes))
+	if err != nil {
+		return shares.ShareResolveResponse{}, err
+	}
+	if resolveRes.Error != "" {
+		return shares.ShareResolveResponse{}, errors.New(resolveRes.Error)
+	}
+	cache[shareId+filePath] = resolveRes
+	return resolveRes, nil
 }

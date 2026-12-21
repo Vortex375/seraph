@@ -73,17 +73,17 @@ the Share Sheet skeleton. Every story builds on these.
 
 ### Gateway
 
-- [ ] T009 In `api-gateway/shares/shares.go`:
+- [x] T009 In `api-gateway/shares/shares.go`:
   - Add `createdAt` (RFC 3339 from `Share._id`, data-model.md Share._id) to the owner GET responses.
   - Make `GET /public-api/shares/:shareId` return only `shareId`, `title`, `description`, `readOnly` and `isDir` (`false` only for a one-file share) (research.md R6, contracts/shares-api.md).
   - Map validation errors to `400` and missing or foreign shares on PUT and DELETE to `404`.
-- [ ] T010 [P] Write the test first. In `api-gateway/webdav/share_root_fs_test.go`, cover the virtual root with a stub item resolver:
+- [x] T010 [P] Write the test first. In `api-gateway/webdav/share_root_fs_test.go`, cover the virtual root with a stub item resolver:
   - entries are listed with real Stat info
   - an unreachable entry is omitted
   - zero reachable entries give `fs.ErrNotExist` (404)
   - Mkdir, OpenFile for write, RemoveAll and Rename on the root are refused
-- [ ] T011 Add `api-gateway/webdav/share_root_fs.go`, a read-only virtual directory built from `ShareResolveResponse.Entries`, modelled on `api-gateway/webdav/spaces_fs.go`. In `api-gateway/webdav/delegating_fs.go` `getFsAndPath`, case `"s"`, return it when the resolve response carries entries (depends on T006, T010).
-- [ ] T012 In `api-gateway/download/download.go`, make `/download/s/<id>` on a share root with entries stream a ZIP of the reachable entries; the one-file and inside-item paths stay unchanged (contracts/shares-api.md, Recipient content paths)
+- [x] T011 Add `api-gateway/webdav/share_root_fs.go`, a read-only virtual directory built from `ShareResolveResponse.Entries`, modelled on `api-gateway/webdav/spaces_fs.go`. In `api-gateway/webdav/delegating_fs.go` `getFsAndPath`, case `"s"`, return it when the resolve response carries entries (depends on T006, T010).
+- [x] T012 In `api-gateway/download/download.go`, make `/download/s/<id>` on a share root with entries stream a ZIP of the reachable entries; the one-file and inside-item paths stay unchanged (contracts/shares-api.md, Recipient content paths)
 
 ### App: share service and sheet skeleton
 
