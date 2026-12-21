@@ -1,7 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:seraph_app/src/file_browser/file_service.dart';
+import 'package:seraph_app/src/login/login_controller.dart';
+import 'package:seraph_app/src/settings/settings_controller.dart';
+import 'package:seraph_app/src/share/android_share_bridge.dart';
+import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
+
+import '../gallery/gallery_test_support.dart';
 
 /// A server-backed target: `serverPath` is `<spaceProviderId>/<path>`.
 ShareTarget serverTarget(String name, {bool isDir = false}) => ShareTarget(
@@ -175,6 +184,15 @@ void main() {
       expect(web.label, 'Open in new tab');
     });
 
+    test('the Open with failure message is platform-specific', () {
+      // A Web launch failure must not read as the Android "no app handles
+      // this type" answer.
+      expect(shareOpenFailedMessage(isWeb: true),
+          'The file could not be opened in a new tab');
+      expect(shareOpenFailedMessage(isWeb: false),
+          'No app on this device can open this file type');
+    });
+
     test('no Share link in share mode (FR-024)', () {
       final actions = shareSheetActions(
         targets: [serverTarget('a.jpg')],
@@ -299,6 +317,192 @@ void main() {
       expect(find.text('Send file'), findsNothing);
       expect(find.text('Create share link'), findsOneWidget);
       expect(find.text('Open with…'), findsOneWidget);
+    });
+  });
+
+  group('Open with on Web (T019, FR-006, research.md R11)', () {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final binding = TestDefaultBinaryMessengerBinding.instance;
+
+    late List<MethodCall> launches;
+
+    setUp(() {
+      launches = [];
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+          (call) async {
+        launches.add(call);
+        return true;
+      });
+      Get.testMode = true;
+      Get.reset();
+      Get.put<SettingsController>(FakeSettingsController('https://seraph.test'));
+      Get.put<LoginController>(FakeLoginController());
+      Get.put<ShareController>(FakeShareController());
+    });
+
+    tearDown(() {
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      Get.reset();
+    });
+
+    test('opens the file URL from FileService in a new tab', () async {
+      Get.put<FileService>(FileService(Get.find(), Get.find(), Get.find()));
+
+      final opened = ShareOpenWith.fromServices();
+      final result = await opened.openOnWeb(
+          const ShareTarget(name: 'a.pdf', serverPath: 'space-a/docs/a.pdf'));
+
+      expect(result, isTrue);
+      expect(launches.single.method, 'launch');
+      expect((launches.single.arguments as Map)['url'],
+          'https://seraph.test/dav/p/space-a/docs/a.pdf');
+    });
+
+    test('uses the /dav/s URL in share mode (T030)', () async {
+      Get.find<ShareController>().shareMode.value = true;
+      Get.put<FileService>(FileService(Get.find(), Get.find(), Get.find()));
+
+      final opened = ShareOpenWith.fromServices();
+      await opened.openOnWeb(
+          const ShareTarget(name: 'a.pdf', serverPath: 'space-a/docs/a.pdf'));
+
+      expect((launches.single.arguments as Map)['url'],
+          'https://seraph.test/dav/s/space-a/docs/a.pdf');
+    });
+
+    test('a target without a server path is not launched', () async {
+      Get.put<FileService>(FileService(Get.find(), Get.find(), Get.find()));
+
+      final opened = ShareOpenWith.fromServices();
+      final result = await opened.openOnWeb(deviceTarget('b.jpg'));
+
+      expect(result, isFalse);
+      expect(launches, isEmpty);
+    });
+  });
+
+  group('Open with on Android (T030)', () {
+    late List<MethodCall> nativeCalls;
+
+    setUp(() {
+      nativeCalls = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel(AndroidShareBridge.kChannel), (call) async {
+        nativeCalls.add(call);
+        return true;
+      });
+      Get.testMode = true;
+      Get.reset();
+      Get.put<SettingsController>(FakeSettingsController('https://seraph.test'));
+      Get.put<LoginController>(FakeLoginController());
+      Get.put<ShareController>(FakeShareController());
+      Get.put<FileService>(FileService(Get.find(), Get.find(), Get.find()));
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel(AndroidShareBridge.kChannel), null);
+      Get.reset();
+    });
+
+    test('a device copy goes to openDeviceCopy', () async {
+      final opened = ShareOpenWith.fromServices();
+
+      final result = await opened.openOnAndroid(deviceTarget('b.jpg'));
+
+      expect(result, isTrue);
+      expect(nativeCalls.single.method, 'openDeviceCopy');
+      expect(nativeCalls.single.arguments, {
+        'relativePath': 'photos/b.jpg',
+        'displayName': 'b.jpg',
+        'mimeType': 'image/jpeg',
+      });
+    });
+
+    test('a server file goes to openWith with the file URL', () async {
+      final opened = ShareOpenWith.fromServices();
+
+      final result = await opened.openOnAndroid(
+          const ShareTarget(
+              name: 'a.pdf',
+              serverPath: 'space-a/docs/a.pdf',
+              mimeType: 'application/pdf',
+              size: 1024));
+
+      expect(result, isTrue);
+      expect(nativeCalls.single.method, 'openWith');
+      expect(nativeCalls.single.arguments, {
+        'url': 'https://seraph.test/dav/p/space-a/docs/a.pdf',
+        'name': 'a.pdf',
+        'mimeType': 'application/pdf',
+        'size': 1024,
+      });
+    });
+
+    testWidgets('the sheet hands the single target to the opener',
+        (tester) async {
+      final seen = <ShareTarget>[];
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => showShareSheet(
+                context,
+                [serverTarget('a.jpg')],
+                openWith: ShareOpenWith(
+                  openOnWeb: (target) async {
+                    seen.add(target);
+                    return true;
+                  },
+                  openOnAndroid: (target) async {
+                    seen.add(target);
+                    return true;
+                  },
+                ),
+              ),
+              child: const Text('open sheet'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open sheet'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open with…'));
+      await tester.pumpAndSettle();
+
+      // The test host is not Web, so the Android half ran with the one
+      // target the sheet was opened for.
+      expect(seen.single.serverPath, 'space/a.jpg');
+    });
+
+    testWidgets('a false result says no app can open the type',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => showShareSheet(
+                context,
+                [serverTarget('a.jpg')],
+                openWith: ShareOpenWith(
+                  openOnWeb: (target) async => true,
+                  openOnAndroid: (target) async => false,
+                ),
+              ),
+              child: const Text('open sheet'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open sheet'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open with…'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No app on this device can open this file type'),
+          findsOneWidget);
     });
   });
 }

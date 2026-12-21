@@ -123,17 +123,17 @@ order, and Web shows no Send (quickstart Q5, the single-item rows).
 
 ### Tests
 
-- [ ] T018 [P] [US2] In `app/test/share/share_placements_test.dart`, check that the file viewer app bar, a Track menu (`TrackMenuButton`) and the now-playing view each show a Share button that opens the sheet with the expected targets. Use the existing fakes in `app/test/music/`.
+- [x] T018 [P] [US2] In `app/test/share/share_placements_test.dart`, check that the file viewer app bar, a Track menu (`TrackMenuButton`) and the now-playing view each show a Share button that opens the sheet with the expected targets. Use the existing fakes in `app/test/music/`.
 
 ### Implementation
 
-- [ ] T019 [US2] In `app/lib/src/share/share_sheet.dart`, implement Open with on Web: `launchUrl(fileService.getFileUrl(path), webOnlyWindowName: '_blank')` (research.md R11). Then remove `FileViewerController.openExternally` in `app/lib/src/file_viewer/file_viewer_controller.dart`.
-- [ ] T020 [US2] In `app/lib/src/file_viewer/file_viewer_view.dart`, replace the `open_in_new` app-bar button with the Share button for the open file (FR-004)
-- [ ] T021 [P] [US2] In `app/lib/src/file_browser/file_browser_list_view.dart`, replace the per-item "Share" menu entry with "Share", which opens the sheet. The shared-item badge also opens the sheet.
-- [ ] T022 [P] [US2] In `app/lib/src/file_browser/file_browser_grid_view.dart`, add "Share" to the item popup menu
-- [ ] T023 [P] [US2] In `app/lib/src/gallery/gallery_photo_viewer.dart`, add a Share app-bar action. It builds the `ShareTarget` from the Gallery Item: `serverPath` from `spaceDisplayPath` when `providerId` is set, and `deviceRef` from the device copy (data-model.md ShareTarget.serverPath, ShareTarget.deviceRef).
-- [ ] T024 [P] [US2] In `app/lib/src/music/music_detail_views.dart`, add "Share" to `TrackMenuButton`, with the target from the Track's `path` (FR-023a)
-- [ ] T025 [P] [US2] In `app/lib/src/media_player/audio_player_view.dart`, add a Share action for the current Track
+- [x] T019 [US2] In `app/lib/src/share/share_sheet.dart`, implement Open with on Web: `launchUrl(fileService.getFileUrl(path), webOnlyWindowName: '_blank')` (research.md R11). Then remove `FileViewerController.openExternally` in `app/lib/src/file_viewer/file_viewer_controller.dart`.
+- [x] T020 [US2] In `app/lib/src/file_viewer/file_viewer_view.dart`, replace the `open_in_new` app-bar button with the Share button for the open file (FR-004)
+- [x] T021 [P] [US2] In `app/lib/src/file_browser/file_browser_list_view.dart`, replace the per-item "Share" menu entry with "Share", which opens the sheet. The shared-item badge also opens the sheet.
+- [x] T022 [P] [US2] In `app/lib/src/file_browser/file_browser_grid_view.dart`, add "Share" to the item popup menu
+- [x] T023 [P] [US2] In `app/lib/src/gallery/gallery_photo_viewer.dart`, add a Share app-bar action. It builds the `ShareTarget` from the Gallery Item: `serverPath` from `spaceDisplayPath` when `providerId` is set, and `deviceRef` from the device copy (data-model.md ShareTarget.serverPath, ShareTarget.deviceRef).
+- [x] T024 [P] [US2] In `app/lib/src/music/music_detail_views.dart`, add "Share" to `TrackMenuButton`, with the target from the Track's `path` (FR-023a)
+- [x] T025 [P] [US2] In `app/lib/src/media_player/audio_player_view.dart`, add a Share action for the current Track
 
 **Checkpoint**: The sheet is reachable from every single-item placement, and Open with works on Web.
 
@@ -159,7 +159,7 @@ device copy.
   - the native→Dart `authHeaders` call, posted to the main looper with a 10 s timeout
 - [x] T028 [US1] In `app/android/app/src/main/AndroidManifest.xml`, declare `RelayProvider` (`${applicationId}.relay`, `exported="false"`, `grantUriPermissions="true"`). Add `<queries>` intents for `ACTION_VIEW` on `content` with any MIME type.
 - [x] T029 [US1] Create `app/lib/src/share/android_share_bridge.dart`, the Dart client for the `seraph/share` channel. It handles `authHeaders` by returning `FileService.getRequestHeaders()` after `LoginController.refreshTokenIfNeeded(force: ...)`.
-- [ ] T030 [US1] In `app/lib/src/share/share_sheet.dart`, implement Open with on Android:
+- [x] T030 [US1] In `app/lib/src/share/share_sheet.dart`, implement Open with on Android:
   - a device copy goes to `openDeviceCopy`
   - otherwise call `openWith(url, name, mimeType, size)`, with the URL from `FileService.getFileUrl` (`/dav/s` in share mode) and `size`/`mimeType` per data-model.md ShareTarget.size and ShareTarget.mimeType
   - a `false` result shows "No app on this device can open this file type"

@@ -1,5 +1,13 @@
+import 'dart:developer' as developer;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
+import 'package:get/get.dart';
+import 'package:seraph_app/src/file_browser/file_service.dart';
+import 'package:seraph_app/src/share/android_share_bridge.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:webdav_client/webdav_client.dart' show File;
 
 /// What a Share button was pressed on (data-model.md ShareTarget), resolved
 /// before the sheet opens. A Device only Gallery Item has no [serverPath]
@@ -29,6 +37,77 @@ class ShareTarget {
   /// From listing / tags / MediaStore; needed by the relay (research.md R1).
   final String? mimeType;
   final int? size;
+}
+
+/// The ShareTarget the file browser and file viewer build for a WebDAV
+/// [file] - FR-002's file placements all share this shape.
+ShareTarget shareTargetForFile(File file) => ShareTarget(
+      name: file.name ?? file.path ?? '',
+      serverPath: file.path,
+      isDir: file.isDir ?? false,
+      mimeType: file.mimeType,
+      size: file.size,
+    );
+
+/// The MIME the Android relay falls back to when a target carries none
+/// (data-model.md ShareTarget.mimeType).
+const String kUnknownMimeType = 'application/octet-stream';
+
+/// What tapping "Open with" does, split by platform. The production
+/// implementation goes through [FileService] for the URL and, on Android,
+/// through [AndroidShareBridge]; tests inject their own.
+class ShareOpenWith {
+  const ShareOpenWith({required this.openOnWeb, required this.openOnAndroid});
+
+  /// FR-006 / research.md R11: the file in a new browser tab. Returns
+  /// whether the launch succeeded.
+  final Future<bool> Function(ShareTarget target) openOnWeb;
+
+  /// T030: the device copy when there is one, else the server file through
+  /// the relay. Returns `false` when no installed app handles the type.
+  final Future<bool> Function(ShareTarget target) openOnAndroid;
+
+  /// The process-wide bridge the Android opener uses, created on first use:
+  /// constructing it registers its native→Dart `authHeaders` handler once.
+  static AndroidShareBridge? _bridge;
+
+  /// The production opener. [bridge] is injectable for tests.
+  factory ShareOpenWith.fromServices({AndroidShareBridge? bridge}) {
+    AndroidShareBridge shareBridge() =>
+        bridge ??= _bridge ??= AndroidShareBridge.fromServices();
+    return ShareOpenWith(
+      openOnWeb: (target) async {
+        final serverPath = target.serverPath;
+        if (serverPath == null) {
+          // A Device only item has no URL to open on Web.
+          return false;
+        }
+        final fileService = Get.find<FileService>();
+        return await launchUrl(Uri.parse(fileService.getFileUrl(serverPath)),
+            webOnlyWindowName: '_blank');
+      },
+      openOnAndroid: (target) async {
+        if (target.deviceRef case final deviceRef?) {
+          return await shareBridge().openDeviceCopy(
+              deviceRef.relativePath,
+              deviceRef.displayName,
+              target.mimeType ?? kUnknownMimeType);
+        }
+        final serverPath = target.serverPath;
+        if (serverPath == null) {
+          return false;
+        }
+        final fileService = Get.find<FileService>();
+        // The URL carries `/dav/s` in share mode through FileService's
+        // path prefix (T030), so the relay reads the shared copy.
+        return await shareBridge().openWith(
+            fileService.getFileUrl(serverPath),
+            target.name,
+            target.mimeType ?? kUnknownMimeType,
+            target.size ?? 0);
+      },
+    );
+  }
 }
 
 /// The Share Sheet's actions, always in this order when offered
@@ -112,10 +191,19 @@ List<ShareSheetAction> shareSheetActions({
 /// The Share Sheet: a modal bottom sheet with the tiles from
 /// contracts/share-ui.md, in the order [shareSheetActions] produced them.
 class ShareSheet extends StatelessWidget {
-  const ShareSheet({super.key, required this.targets, required this.actions});
+  const ShareSheet({
+    super.key,
+    required this.targets,
+    required this.actions,
+    this.openWith,
+  });
 
   final List<ShareTarget> targets;
   final List<ShareSheetAction> actions;
+
+  /// Injectable "Open with" side effects; null uses the service-backed
+  /// default ([ShareOpenWith.fromServices]).
+  final ShareOpenWith? openWith;
 
   static const Map<ShareSheetActionKind, IconData> _icons = {
     ShareSheetActionKind.send: Icons.send,
@@ -138,25 +226,79 @@ class ShareSheet extends StatelessWidget {
                   ? null
                   : Text(action.disabledReason!),
               enabled: action.enabled,
-              onTap: action.enabled ? () => _handle(action.kind) : null,
+              onTap: action.enabled ? () => _handle(action.kind, context) : null,
             ),
         ],
       ),
     );
   }
 
-  void _handle(ShareSheetActionKind kind) {
-    // Stubbed tile handlers: the stories that own Send (FR-009, FR-011),
-    // Share link (FR-014, FR-015) and Open with (FR-005, FR-006) fill these
-    // in. Until then the sheet shows the rules and nothing more.
+  void _handle(ShareSheetActionKind kind, BuildContext context) {
     switch (kind) {
       case ShareSheetActionKind.send:
       case ShareSheetActionKind.shareLink:
-      case ShareSheetActionKind.openWith:
+        // Stubbed tile handlers: the stories that own Send (FR-009,
+        // FR-011) and Share link (FR-014, FR-015) fill these in - WP06.
+        // Until then the sheet shows the rules and nothing more.
         break;
+      case ShareSheetActionKind.openWith:
+        _openWith(context);
     }
   }
+
+  /// Open with, wired (T019 for Web, T030 for Android): the device copy
+  /// goes to the bridge's `openDeviceCopy`, everything else through
+  /// `openWith`; a `false` answer says no app can open the type.
+  Future<void> _openWith(BuildContext context) async {
+    final target = targets.single;
+    final opener = openWith ?? ShareOpenWith.fromServices();
+    final bool opened;
+    try {
+      opened = kIsWeb
+          ? await opener.openOnWeb(target)
+          : await opener.openOnAndroid(target);
+    } on PlatformException catch (err, stack) {
+      // The contract's NOT_FOUND (device copy gone) and NO_ACTIVITY.
+      developer.log('Open with failed: ${err.code}: ${err.message}',
+          name: 'seraph.share', error: err, stackTrace: stack);
+      if (context.mounted) {
+        _openFailedMessage(context);
+      }
+      return;
+    }
+    if (!opened && context.mounted) {
+      // A false answer: Android says no app handles the type, Web says the
+      // tab could not be opened (FR-003: a tap never fails silently).
+      _openFailedMessage(context);
+    }
+  }
+
+  void _openFailedMessage(BuildContext context) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text(shareOpenFailedMessage(isWeb: kIsWeb))));
+  }
 }
+
+/// What the sheet says when Open with could not open the file: the
+/// platform-specific wording, so a Web launch failure is not mistaken for
+/// the Android "no app handles this type" answer.
+String shareOpenFailedMessage({required bool isWeb}) => isWeb
+    ? 'The file could not be opened in a new tab'
+    : 'No app on this device can open this file type';
+
+/// Test seam (T018): [showShareSheet] records the target list it opened the
+/// sheet with - but only while [recordOpenedSheets] is set, so production
+/// builds carry no instrumentation and the list never grows. Tests set the
+/// flag in `setUp` and clear [openedSheets] there too.
+@visibleForTesting
+bool recordOpenedSheets = false;
+
+/// The target lists recorded while [recordOpenedSheets] is set, in call
+/// order.
+@visibleForTesting
+final List<List<ShareTarget>> openedSheets = [];
 
 /// Opens the Share Sheet for [targets] (FR-001: one sheet, one layout, from
 /// every Share button). [shareMode] marks a sheet opened while viewing
@@ -168,7 +310,11 @@ Future<void> showShareSheet(
   List<ShareTarget> targets, {
   bool shareMode = false,
   String? existingShareId,
+  ShareOpenWith? openWith,
 }) {
+  if (recordOpenedSheets) {
+    openedSheets.add(List.of(targets));
+  }
   final actions = shareSheetActions(
     targets: targets,
     isWeb: kIsWeb,
@@ -178,6 +324,7 @@ Future<void> showShareSheet(
   );
   return showModalBottomSheet<void>(
     context: context,
-    builder: (_) => ShareSheet(targets: targets, actions: actions),
+    builder: (_) => ShareSheet(
+        targets: targets, actions: actions, openWith: openWith),
   );
 }

@@ -17,6 +17,7 @@ import 'package:seraph_app/src/gallery/web_photo_view.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror_database.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_upload_backend.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_upload_service.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
 
 /// A gallery photo, full screen.
 ///
@@ -155,6 +156,34 @@ class _GalleryPhotoViewerViewState extends State<GalleryPhotoViewerView> {
         },
       ),
     ).whenComplete(() => _faceOverlay.value = null);
+  }
+
+  /// FR-002's Gallery placement: the Share Sheet for this Gallery Item.
+  ///
+  /// The target carries both locators (data-model.md ShareTarget): the
+  /// server original's `serverPath` from `spaceDisplayPath` when the item
+  /// has a provider, and the device copy's `deviceRef` when there is one -
+  /// Open with and Send then use the device copy when it exists and the
+  /// server original otherwise, never a thumbnail (FR-008).
+  void _share(GalleryItem item) {
+    final providerId = item.providerId;
+    final localRelativePath = item.localRelativePath;
+    final localDisplayName = item.localDisplayName;
+    showShareSheet(
+      context,
+      [
+        ShareTarget(
+          name: item.fileName,
+          serverPath:
+              providerId != null && providerId.isNotEmpty ? item.spaceDisplayPath : null,
+          deviceRef: localRelativePath != null && localDisplayName != null
+              ? (relativePath: localRelativePath, displayName: localDisplayName)
+              : null,
+          mimeType: item.mime.isEmpty ? null : item.mime,
+          size: item.size,
+        ),
+      ],
+    );
   }
 
   /// Ticket 19's "user presses a button on a photo and it lands in Seraph":
@@ -300,6 +329,18 @@ class _GalleryPhotoViewerViewState extends State<GalleryPhotoViewerView> {
                         );
                       }),
                     ),
+                  ValueListenableBuilder<int>(
+                    valueListenable: _currentIndex,
+                    builder: (context, index, _) => Obx(() {
+                      controller.revision.value;
+                      final item = _itemAt(index);
+                      return IconButton(
+                        icon: const Icon(Icons.share),
+                        tooltip: 'Share',
+                        onPressed: item == null ? null : () => _share(item),
+                      );
+                    }),
+                  ),
                   ValueListenableBuilder<int>(
                     valueListenable: _currentIndex,
                     builder: (context, index, _) => Obx(() {
