@@ -619,6 +619,106 @@ void main() {
       expect(chatService.refreshedSessionIds, contains('session-1'));
     });
 
+    test('confirmProposal sends the fixed text and exact proposal id', () async {
+      final streamController = StreamController<Map<String, dynamic>>();
+      chatService.replyStreams['session-1'] = streamController.stream;
+
+      await controller.selectSession('session-1');
+      controller.draftController.text = 'Keep this draft';
+      final sendFuture = controller.confirmProposal('proposal-1');
+      await Future<void>.microtask(() {});
+
+      expect(chatService.sentMessages, [
+        const _SentMessage(
+          'session-1',
+          'Use these photos',
+          confirmProposalId: 'proposal-1',
+        ),
+      ]);
+      expect(controller.messages[0].content, 'Use these photos');
+      expect(controller.draftController.text, 'Keep this draft');
+      expect(controller.sending.value, isTrue);
+
+      streamController.add({
+        'id': 'assistant-confirmed',
+        'type': 'done',
+        'proposal': {
+          'id': 'proposal-1',
+          'status': 'confirmed',
+          'photos': [
+            {
+              'person': 'Anna',
+              'provider_id': 'photos',
+              'path': '/2024/a.jpg',
+            },
+          ],
+        },
+      });
+      await Future<void>.microtask(() {});
+      expect(controller.messages.last.proposal?.status,
+          ChatReferenceProposalStatus.confirmed);
+
+      await streamController.close();
+      await sendFuture;
+      expect(controller.messages.last.proposal?.id, 'proposal-1');
+    });
+
+    test('confirmProposal does not start a second answer while one is running', () async {
+      final streamController = StreamController<Map<String, dynamic>>();
+      chatService.replyStreams['session-1'] = streamController.stream;
+
+      await controller.selectSession('session-1');
+      controller.draftController.text = 'Generate an image';
+      final sendFuture = controller.sendCurrentMessage();
+      await Future<void>.microtask(() {});
+
+      await controller.confirmProposal('proposal-1');
+      expect(chatService.sentMessages, [
+        const _SentMessage('session-1', 'Generate an image'),
+      ]);
+
+      await streamController.close();
+      await sendFuture;
+    });
+
+    test('a 409 confirmation reloads the chat instead of failing the turn', () async {
+      await controller.selectSession('session-1');
+      controller.draftController.text = 'Keep this draft';
+      chatService.sendError = ChatRequestException(409);
+      chatService.refreshedMessagesBySession['session-1'] = [
+        _message(
+          id: 'assistant-reloaded',
+          role: 'assistant',
+          content: 'Reloaded after conflict',
+          proposal: const ChatReferenceProposal(
+            id: 'proposal-1',
+            status: ChatReferenceProposalStatus.declined,
+            photos: [
+              ChatReferencePhoto(
+                person: 'Anna',
+                providerId: 'photos',
+                path: '/2024/a.jpg',
+              ),
+            ],
+          ),
+        ),
+      ];
+
+      await controller.confirmProposal('proposal-1');
+      await Future<void>.microtask(() {});
+
+      expect(chatService.refreshedSessionIds,
+          ['session-1', 'session-1'],
+          reason: 'the initial load and the 409 reload both hit the service');
+      expect(controller.messages.single.id, 'assistant-reloaded');
+      expect(controller.messages.single.content, 'Reloaded after conflict');
+      expect(controller.messages.single.proposal?.status,
+          ChatReferenceProposalStatus.declined);
+      expect(controller.draftController.text, 'Keep this draft');
+      expect(controller.appError.value, isNull);
+      expect(controller.sending.value, isFalse);
+    });
+
     test('status shows image progress and cumulative images survive later rebuilds', () async {
       final streamController = StreamController<Map<String, dynamic>>();
       chatService.replyStreams['session-1'] = streamController.stream;
@@ -882,11 +982,19 @@ class _FakeChatService extends ChatService {
   }
 
   @override
-  Stream<Map<String, dynamic>> sendMessageAndStreamReply(String sessionId, String message) {
+  Stream<Map<String, dynamic>> sendMessageAndStreamReply(
+    String sessionId,
+    String message, {
+    String? confirmProposalId,
+  }) {
     if (sendError != null) {
       return Stream<Map<String, dynamic>>.error(sendError!);
     }
-    sentMessages.add(_SentMessage(sessionId, message));
+    sentMessages.add(_SentMessage(
+      sessionId,
+      message,
+      confirmProposalId: confirmProposalId,
+    ));
     return replyStreams[sessionId] ?? const Stream<Map<String, dynamic>>.empty();
   }
 }
@@ -940,20 +1048,26 @@ class _FakeLoginController extends GetxController implements LoginController {
 }
 
 class _SentMessage {
-  const _SentMessage(this.sessionId, this.message);
+  const _SentMessage(
+    this.sessionId,
+    this.message, {
+    this.confirmProposalId,
+  });
 
   final String sessionId;
   final String message;
+  final String? confirmProposalId;
 
   @override
   bool operator ==(Object other) {
     return other is _SentMessage &&
         other.sessionId == sessionId &&
-        other.message == message;
+        other.message == message &&
+        other.confirmProposalId == confirmProposalId;
   }
 
   @override
-  int get hashCode => Object.hash(sessionId, message);
+  int get hashCode => Object.hash(sessionId, message, confirmProposalId);
 }
 
 class _ManualReplyStream extends Stream<Map<String, dynamic>> {
@@ -1079,6 +1193,7 @@ ChatMessage _message({
   required String content,
   ChatMessageStatus status = ChatMessageStatus.finished,
   List<ChatImage> images = const [],
+  ChatReferenceProposal? proposal,
 }) {
   return ChatMessage(
     id: id,
@@ -1088,5 +1203,6 @@ ChatMessage _message({
     citations: const [],
     status: status,
     images: images,
+    proposal: proposal,
   );
 }

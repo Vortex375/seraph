@@ -63,6 +63,36 @@ void main() {
     expect(message.error, 'upstream provider error');
     expect(message.images, isEmpty,
         reason: 'messages from older servers have no images field');
+    expect(message.proposal, isNull,
+        reason: 'messages from older servers have no proposal field');
+  });
+
+  test('chat message decodes a reference photo proposal', () {
+    final message = ChatMessage.fromJson({
+      'id': 'assistant-proposal',
+      'role': 'assistant',
+      'content': 'Use these photos?',
+      'created_at': '2026-04-12T00:00:03Z',
+      'citations': [],
+      'proposal': {
+        'id': 'proposal-1',
+        'status': 'open',
+        'photos': [
+          {'person': 'Anna', 'provider_id': 'photos', 'path': '/2024/a.jpg'},
+          {'person': 'Anna', 'provider_id': 'photos', 'path': '/2024/b.jpg'},
+        ],
+      },
+    });
+
+    final proposal = message.proposal;
+    expect(proposal, isNotNull);
+    expect(proposal!.id, 'proposal-1');
+    expect(proposal.status, ChatReferenceProposalStatus.open);
+    expect(proposal.photos, hasLength(2));
+    expect(proposal.photos[0].person, 'Anna');
+    expect(proposal.photos[0].providerId, 'photos');
+    expect(proposal.photos[0].path, '/2024/a.jpg');
+    expect(proposal.photos[1].path, '/2024/b.jpg');
   });
 
   test('chat message decodes generated images and keeps their metadata', () {
@@ -280,6 +310,59 @@ void main() {
         {'type': 'delta', 'content': 'Hello'},
         {'type': 'done'},
       ]);
+    });
+
+    test('sendMessageAndStreamReply posts the exact proposal confirmation', () async {
+      httpClient.handler = (request) async {
+        expect(request.method, 'POST');
+        expect(request.url.toString(),
+            'https://seraph.test/api/v1/chat/sessions/session-1/messages/stream');
+        expect(request.headers['Authorization'], 'Bearer access-token');
+        expect(
+          await request.finalize().bytesToString(),
+          '{"message":"Use these photos","confirm_proposal_id":"proposal-1"}',
+        );
+
+        return http.StreamedResponse(
+          Stream<List<int>>.fromIterable([
+            utf8.encode('data: {"type":"done","proposal":null}\n\n'),
+          ]),
+          200,
+        );
+      };
+
+      final events = await service
+          .sendMessageAndStreamReply(
+            'session-1',
+            'Use these photos',
+            confirmProposalId: 'proposal-1',
+          )
+          .toList();
+
+      expect(events, [
+        {'type': 'done', 'proposal': null},
+      ]);
+    });
+
+    test('sendMessageAndStreamReply exposes a 409 proposal conflict', () async {
+      httpClient.handler = (request) async => http.StreamedResponse(
+            const Stream<List<int>>.empty(),
+            409,
+          );
+
+      await expectLater(
+        service
+            .sendMessageAndStreamReply(
+              'session-1',
+              'Use these photos',
+              confirmProposalId: 'proposal-1',
+            )
+            .toList(),
+        throwsA(
+          isA<ChatRequestException>()
+              .having((error) => error.statusCode, 'statusCode', 409),
+        ),
+      );
     });
   });
 }

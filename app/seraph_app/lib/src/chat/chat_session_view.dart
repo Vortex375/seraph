@@ -135,6 +135,7 @@ class _ChatSessionViewState extends State<ChatSessionView> {
                 isGenerating: controller.sending.value,
                 draftController: controller.draftController,
                 onSend: controller.sendCurrentMessage,
+                onConfirmProposal: controller.confirmProposal,
                 sessionId: activeSessionId,
               );
             }),

@@ -114,6 +114,7 @@ class _ChatViewState extends State<ChatView> {
         isGenerating: controller.sending.value,
         draftController: controller.draftController,
         onSend: controller.sendCurrentMessage,
+        onConfirmProposal: controller.confirmProposal,
         sessionId: activeSessionId,
         // The pane is only rendered on the large layout, where the title
         // shows as an in-pane heading; ChatSessionView carries it in its

@@ -276,6 +276,150 @@ void main() {
     });
   });
 
+  group('reference photo proposals', () {
+    const photos = [
+      ChatReferencePhoto(
+        person: 'Anna',
+        providerId: 'photos',
+        path: '/2024/anna.jpg',
+      ),
+      ChatReferencePhoto(
+        person: 'Ben',
+        providerId: 'photos',
+        path: '/2024/ben.jpg',
+      ),
+    ];
+
+    ChatMessage proposalMessage(ChatReferenceProposalStatus status) => ChatMessage(
+          id: 'msg-proposal',
+          role: 'assistant',
+          content: 'Shall I use these reference photos?',
+          createdAt: DateTime.parse('2026-04-12T00:00:00Z'),
+          citations: const [],
+          proposal: ChatReferenceProposal(
+            id: 'proposal-1',
+            status: status,
+            photos: photos,
+          ),
+        );
+
+    Widget wrap(
+      ChatMessage message, {
+      bool isAnswerRunning = false,
+      ValueChanged<String>? onConfirmProposal,
+      ChatImageFetcher? fetchImage,
+    }) =>
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ChatMessageCard(
+                message: message,
+                sessionId: 'session-1',
+                isAnswerRunning: isAnswerRunning,
+                onConfirmProposal: onConfirmProposal,
+                fetchImage: fetchImage,
+              ),
+            ),
+          ),
+        );
+
+    testWidgets('an open proposal shows exact photos, external-service notice and confirm button',
+        (tester) async {
+      String? confirmedId;
+      await tester.pumpWidget(wrap(
+        proposalMessage(ChatReferenceProposalStatus.open),
+        onConfirmProposal: (id) => confirmedId = id,
+      ));
+
+      expect(find.byType(ChatReferenceProposalCard), findsOneWidget);
+      expect(find.byType(ChatPhotoThumbnail), findsNWidgets(2));
+      expect(find.text('Anna'), findsOneWidget);
+      expect(find.text('Ben'), findsOneWidget);
+      expect(
+        find.text('These photos will be sent to the external image service'),
+        findsOneWidget,
+      );
+      final button = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Use these photos'),
+      );
+      expect(button.onPressed, isNotNull);
+
+      await tester.tap(find.text('Use these photos'));
+      await tester.pump();
+      expect(confirmedId, 'proposal-1');
+    });
+
+    testWidgets('a confirmed proposal shows Confirmed and no confirm button', (tester) async {
+      await tester.pumpWidget(
+        wrap(proposalMessage(ChatReferenceProposalStatus.confirmed)),
+      );
+
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(find.text('Use these photos'), findsNothing);
+      expect(find.byType(ChatPhotoThumbnail), findsNWidgets(2));
+    });
+
+    testWidgets('a declined proposal shows Not used and no confirm button', (tester) async {
+      await tester.pumpWidget(
+        wrap(proposalMessage(ChatReferenceProposalStatus.declined)),
+      );
+
+      expect(find.text('Not used'), findsOneWidget);
+      expect(find.text('Use these photos'), findsNothing);
+      expect(find.byType(ChatPhotoThumbnail), findsNWidgets(2));
+    });
+
+    testWidgets('confirm is disabled while an answer is running', (tester) async {
+      var confirmationCount = 0;
+      await tester.pumpWidget(wrap(
+        proposalMessage(ChatReferenceProposalStatus.open),
+        isAnswerRunning: true,
+        onConfirmProposal: (_) => confirmationCount++,
+      ));
+
+      final button = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Use these photos'),
+      );
+      expect(button.onPressed, isNull);
+      expect(confirmationCount, 0);
+    });
+
+    testWidgets('Based on these photos renders reference thumbnails under the generated image',
+        (tester) async {
+      final message = ChatMessage(
+        id: 'msg-based-on',
+        role: 'assistant',
+        content: 'Here is the generated image.',
+        createdAt: DateTime.parse('2026-04-12T00:00:00Z'),
+        citations: const [],
+        images: [
+          ChatImage(
+            id: 'image-1',
+            sessionId: 'session-1',
+            mediaType: 'image/png',
+            createdAt: DateTime.parse('2026-04-12T00:00:01Z'),
+            referencePhotos: [photos[0]],
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(wrap(
+        message,
+        fetchImage: (sessionId, imageId) async => onePixelPng,
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Generated image'), findsOneWidget);
+      expect(find.text('Based on these photos'), findsOneWidget);
+      expect(find.byType(ChatPhotoThumbnail), findsOneWidget);
+      expect(find.text('Anna'), findsOneWidget);
+      final imageBottom = tester.getBottomLeft(find.byType(Image)).dy;
+      final basedOnTop = tester.getTopLeft(find.text('Based on these photos')).dy;
+      expect(basedOnTop, greaterThanOrEqualTo(imageBottom));
+    });
+  });
+
   // T033 (US3): photo citations render as a thumbnail strip (at most 50),
   // non-photo citations keep their text links, and tapping a thumbnail
   // opens Gallery Mode with a "From chat" filter over the reply's photos,

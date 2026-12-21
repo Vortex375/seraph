@@ -109,6 +109,7 @@ class ChatConversationPane extends StatefulWidget {
     this.showTitleHeading = false,
     this.sessionId,
     this.fetchImage,
+    this.onConfirmProposal,
   });
 
   final String? sessionTitle;
@@ -121,6 +122,7 @@ class ChatConversationPane extends StatefulWidget {
   final VoidCallback onSend;
   final String? sessionId;
   final ChatImageFetcher? fetchImage;
+  final ValueChanged<String>? onConfirmProposal;
 
   /// Whether the session title shows as an in-pane heading. Only the large
   /// layout (ChatView's split view) sets it; inside [ChatSessionView] the
@@ -171,6 +173,7 @@ class _ChatConversationPaneState extends State<ChatConversationPane> {
     return oldLast.content != newLast.content ||
         oldLast.citations != newLast.citations ||
         oldLast.images != newLast.images ||
+        oldLast.proposal != newLast.proposal ||
         oldLast.activity != newLast.activity;
   }
 
@@ -259,6 +262,8 @@ class _ChatConversationPaneState extends State<ChatConversationPane> {
                             showGeneratingIndicator: showLoading,
                             sessionId: widget.sessionId,
                             fetchImage: widget.fetchImage,
+                            isAnswerRunning: widget.isGenerating,
+                            onConfirmProposal: widget.onConfirmProposal,
                           );
                         },
                       ),
@@ -306,12 +311,16 @@ class ChatMessageCard extends StatelessWidget {
     this.showGeneratingIndicator = false,
     this.sessionId,
     this.fetchImage,
+    this.isAnswerRunning = false,
+    this.onConfirmProposal,
   });
 
   final ChatMessage message;
   final bool showGeneratingIndicator;
   final String? sessionId;
   final ChatImageFetcher? fetchImage;
+  final bool isAnswerRunning;
+  final ValueChanged<String>? onConfirmProposal;
 
   /// An inline markdown link `[label](ref:TOKEN)` - the answer's link to one
   /// of the message's own [ChatLink]s (contracts/app.md Inline links).
@@ -466,6 +475,14 @@ class ChatMessageCard extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (isAssistant && message.proposal != null) ...[
+                  const SizedBox(height: 8),
+                  ChatReferenceProposalCard(
+                    proposal: message.proposal!,
+                    isAnswerRunning: isAnswerRunning,
+                    onConfirm: onConfirmProposal,
+                  ),
+                ],
                 if (isAssistant && message.images.isNotEmpty) ...[
                   for (final image in message.images)
                     Padding(
@@ -514,6 +531,153 @@ class ChatMessageCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The exact Reference Photos proposed for one Generated Image. Only an
+/// open proposal offers confirmation; confirmed and declined proposals stay
+/// visible as history but cannot be confirmed again from this card.
+class ChatReferenceProposalCard extends StatelessWidget {
+  const ChatReferenceProposalCard({
+    super.key,
+    required this.proposal,
+    this.isAnswerRunning = false,
+    this.onConfirm,
+  });
+
+  final ChatReferenceProposal proposal;
+  final bool isAnswerRunning;
+  final ValueChanged<String>? onConfirm;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final onConfirm = this.onConfirm;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        border: Border.all(color: colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.photo_library_outlined,
+                  size: 18, color: colorScheme.secondary),
+              const SizedBox(width: 6),
+              Text(
+                'Reference photos',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ChatReferencePhotoRow(photos: proposal.photos),
+          if (proposal.isOpen) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'These photos will be sent to the external image service',
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: isAnswerRunning || onConfirm == null
+                  ? null
+                  : () => onConfirm(proposal.id),
+              icon: const Icon(Icons.check_outlined),
+              label: const Text('Use these photos'),
+            ),
+          ] else ...[
+            const SizedBox(height: 8),
+            Text(
+              proposal.status == ChatReferenceProposalStatus.confirmed
+                  ? 'Confirmed'
+                  : 'Not used',
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: colorScheme.secondary,
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A labelled strip of library Reference Photos. These remain small gallery
+/// thumbnails, unlike the large, explicitly labelled Generated Image card.
+class ChatReferencePhotoRow extends StatelessWidget {
+  const ChatReferencePhotoRow({
+    super.key,
+    required this.photos,
+    this.heading,
+  });
+
+  final List<ChatReferencePhoto> photos;
+  final String? heading;
+
+  @override
+  Widget build(BuildContext context) {
+    final citations = photos
+        .map(
+          (photo) => ChatLink(
+            providerId: photo.providerId,
+            path: photo.path,
+            label: photo.person,
+          ),
+        )
+        .toList();
+    final heading = this.heading;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (heading != null) ...[
+          Text(
+            heading,
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          const SizedBox(height: 8),
+        ],
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var index = 0; index < photos.length; index++)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Column(
+                    children: [
+                      ChatPhotoThumbnail(
+                        key: ValueKey(
+                            '${photos[index].providerId}:${photos[index].path}'),
+                        citation: citations[index],
+                        onTap: () => openChatPhoto(citations, index),
+                      ),
+                      const SizedBox(height: 4),
+                      SizedBox(
+                        width: 88,
+                        child: Text(
+                          photos[index].person,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -664,6 +828,17 @@ class _ChatGeneratedImageCardState extends State<ChatGeneratedImageCard> {
               },
             ),
           ),
+          if (widget.image.referencePhotos.isNotEmpty) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: ChatReferencePhotoRow(
+                key: ValueKey(widget.image.id),
+                photos: widget.image.referencePhotos,
+                heading: 'Based on these photos',
+              ),
+            ),
+          ],
         ],
       ),
     );
