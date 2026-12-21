@@ -1,0 +1,205 @@
+from typing import cast
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import Table, create_engine, delete, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from chat.session_service import SessionService
+from db import db_url
+from db.session import _build_async_db_url
+from documents.models import ChatSession, GeneratedImage
+from images.store import ImageStore
+
+PAYLOAD = b"\x89PNG\r\n\x1a\n\x00binary\xffpayload"
+REFERENCE_PHOTOS = [{"person": "Anna", "provider_id": "photos", "path": "/2026/anna.jpg"}]
+
+
+async def _seed_session(
+    session_factory: async_sessionmaker[AsyncSession], session_id: str, user_id: str = "alice"
+) -> None:
+    async with session_factory() as db:
+        db.add(ChatSession(id=session_id, user_id=user_id, title="Images"))
+        await db.commit()
+
+
+async def _save_image(
+    store: ImageStore,
+    session_id: str = "session-1",
+    assistant_message_id: str = "message-1",
+    data: bytes = PAYLOAD,
+    based_on_id: str | None = None,
+) -> GeneratedImage:
+    return await store.save_image(
+        session_id=session_id,
+        assistant_message_id=assistant_message_id,
+        prompt="A lighthouse in a storm",
+        media_type="image/png",
+        data=data,
+        reference_photos=REFERENCE_PHOTOS,
+        based_on_id=based_on_id,
+    )
+
+
+def _can_connect_db() -> bool:
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_image_round_trips_bytes_and_metadata(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await _seed_session(session_factory, "session-1")
+    store = ImageStore(session_factory)
+
+    saved = await _save_image(store)
+    loaded = await store.get_image("alice", "session-1", saved.id)
+
+    assert loaded is not None
+    assert loaded.id == saved.id
+    assert loaded.session_id == "session-1"
+    assert loaded.assistant_message_id == "message-1"
+    assert loaded.prompt == "A lighthouse in a storm"
+    assert loaded.media_type == "image/png"
+    assert loaded.data == PAYLOAD
+    assert loaded.reference_photos == REFERENCE_PHOTOS
+    assert loaded.based_on_id is None
+    assert loaded.created_at is not None
+
+
+@pytest.mark.asyncio
+async def test_second_image_for_the_same_assistant_message_is_rejected(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await _seed_session(session_factory, "session-1")
+    store = ImageStore(session_factory)
+    await _save_image(store)
+
+    with pytest.raises(IntegrityError):
+        await _save_image(store, data=b"a second image")
+
+    async with session_factory() as db:
+        images = (await db.scalars(select(GeneratedImage))).all()
+    assert len(images) == 1
+
+
+@pytest.mark.asyncio
+async def test_get_image_is_scoped_to_the_owner_and_session(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await _seed_session(session_factory, "session-1", "alice")
+    await _seed_session(session_factory, "session-2", "alice")
+    await _seed_session(session_factory, "session-3", "bob")
+    store = ImageStore(session_factory)
+    saved = await _save_image(store)
+
+    assert await store.get_image("bob", "session-1", saved.id) is None
+    assert await store.get_image("alice", "session-2", saved.id) is None
+    assert await store.get_image("bob", "session-3", saved.id) is None
+    assert await store.get_image("alice", "missing", saved.id) is None
+    owned = await store.get_image("alice", "session-1", saved.id)
+    assert owned is not None and owned.data == PAYLOAD
+
+
+@pytest.mark.asyncio
+async def test_images_by_message_groups_metadata_without_loading_bytes(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await _seed_session(session_factory, "session-1")
+    store = ImageStore(session_factory)
+    first = await _save_image(store, assistant_message_id="message-1")
+    second = await _save_image(store, assistant_message_id="message-2", data=b"second", based_on_id=first.id)
+
+    grouped = await store.images_by_message("session-1")
+
+    assert set(grouped) == {"message-1", "message-2"}
+    assert [image.id for image in grouped["message-1"]] == [first.id]
+    assert [image.id for image in grouped["message-2"]] == [second.id]
+    assert grouped["message-2"][0].based_on_id == first.id
+    assert all("data" not in vars(image) for images in grouped.values() for image in images)
+
+
+@pytest.mark.asyncio
+async def test_delete_session_explicitly_removes_only_its_images(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await _seed_session(session_factory, "session-1", "alice")
+    await _seed_session(session_factory, "session-2", "alice")
+    store = ImageStore(session_factory)
+    await _save_image(store, session_id="session-1", assistant_message_id="message-1")
+    await _save_image(store, session_id="session-1", assistant_message_id="message-2")
+    other = await _save_image(store, session_id="session-2", assistant_message_id="message-3")
+
+    async with session_factory() as db:
+        assert await SessionService(db).delete_session("alice", "session-1") is True
+
+    async with session_factory() as db:
+        remaining = (await db.scalars(select(GeneratedImage).where(GeneratedImage.session_id == "session-1"))).all()
+        other_row = await db.get(GeneratedImage, other.id)
+    assert remaining == []
+    assert other_row is not None
+    assert await store.images_by_message("session-1") == {}
+    other_loaded = await store.get_image("alice", "session-2", other.id)
+    assert other_loaded is not None and other_loaded.data == PAYLOAD
+
+
+@pytest.mark.asyncio
+async def test_postgres_cascades_session_delete_and_rejects_orphaned_images() -> None:
+    if not _can_connect_db():
+        pytest.skip("Postgres not available for generated image cascade test")
+
+    session_id = str(uuid4())
+    async_engine = create_async_engine(_build_async_db_url(db_url))
+    session_factory = async_sessionmaker(async_engine, expire_on_commit=False)
+    try:
+        async with async_engine.begin() as conn:
+            # Add only missing tables needed by this test. Never drop or recreate dev-database tables.
+            chat_sessions_table = cast(Table, ChatSession.__table__)
+            generated_images_table = cast(Table, GeneratedImage.__table__)
+            await conn.run_sync(chat_sessions_table.create, checkfirst=True)
+            await conn.run_sync(generated_images_table.create, checkfirst=True)
+
+        await _seed_session(session_factory, session_id, "image-store-owner")
+        store = ImageStore(session_factory)
+        saved = await store.save_image(
+            session_id=session_id,
+            assistant_message_id=f"message-{uuid4()}",
+            prompt="cascade test",
+            media_type="image/webp",
+            data=b"webp bytes",
+            reference_photos=[],
+        )
+
+        async with session_factory() as db:
+            chat_session = await db.get(ChatSession, session_id)
+            assert chat_session is not None
+            await db.delete(chat_session)
+            await db.commit()
+
+        async with session_factory() as db:
+            assert await db.get(GeneratedImage, saved.id) is None
+
+        with pytest.raises(IntegrityError):
+            await store.save_image(
+                session_id=session_id,
+                assistant_message_id=f"orphan-{uuid4()}",
+                prompt="must not be stored",
+                media_type="image/png",
+                data=b"orphan",
+                reference_photos=[],
+            )
+    finally:
+        async with session_factory() as db:
+            await db.execute(delete(GeneratedImage).where(GeneratedImage.session_id == session_id))
+            await db.execute(delete(ChatSession).where(ChatSession.id == session_id))
+            await db.commit()
+        await async_engine.dispose()

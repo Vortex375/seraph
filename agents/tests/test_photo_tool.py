@@ -74,7 +74,7 @@ def _factory(gallery: FakeGalleryClient, script: FunctionModel) -> AgentFactory:
 
 
 async def _run_tool(gallery: FakeGalleryClient, args: dict[str, Any] | None = None) -> tuple[ToolReturnPart, ChatDeps]:
-    chat_agent = _factory(gallery, tool_then_answer(args)).create("alice", [])
+    chat_agent = _factory(gallery, tool_then_answer(args)).create("alice", [], session_id="session-1")
     result = await chat_agent.agent.run("show me beach photos", deps=chat_agent.deps)
     returns = [
         part

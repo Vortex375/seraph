@@ -113,7 +113,7 @@ class AgentFactory:
         """A short title for a chat, from its first user message."""
         return (await self._title_agent.run(first_message)).output
 
-    def create(self, user_id: str, history: list[ModelMessage]) -> ChatAgent:
+    def create(self, user_id: str, history: list[ModelMessage], session_id: str) -> ChatAgent:
         file_access = self._file_access_factory() if self._file_access_factory is not None else None
         agent = Agent(
             self._model,
@@ -131,6 +131,7 @@ class AgentFactory:
         knowledge = SeraphKnowledgeBase(self._retrieval_service, self._spaces_client, user_id)
         deps = ChatDeps(
             user_id=user_id,
+            session_id=session_id,
             knowledge=knowledge,
             file_access=file_access,
             gallery=self._gallery,

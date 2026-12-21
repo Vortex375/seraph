@@ -65,7 +65,7 @@ async def run_turn(
         _touch(chat_session)
         await db.commit()
 
-        agent = factory.create(user_id, history)
+        agent = factory.create(user_id, history, session_id)
         async for delta in agent.stream(message, run_id=turn_id):
             content += delta
             turn.content = content

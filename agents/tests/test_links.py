@@ -95,7 +95,9 @@ def test_link_collector_dedups_by_kind_provider_path_and_target_id() -> None:
 
 
 def test_chat_deps_starts_with_an_empty_link_collector() -> None:
-    deps = ChatDeps(user_id="alice", knowledge=SeraphKnowledgeBase(StubRetrieval(), StubSpaces(), "alice"))
+    deps = ChatDeps(
+        user_id="alice", session_id="session-1", knowledge=SeraphKnowledgeBase(StubRetrieval(), StubSpaces(), "alice")
+    )
 
     assert isinstance(deps.links, LinkCollector)
     assert len(deps.links) == 0
@@ -114,8 +116,8 @@ def _can_connect_db() -> bool:
 class MusicLinksFactory(AgentFactory):
     """Adds a demo tool registering album, track and playlist links, standing in for US3's music tools."""
 
-    def create(self, user_id: str, history: list[ModelMessage]) -> ChatAgent:
-        chat_agent = super().create(user_id, history)
+    def create(self, user_id: str, history: list[ModelMessage], session_id: str) -> ChatAgent:
+        chat_agent = super().create(user_id, history, session_id)
 
         @chat_agent.agent.tool
         async def add_music_links(ctx: RunContext[ChatDeps]) -> str:
@@ -204,8 +206,8 @@ def test_persisted_turn_stores_link_fields_and_the_session_api_reads_them_back(
 class AlbumRefToolFactory(AgentFactory):
     """Registers one album link from a tool whose result carries the ref, as US3's music tools do."""
 
-    def create(self, user_id: str, history: list[ModelMessage]) -> ChatAgent:
-        chat_agent = super().create(user_id, history)
+    def create(self, user_id: str, history: list[ModelMessage], session_id: str) -> ChatAgent:
+        chat_agent = super().create(user_id, history, session_id)
 
         @chat_agent.agent.tool
         async def find_album(ctx: RunContext[ChatDeps]) -> dict[str, Any]:

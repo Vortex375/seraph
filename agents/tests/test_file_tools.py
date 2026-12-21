@@ -109,7 +109,9 @@ async def _run(tools: Sequence[tuple[str, dict[str, Any]]]) -> tuple[list[ToolRe
             type("Hit", (), {"provider_id": "documents", "path": "/taxes/report.txt", "is_dir": False})(),
         ]
     )
-    chat_agent = _factory(tool_script(tools), _file_access(spaces, provider, search)).create("alice", [])
+    chat_agent = _factory(tool_script(tools), _file_access(spaces, provider, search)).create(
+        "alice", [], session_id="session-1"
+    )
     result = await chat_agent.agent.run("walk the files", deps=chat_agent.deps)
     returns = [
         part
@@ -266,7 +268,7 @@ async def test_read_file_on_a_folder_fails_naming_list_folder() -> None:
     chat_agent = _factory(
         tool_script([("read_file", {"space": "documents", "path": "/taxes"})]),
         _file_access(spaces, provider, StubSearchClient()),
-    ).create("alice", [])
+    ).create("alice", [], session_id="session-1")
     result = await chat_agent.agent.run("read the folder", deps=chat_agent.deps)
 
     failed = [
@@ -297,7 +299,7 @@ async def test_read_file_on_a_binary_file_fails_naming_file_info() -> None:
     chat_agent = _factory(
         tool_script([("read_file", {"space": "documents", "path": "/img.bin"})]),
         _file_access(spaces, provider, StubSearchClient()),
-    ).create("alice", [])
+    ).create("alice", [], session_id="session-1")
     result = await chat_agent.agent.run("read the image", deps=chat_agent.deps)
 
     failed = [
@@ -316,7 +318,7 @@ async def test_unknown_space_fails_with_no_access_message() -> None:
     chat_agent = _factory(
         tool_script([("list_folder", {"space": "secrets", "path": "/"})]),
         _file_access(_spaces_double(), StubFileProvider(), StubSearchClient()),
-    ).create("alice", [])
+    ).create("alice", [], session_id="session-1")
     result = await chat_agent.agent.run("list secrets", deps=chat_agent.deps)
 
     failed = [
@@ -342,7 +344,7 @@ async def test_old_file_tool_names_are_gone_from_the_tool_list() -> None:
     spaces = _spaces_double()
     provider = StubFileProvider()
     factory = _factory(FunctionModel(respond), _file_access(spaces, provider, StubSearchClient()))
-    chat_agent = factory.create("alice", [])
+    chat_agent = factory.create("alice", [], session_id="session-1")
     with chat_agent.agent.override(model=FunctionModel(respond)):
         await chat_agent.agent.run("hi", deps=chat_agent.deps)
 
