@@ -4,6 +4,8 @@ import 'package:get/get.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/file_browser/selection_controller.dart';
+import 'package:seraph_app/src/share/share_controller.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
 import 'package:webdav_client/webdav_client.dart';
 
 class FileBrowserGridView extends StatelessWidget {
@@ -65,27 +67,43 @@ class FileBrowserGridView extends StatelessWidget {
                   Positioned.fill(
                     child: icon
                   ),
-                  if ((item.isDir ?? false) || fileService.isAudioFile(item))
-                    Positioned(
-                      top: 4,
-                      right: 4,
-                      child: Material(
-                        color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.8),
-                        shape: const CircleBorder(),
-                        child: PopupMenuButton<String>(
-                          icon: const Icon(Icons.more_vert),
-                          tooltip: 'Actions',
-                          onSelected: (value) => Get.find<FileBrowserController>()
-                              .enqueue([item], playNext: value == 'next'),
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(
+                  Positioned(
+                    top: 4,
+                    right: 4,
+                    child: Material(
+                      color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.8),
+                      shape: const CircleBorder(),
+                      child: PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert),
+                        tooltip: 'Actions',
+                        onSelected: (value) {
+                          if (value == 'share') {
+                            _openShareSheet(context, item);
+                          } else {
+                            Get.find<FileBrowserController>()
+                                .enqueue([item], playNext: value == 'next');
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          // FR-002: every grid item offers Share, whatever
+                          // its type; the queue entries stay for folders
+                          // and audio files.
+                          const PopupMenuItem(
+                            value: 'share',
+                            child: Row(children: [
+                              Icon(Icons.share),
+                              Expanded(child: Text('Share')),
+                            ]),
+                          ),
+                          if ((item.isDir ?? false) || fileService.isAudioFile(item)) ...[
+                            const PopupMenuItem(
                               value: 'next',
                               child: Row(children: [
                                 Icon(Icons.playlist_play),
                                 Expanded(child: Text('Play next')),
                               ]),
                             ),
-                            PopupMenuItem(
+                            const PopupMenuItem(
                               value: 'add',
                               child: Row(children: [
                                 Icon(Icons.queue_music),
@@ -93,9 +111,10 @@ class FileBrowserGridView extends StatelessWidget {
                               ]),
                             ),
                           ],
-                        ),
+                        ],
                       ),
                     ),
+                  ),
                   Align(
                     alignment: Alignment.bottomLeft,
                     child: _withBackground(context, selectionController.isSelecting.value, InkWell(
@@ -127,6 +146,18 @@ class FileBrowserGridView extends StatelessWidget {
           }
         );
       },
+    );
+  }
+
+  /// The grid item's Share (FR-002): the Share Sheet for this one item.
+  void _openShareSheet(BuildContext context, File item) {
+    final ShareController shareController = Get.find();
+    showShareSheet(
+      context,
+      [shareTargetForFile(item)],
+      shareMode: shareController.shareMode.value,
+      existingShareId:
+          item.path == null ? null : shareController.getShareFor(item.path!),
     );
   }
 

@@ -5,6 +5,7 @@ import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/file_browser/selection_controller.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
 import 'package:webdav_client/webdav_client.dart';
 
 class FileBrowserListView extends StatelessWidget{
@@ -62,17 +63,19 @@ class FileBrowserListView extends StatelessWidget{
                   (item.isDir ?? false) || fileService.isAudioFile(item);
               return Row(mainAxisSize: MainAxisSize.min, children: [
                 if (shared)
+                  // The shared-item badge opens the Share Sheet too: the
+                  // item already has a share, so the sheet reads "Show
+                  // share link" (FR-015).
                   IconButton(
                     icon: const Icon(Icons.share),
-                    onPressed: () => shareController
-                        .editShare(shareController.getShareFor(item.path!)!),
+                    onPressed: () => _openShareSheet(context, item),
                   ),
                 if (!shared || canQueue)
                   PopupMenuButton(
                     itemBuilder: (builder) => [
                       if (!shared)
                         PopupMenuItem(
-                          onTap: () => shareController.createShare(item),
+                          onTap: () => _openShareSheet(context, item),
                           child: const Row(
                             children: [
                               Icon(Icons.share),
@@ -118,6 +121,19 @@ class FileBrowserListView extends StatelessWidget{
             onLongPress: () => selectItem(item, ! selected),
           );
       },
+    );
+  }
+
+  /// The per-item Share (FR-002): the Share Sheet for this one item, with
+  /// the share mode and any existing share of exactly it (FR-015, FR-024).
+  void _openShareSheet(BuildContext context, File item) {
+    final ShareController shareController = Get.find();
+    showShareSheet(
+      context,
+      [shareTargetForFile(item)],
+      shareMode: shareController.shareMode.value,
+      existingShareId:
+          item.path == null ? null : shareController.getShareFor(item.path!),
     );
   }
 

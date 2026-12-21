@@ -106,6 +106,13 @@ ticket — on `flutter analyze` alone; gate it on the web release build above.
   Seed such state via `tester.runAsync(...)` and flush save chains after taps with
   `tester.runAsync(() => Future.delayed(...))` + `pumpAndSettle`
   (see `app/seraph_app/test/media_player/history_view_test.dart`).
+- Test fakes that extend another fake which `implements` a controller with
+  fields (e.g. `FakeAudioPlayer implements AudioPlayerController`): declaring
+  same-named *fields* in the subclass trips the `overridden_fields` lint (an
+  analyze failure, since the baseline is zero-issue). Provide those members as
+  getters over private fields instead. The now-playing view also needs a taller
+  test viewport (`tester.view.physicalSize = Size(800, 1200)`) or its column
+  overflows.
 
 **`flutter analyze` must report zero issues, not merely zero errors — this is now a
 required gate.** The baseline is clean, so any info or warning `flutter analyze`
