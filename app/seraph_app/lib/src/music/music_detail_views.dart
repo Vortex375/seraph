@@ -436,7 +436,9 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
 /// toggle (`star`/`unstar` with the album id) required by FR-023.
 ///
 /// Tapping a track plays the album from that track; the queue icon on a row
-/// queues that single track next.
+/// queues that single track next. The app bar's Share button opens the
+/// Share Sheet for the whole album as a multi-selection of its Tracks
+/// (FR-023a, research.md R12).
 class AlbumDetailView extends StatefulWidget {
   const AlbumDetailView({
     super.key,
@@ -640,6 +642,17 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
                     ? null
                     : () => widget.onPlayAll!(album.songs),
           ),
+          // FR-023a / research.md R12 (T049): the whole album as a
+          // multi-selection of its Tracks; the album name is the share
+          // link's default title. Artist pages, Subsonic Playlists and
+          // the queue offer no Share button (FR-023a).
+          IconButton(
+            icon: const Icon(Icons.share),
+            tooltip: 'Share',
+            onPressed: album == null || album.songs.isEmpty
+                ? null
+                : () => _showAlbumShare(context, album),
+          ),
           IconButton(
             icon: Icon(_starred ? Icons.star : Icons.star_border),
             tooltip: _starred ? 'Unstar' : 'Star',
@@ -725,6 +738,26 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
         // Item i + 1 is song i: _trackTile keeps the song index.
         return _trackTile(context, songs, i - 1);
       },
+    );
+  }
+
+  /// FR-023a / research.md R12 (T049): the album page's Share - the whole
+  /// album opens the Share Sheet as a multi-selection of its Tracks (one
+  /// target per Track's Space `path`, the same shape the file browser
+  /// builds), and the share link defaults its title to the album name.
+  void _showAlbumShare(BuildContext context, Album album) {
+    showShareSheet(
+      context,
+      [
+        for (final track in album.songs)
+          ShareTarget(
+            name: track.title,
+            serverPath: track.path.isEmpty ? null : track.path,
+            mimeType: track.contentType.isEmpty ? null : track.contentType,
+            size: track.size,
+          ),
+      ],
+      defaultTitle: album.name.isEmpty ? null : album.name,
     );
   }
 
