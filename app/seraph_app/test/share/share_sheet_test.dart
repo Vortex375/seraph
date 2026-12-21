@@ -184,6 +184,15 @@ void main() {
       expect(web.label, 'Open in new tab');
     });
 
+    test('the Open with failure message is platform-specific', () {
+      // A Web launch failure must not read as the Android "no app handles
+      // this type" answer.
+      expect(shareOpenFailedMessage(isWeb: true),
+          'The file could not be opened in a new tab');
+      expect(shareOpenFailedMessage(isWeb: false),
+          'No app on this device can open this file type');
+    });
+
     test('no Share link in share mode (FR-024)', () {
       final actions = shareSheetActions(
         targets: [serverTarget('a.jpg')],

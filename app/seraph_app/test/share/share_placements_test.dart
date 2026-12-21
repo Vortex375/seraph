@@ -76,6 +76,7 @@ void main() {
   setUp(() {
     Get.testMode = true;
     Get.reset();
+    recordOpenedSheets = true;
     openedSheets.clear();
     Get.put<SettingsController>(FakeSettingsController());
     Get.put<LoginController>(FakeLoginController());

@@ -262,30 +262,41 @@ class ShareSheet extends StatelessWidget {
       developer.log('Open with failed: ${err.code}: ${err.message}',
           name: 'seraph.share', error: err, stackTrace: stack);
       if (context.mounted) {
-        _noAppMessage(context);
+        _openFailedMessage(context);
       }
       return;
     }
-    if (!opened) {
-      if (kIsWeb) {
-        developer.log('Open with: the URL could not be launched',
-            name: 'seraph.share');
-      } else if (context.mounted) {
-        _noAppMessage(context);
-      }
+    if (!opened && context.mounted) {
+      // A false answer: Android says no app handles the type, Web says the
+      // tab could not be opened (FR-003: a tap never fails silently).
+      _openFailedMessage(context);
     }
   }
 
-  void _noAppMessage(BuildContext context) {
+  void _openFailedMessage(BuildContext context) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(
-          content: Text('No app on this device can open this file type')));
+      ..showSnackBar(SnackBar(
+          content: Text(shareOpenFailedMessage(isWeb: kIsWeb))));
   }
 }
 
-/// Test seam (T018): every target list [showShareSheet] opened the sheet
-/// with, in call order. Tests clear it in `setUp`.
+/// What the sheet says when Open with could not open the file: the
+/// platform-specific wording, so a Web launch failure is not mistaken for
+/// the Android "no app handles this type" answer.
+String shareOpenFailedMessage({required bool isWeb}) => isWeb
+    ? 'The file could not be opened in a new tab'
+    : 'No app on this device can open this file type';
+
+/// Test seam (T018): [showShareSheet] records the target list it opened the
+/// sheet with - but only while [recordOpenedSheets] is set, so production
+/// builds carry no instrumentation and the list never grows. Tests set the
+/// flag in `setUp` and clear [openedSheets] there too.
+@visibleForTesting
+bool recordOpenedSheets = false;
+
+/// The target lists recorded while [recordOpenedSheets] is set, in call
+/// order.
 @visibleForTesting
 final List<List<ShareTarget>> openedSheets = [];
 
@@ -301,7 +312,9 @@ Future<void> showShareSheet(
   String? existingShareId,
   ShareOpenWith? openWith,
 }) {
-  openedSheets.add(List.of(targets));
+  if (recordOpenedSheets) {
+    openedSheets.add(List.of(targets));
+  }
   final actions = shareSheetActions(
     targets: targets,
     isWeb: kIsWeb,
