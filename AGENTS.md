@@ -439,3 +439,15 @@ Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root. See `docs
 
 - `flutter` is not on `PATH` in agent sessions here; the SDK lives at
   `/home/vortex/Development/flutter/flutter/bin` (add it to `PATH`).
+- Kotlin in `app/seraph_app/android`: this Flutter version's embedding has NO
+  `io.flutter.plugin.common.Task` and NO `io.flutter.plugin.common.PlatformException`.
+  `MethodChannel.invokeMethod(String, Object)` returns `void`; the Result-shaped
+  overload is `invokeMethod(String, Object, MethodChannel.Result)`, whose
+  `error` override is `(String, String?, Any?)`. The SDK's
+  `ProxyFileDescriptorCallback` is the top-level `android.os.ProxyFileDescriptorCallback`
+  with `onRead(long, int, byte[])` - not a `StorageManager` nested class with a
+  `ByteBuffer`. `androidx.core` (FileProvider) is on the app classpath already.
+  Running `./gradlew` directly needs `JAVA_HOME=/usr/lib/jvm/java-17-openjdk`
+  (the system `java` is 8). A literal `*/*` inside a Kotlin block comment
+  (KDoc included) terminates the comment at its `*/` and breaks the build -
+  write the wildcard out in prose there.

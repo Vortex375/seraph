@@ -25,6 +25,7 @@ import 'package:seraph_app/src/music/music_service.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 import 'package:seraph_app/src/search/search_service.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
+import 'package:seraph_app/src/share/share_service.dart';
 import 'package:seraph_app/src/spaces_admin/spaces_list_controller.dart';
 import 'package:seraph_app/src/jobs/jobs_service.dart';
 import 'package:seraph_app/src/spaces_admin/spaces_service.dart';
@@ -36,6 +37,13 @@ class InitialBinding extends Bindings {
     // play() needs it before this binding runs.
     Get.put(SearchService(Get.find(), Get.find()));
     Get.put(ChatService(Get.find(), Get.find()));
+    // ShareService serves the Share Sheet, ShareDialog and My Shares. A
+    // cold start on /share already registered one in main() (ShareController
+    // resolves the public share in init(), ahead of this binding); keep that
+    // instance and register the service for every other start path.
+    if (!Get.isRegistered<ShareService>()) {
+      Get.put(ShareService(Get.find<SettingsController>()));
+    }
     Get.put(ChatController(Get.find()));
     Get.put(SelectionController());
     Get.put(FileBrowserController());
