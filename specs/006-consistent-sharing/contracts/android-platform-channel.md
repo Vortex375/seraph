@@ -12,6 +12,7 @@ when `!kIsWeb && Platform.isAndroid`.
 | `openDeviceCopy` | `{relativePath, displayName, mimeType}` | `bool` | Resolves the MediaStore URI and starts `ACTION_VIEW` on it, granted read-only. |
 | `send` | `{files: [{path?: String, relativePath?: String, displayName: String, mimeType: String}]}` | `void` | `ACTION_SEND` (one file) or `ACTION_SEND_MULTIPLE`. A `path` is a cache file shared through `FileProvider` (`<appId>.files`, root `cache/send/`). A `relativePath` is a device copy shared as its MediaStore URI. `EXTRA_STREAM` is granted read-only. |
 | `sendText` | `{text: String}` | `void` | `ACTION_SEND` `text/plain`, through a chooser (Share link → Send link). |
+| `freeSpace` | `{path: String}` | `long`: free bytes on the volume holding `path` | The Send free-space check (research.md R3): the app compares a selection's total size against this before downloading anything into `cache/send/`. A path that cannot be stat'ed fails with `INTERNAL`. |
 
 Errors: a `PlatformException` with code `NOT_FOUND` (device copy missing) or `NO_ACTIVITY`.
 

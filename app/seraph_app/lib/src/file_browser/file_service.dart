@@ -1,11 +1,10 @@
-import 'dart:io' show Directory;
+import 'dart:io' show Directory, Platform;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path_provider/path_provider.dart';
-import 'package:seraph_app/src/file_browser/free_space_web.dart'
-    if (dart.library.ffi) 'package:seraph_app/src/file_browser/free_space_ffi.dart';
 import 'package:seraph_app/src/gallery/gallery_tile.dart' show galleryThumbnailSize;
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/media_player/audio_tags.dart';
@@ -17,6 +16,12 @@ import 'package:flutter/material.dart';
 /// FR-009: the message a link's destination shows when the thing it points
 /// at no longer exists (WebDAV 404), instead of an error page.
 const String kNoLongerAvailable = 'No longer available';
+
+/// The `seraph/share` channel's Dart handle for the free-space query - the
+/// same channel [AndroidShareBridge] owns; a MethodChannel is a lightweight
+/// handle, so a second one needs no registration. The native side is
+/// MainActivity's `freeSpace` (StatFs).
+const MethodChannel _freeSpaceChannel = MethodChannel('seraph/share');
 
 class FileService {
   FileService(this.settingsController, this.loginController, this.shareController) {
@@ -194,19 +199,25 @@ class FileService {
   Future<Directory> getCacheDir() => getApplicationCacheDirectory();
 
   /// Free bytes on the volume holding [path], or null when the platform
-  /// cannot report it (web, a path that does not exist yet, or no FFI).
-  /// The Send free-space check (research.md R3) compares against this;
-  /// null means "do not refuse". Backed by `statvfs` through dart:ffi on
-  /// Android/iOS (a conditional import - dart:ffi does not exist on Web,
-  /// where this answers null); call it with a path that exists (the app's
-  /// cache dir).
+  /// cannot report it. The Send free-space check (research.md R3) compares
+  /// against this; null means "do not refuse". Backed by Android's `StatFs`
+  /// through the `seraph/share` channel's `freeSpace` method (contract:
+  /// contracts/android-platform-channel.md) - Send is Android-only
+  /// (FR-010), so every other platform answers null and the check simply
+  /// does not refuse. Call it with a path that exists (the app's cache
+  /// dir).
   Future<int?> freeSpaceBytes(String path) async {
-    if (kIsWeb) {
+    if (kIsWeb || !Platform.isAndroid) {
       return null;
     }
     try {
-      return freeSpaceBytesFfi(path);
+      return await _freeSpaceChannel.invokeMethod<int>('freeSpace', {
+        'path': path,
+      });
     } catch (_) {
+      // MissingPluginException (a non-Android host running the tests),
+      // PlatformException (a path that cannot be stat'ed): "cannot
+      // report", never a refusal.
       return null;
     }
   }

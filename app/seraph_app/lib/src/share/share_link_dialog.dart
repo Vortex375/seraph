@@ -151,7 +151,13 @@ Future<ShareData?> createShareLinkForTarget(
   if (serverPath == null) {
     return null;
   }
-  final (providerId, itemPath) = _splitServerPath(serverPath);
+  // The one parser for the ShareTarget.serverPath shape (ShareService);
+  // a malformed path creates no share rather than a broken item.
+  final normalized = ShareService.normalizeServerPath(serverPath);
+  if (normalized == null) {
+    return null;
+  }
+  final (providerId, itemPath) = normalized;
   final body = <String, dynamic>{
     'shareId': shareIdGenerator(),
     'title': target.name,
@@ -202,21 +208,4 @@ Future<ShareData?> showShareLinkForTarget(
     target,
     shareIdGenerator: () => ShareEditController.randomShareId(24),
   );
-}
-
-/// `"<providerId>/<path>"` -> `(providerId, "/path")`; the path keeps its
-/// leading slash, as the API stores it.
-(String, String) _splitServerPath(String path) {
-  var p = path;
-  if (p.startsWith('/')) {
-    p = p.substring(1);
-  }
-  if (p.endsWith('/')) {
-    p = p.substring(0, p.length - 1);
-  }
-  final index = p.indexOf('/');
-  if (index < 0) {
-    return (p, '');
-  }
-  return (p.substring(0, index), p.substring(index));
 }

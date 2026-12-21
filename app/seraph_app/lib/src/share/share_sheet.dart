@@ -447,7 +447,13 @@ class ShareSheet extends StatelessWidget {
       if (serverPath == null) {
         continue;
       }
-      final (providerId, itemPath) = _splitServerPath(serverPath);
+      // The one parser for the ShareTarget.serverPath shape (ShareService);
+      // a malformed target is skipped rather than shared as a broken item.
+      final normalized = ShareService.normalizeServerPath(serverPath);
+      if (normalized == null) {
+        continue;
+      }
+      final (providerId, itemPath) = normalized;
       items.add(ShareItemData(
         providerId: providerId,
         path: itemPath,
@@ -472,23 +478,6 @@ class ShareSheet extends StatelessWidget {
       readOnly: true,
       items: items.map(ShareItemData.fromJson).toList(),
     );
-  }
-
-  /// `"<providerId>/<path>"` -> `(providerId, "/path")`; the path keeps its
-  /// leading slash, as the API stores it.
-  static (String, String) _splitServerPath(String path) {
-    var p = path;
-    if (p.startsWith('/')) {
-      p = p.substring(1);
-    }
-    if (p.endsWith('/')) {
-      p = p.substring(0, p.length - 1);
-    }
-    final index = p.indexOf('/');
-    if (index < 0) {
-      return (p, '');
-    }
-    return (p.substring(0, index), p.substring(index));
   }
 
   /// Open with, wired (T019 for Web, T030 for Android): the device copy

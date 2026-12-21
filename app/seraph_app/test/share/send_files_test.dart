@@ -43,8 +43,9 @@ class _StubFileService extends FileService {
 
   /// What every [fetchFileStream] answers: a future, a factory answering a
   /// fresh `Response<ResponseBody>` per call (a `ResponseBody` stream is
-  /// single-subscription, so a reused Response cannot serve two fetches),
-  /// or an exception to throw. The tests here fetch one file, so one answer
+  /// single-subscription, so a reused Response cannot serve two fetches) -
+  /// with or without the requested URL, for per-file answers - or an
+  /// exception to throw. The tests here fetch one file, so one answer
   /// suffices.
   Object? answer;
 
@@ -70,6 +71,9 @@ class _StubFileService extends FileService {
     }
     if (answer is Future<Response<ResponseBody>>) {
       return await answer;
+    }
+    if (answer is Response<ResponseBody> Function(String)) {
+      return answer(url);
     }
     if (answer is Response<ResponseBody> Function()) {
       return answer();
@@ -274,6 +278,48 @@ void main() {
       expect(sent!.single.relativePath, 'photos/c.jpg');
       expect(sent.single.path, isNull);
       expect(_stub.requestedUrls, isEmpty);
+    });
+  });
+
+  group('filename collisions', () {
+    test('two files with the same base name do not overwrite each other',
+        () async {
+      // A fresh Response per fetch, answered per URL: spaceA gets [1],
+      // spaceB gets [2].
+      _stub.answer = (String url) => okResponse(
+          url.contains('spaceA')
+              ? Uint8List.fromList([1])
+              : Uint8List.fromList([2]));
+
+      final sent = await sendFiles.send([
+        ShareTarget(
+          name: 'photo.jpg',
+          serverPath: 'spaceA/photo.jpg',
+          mimeType: 'image/jpeg',
+          size: 1,
+        ),
+        ShareTarget(
+          name: 'photo.jpg',
+          serverPath: 'spaceB/photo.jpg',
+          mimeType: 'image/jpeg',
+          size: 1,
+        ),
+      ]);
+
+      expect(sent, hasLength(2));
+      expect(sent![0].path, isNotNull);
+      expect(sent[1].path, isNotNull);
+      // Distinct files on disk, each with its own content - the second
+      // download did not overwrite the first.
+      expect(sent[0].path, isNot(sent[1].path));
+      expect(File(sent[0].path!).readAsBytesSync(), [1]);
+      expect(File(sent[1].path!).readAsBytesSync(), [2]);
+      // The duplicate's file name carries the " (2)" suffix; the chooser
+      // still sees the original name on both entries.
+      expect(sent[1].path!.endsWith(' (2).jpg'), isTrue);
+      expect(sent[0].displayName, 'photo.jpg');
+      expect(sent[1].displayName, 'photo.jpg');
+      expect(partFiles(cacheDir.path), isEmpty);
     });
   });
 

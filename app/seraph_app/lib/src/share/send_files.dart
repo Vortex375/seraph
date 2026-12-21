@@ -114,6 +114,12 @@ class SendFiles {
       final sessionDir = await Directory(
               '${cacheDir.path}${Platform.pathSeparator}send${Platform.pathSeparator}${_sessionTag()}')
           .create(recursive: true);
+      // Two selected files can share a base name (photo.jpg in two
+      // folders); every download gets a unique file name in the session,
+      // so they never overwrite each other and both entries point at
+      // distinct files. The chooser still sees the original name:
+      // ShareSendFile.displayName is target.name.
+      final usedNames = <String>{};
       try {
         for (final target in downloadFiles) {
           var fileBytes = 0;
@@ -121,6 +127,7 @@ class SendFiles {
             target.serverPath!,
             target,
             sessionDir,
+            fileName: _sessionFileName(target.name, usedNames),
             onProgress: (received, total) {
               fileBytes = received;
               aggregated?.call(received, total);
@@ -196,13 +203,15 @@ class SendFiles {
     return newest ?? session.statSync().modified;
   }
 
-  /// Downloads [serverPath] into [sessionDir] as `<name>.part` and renames
-  /// it to its final name once complete. Throws on any failure - the
-  /// caller deletes the session.
+  /// Downloads [serverPath] into [sessionDir] as `<fileName>.part` and
+  /// renames it to `<fileName>` once complete. [fileName] is the session's
+  /// unique name for the target (see [_sessionFileName]). Throws on any
+  /// failure - the caller deletes the session.
   Future<String> _download(
     String serverPath,
     ShareTarget target,
     Directory sessionDir, {
+    required String fileName,
     void Function(int received, int total)? onProgress,
     CancelToken? cancelToken,
   }) async {
@@ -221,7 +230,7 @@ class SendFiles {
     final total = headerLength ?? target.size;
 
     final partPath =
-        '${sessionDir.path}${Platform.pathSeparator}${target.name}.part';
+        '${sessionDir.path}${Platform.pathSeparator}$fileName.part';
     final partFile = File(partPath);
     final sink = partFile.openWrite();
     var received = 0;
@@ -250,9 +259,26 @@ class SendFiles {
     // Rename only on completion (FR-011): the final name appears exactly
     // when the whole file is on disk.
     final finalPath =
-        '${sessionDir.path}${Platform.pathSeparator}${target.name}';
+        '${sessionDir.path}${Platform.pathSeparator}$fileName';
     await partFile.rename(finalPath);
     return finalPath;
+  }
+
+  /// A unique file name for [name] within one session: the first use keeps
+  /// [name]; every later one gets " (2)", " (3)"… before the extension -
+  /// the suffix share entries use (research.md R5). [used] accumulates the
+  /// names already taken.
+  static String _sessionFileName(String name, Set<String> used) {
+    var candidate = name;
+    var suffix = 1;
+    while (!used.add(candidate)) {
+      suffix++;
+      final dot = name.lastIndexOf('.');
+      candidate = dot > 0
+          ? '${name.substring(0, dot)} ($suffix)${name.substring(dot)}'
+          : '$name ($suffix)';
+    }
+    return candidate;
   }
 
   /// A session tag: UTC timestamp + secure randomness, so two concurrent

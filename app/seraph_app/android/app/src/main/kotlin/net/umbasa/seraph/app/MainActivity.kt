@@ -7,6 +7,7 @@ import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.StatFs
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -132,7 +133,7 @@ class MainActivity : AudioServiceActivity() {
     /**
      * The `seraph/share` handler, exactly per
      * contracts/android-platform-channel.md: `openWith`, `openDeviceCopy`,
-     * `send` and `sendText`.
+     * `send`, `sendText` and `freeSpace`.
      */
     private fun handleShareCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -140,8 +141,23 @@ class MainActivity : AudioServiceActivity() {
             "openDeviceCopy" -> handleOpenDeviceCopy(call, result)
             "send" -> handleSend(call, result)
             "sendText" -> handleSendText(call, result)
+            "freeSpace" -> handleFreeSpace(call, result)
             else -> result.notImplemented()
         }
+    }
+
+    /**
+     * The free bytes on the volume holding [path], for the Send
+     * free-space check (research.md R3): the app compares a selection's
+     * total size against this before downloading anything into the cache.
+     * A path that cannot be stat'ed fails with INTERNAL, which Dart reads
+     * as "cannot report" and does not refuse on.
+     */
+    private fun handleFreeSpace(call: MethodCall, result: MethodChannel.Result) {
+        val path = call.argument<String>("path")
+            ?: throw IllegalArgumentException("freeSpace needs a path")
+        val stats = StatFs(File(path).canonicalPath)
+        result.success(stats.availableBytes)
     }
 
     /**

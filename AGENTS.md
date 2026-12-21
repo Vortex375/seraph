@@ -463,11 +463,12 @@ Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root. See `docs
   Native-only code goes in its own file behind a conditional import -
   `import 'x_web.dart' if (dart.library.ffi) 'x_ffi.dart';` (verified:
   dart2js picks the stub, the VM/native picks the ffi file) - plus a
-  `kIsWeb` runtime guard. `dart:io` DOES compile on Web (stub). dart:ffi
-  has no allocator (`malloc`/`calloc` live in `package:ffi`, which is not a
-  dependency here); when one is needed, look it up through
-  `DynamicLibrary.process()`. See `lib/src/file_browser/free_space_ffi.dart`
-  for the pattern.
+  `kIsWeb` runtime guard. `dart:io` DOES compile on Web (stub). Prefer a
+  MethodChannel to the platform's own API over hand-rolled FFI where one
+  exists: this repo's Send free-space check went that route after an FFI
+  `statvfs` buffer proved overflow-prone (a too-small buffer corrupts the
+  heap and no gate executes FFI code) - see `MainActivity.kt`'s `freeSpace`
+  (`StatFs`) and `FileService.freeSpaceBytes`.
 - `FileSystemEntity.setLastModifiedSync` does not exist in dart:io - only
   `File` has it. Tests that backdate a directory's mtime have no Dart API;
   age a session by its members' mtimes instead (see `SendFiles`' cleanup).
