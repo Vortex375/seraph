@@ -17,6 +17,7 @@ import 'package:seraph_app/src/gallery/web_photo_view.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror_database.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_upload_backend.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_upload_service.dart';
+import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
 
 /// A gallery photo, full screen.
@@ -167,7 +168,18 @@ class _GalleryPhotoViewerViewState extends State<GalleryPhotoViewerView> {
   /// then use the device copy when it exists and the server original
   /// otherwise, never a thumbnail (FR-008).
   void _share(GalleryItem item) {
-    showShareSheet(context, [shareTargetForGalleryItem(item)]);
+    final target = shareTargetForGalleryItem(item);
+    // FR-015's label parity (FR-001's "same layout, labels"): a single
+    // target that already has a one-item share reads "Show share link",
+    // as the Gallery selection bar does.
+    final serverPath = target.serverPath;
+    showShareSheet(
+      context,
+      [target],
+      existingShareId: serverPath == null
+          ? null
+          : Get.find<ShareController>().getShareFor(serverPath),
+    );
   }
 
   /// Ticket 19's "user presses a button on a photo and it lands in Seraph":

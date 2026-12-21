@@ -184,15 +184,34 @@ void main() {
       expect(shareLink.enabled, isTrue);
     });
 
-    test('Share link is not offered when every target is Device only '
-        '(FR-021)', () {
+    test('Share link is shown DISABLED with its reason when every target '
+        'is Device only (US2-AS3, FR-003, T016)', () {
       final actions = shareSheetActions(
         targets: [deviceTarget('a.jpg'), deviceTarget('b.jpg')],
         isWeb: false,
         android: true,
         shareMode: false,
       );
-      expect(kinds(actions), isNot(contains(ShareSheetActionKind.shareLink)));
+      final shareLink =
+          actions.firstWhere((a) => a.kind == ShareSheetActionKind.shareLink);
+      // The tile is there, disabled, with the data-model.md reason -
+      // not hidden (FR-003: unavailable for a fixable reason, so shown
+      // disabled with that reason).
+      expect(shareLink.enabled, isFalse);
+      expect(shareLink.disabledReason, '2 items are not in Seraph yet');
+
+      // US2-AS3's exact case: a single Device only Gallery Item keeps
+      // the same shape.
+      final single = shareSheetActions(
+        targets: [deviceTarget('a.jpg')],
+        isWeb: false,
+        android: true,
+        shareMode: false,
+      );
+      final singleShareLink =
+          single.firstWhere((a) => a.kind == ShareSheetActionKind.shareLink);
+      expect(singleShareLink.enabled, isFalse);
+      expect(singleShareLink.disabledReason, '1 items are not in Seraph yet');
     });
 
     test('Open with only for exactly one non-folder target (FR-007)', () {
@@ -367,6 +386,20 @@ void main() {
       expect(find.text('Send 2 files'), findsOneWidget);
       expect(find.text('Create share link'), findsOneWidget);
       expect(find.text('Open with…'), findsNothing);
+    });
+
+    testWidgets('a Device only selection renders the disabled Share link '
+        'tile with its reason (US2-AS3, FR-003)', (tester) async {
+      await pumpSheet(tester, [deviceTarget('a.jpg'), deviceTarget('b.jpg')]);
+
+      expect(find.text('Create share link'), findsOneWidget);
+      expect(find.text('2 items are not in Seraph yet'), findsOneWidget);
+      final tile = find.byWidgetPredicate((w) =>
+          w is ListTile &&
+          w.title is Text &&
+          (w.title as Text).data == 'Create share link');
+      expect(tile, findsOneWidget);
+      expect(tester.widget<ListTile>(tile).enabled, isFalse);
     });
 
     testWidgets('no Share link tile in share mode', (tester) async {

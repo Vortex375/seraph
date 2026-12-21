@@ -184,21 +184,31 @@ List<ShareSheetAction> shareSheetActions({
     ));
   }
 
-  // Share link: signed in (not share mode, FR-024); not offered at all
-  // when every target is Device only (FR-021). A partial selection keeps
-  // the tile ENABLED: its tap runs the partial-selection confirmation
-  // ("N of M items are not in Seraph yet. Share the other K?",
-  // contracts/share-ui.md) before creating, which is what FR-021 and
-  // US5-AS4 mean by "say how many are excluded and offer to share the
-  // rest" - a disabled tile could be neither chosen nor confirmed.
-  if (!shareMode && notInSeraph < targets.length) {
-    actions.add(ShareSheetAction(
-      kind: ShareSheetActionKind.shareLink,
-      // FR-015: an existing share of exactly this one item shows its link.
-      label: targets.length == 1 && existingShareId != null
-          ? 'Show share link'
-          : 'Create share link',
-    ));
+  // Share link: signed in (not share mode, FR-024). When every target
+  // is Device only, the tile shows DISABLED with its reason
+  // (US2-AS3, FR-003's worked example, T016 and data-model.md's Share
+  // Sheet table: "N items are not in Seraph yet"). A partial selection
+  // keeps the tile ENABLED: its tap runs the partial-selection
+  // confirmation ("N of M items are not in Seraph yet. Share the other
+  // K?", contracts/share-ui.md) before creating, which is what FR-021
+  // and US5-AS4 mean by "say how many are excluded and offer to share
+  // the rest" - a disabled tile could be neither chosen nor confirmed.
+  if (!shareMode && targets.isNotEmpty) {
+    if (notInSeraph == targets.length) {
+      actions.add(ShareSheetAction(
+        kind: ShareSheetActionKind.shareLink,
+        label: 'Create share link',
+        disabledReason: '$notInSeraph items are not in Seraph yet',
+      ));
+    } else {
+      actions.add(ShareSheetAction(
+        kind: ShareSheetActionKind.shareLink,
+        // FR-015: an existing share of exactly this one item shows its link.
+        label: targets.length == 1 && existingShareId != null
+            ? 'Show share link'
+            : 'Create share link',
+      ));
+    }
   }
 
   // Open with: exactly one item, and it is a file (FR-007).

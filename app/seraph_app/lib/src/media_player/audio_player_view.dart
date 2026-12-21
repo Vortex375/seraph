@@ -8,6 +8,7 @@ import 'package:seraph_app/src/media_player/album_art.dart';
 import 'package:seraph_app/src/media_player/audio_tags.dart';
 import 'package:seraph_app/src/media_player/history_view.dart';
 import 'package:seraph_app/src/media_player/queue_view.dart';
+import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
 
 class AudioPlayerView extends StatefulWidget {
@@ -64,13 +65,19 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                     ? null
                     : () {
                         final fileService = Get.find<FileService>();
+                        // FR-024: a share-link recipient who reached this
+                        // screen (FileViewerView's MediaBottomBar) gets no
+                        // Share link action - like every other placement,
+                        // the share mode passes through.
                         showShareSheet(context, [
                           ShareTarget(
                             name: item.title,
                             serverPath: path,
                             mimeType: fileService.mimeTypeForPath(path),
                           ),
-                        ]);
+                        ],
+                            shareMode:
+                                Get.find<ShareController>().shareMode.value);
                       },
               );
             }),

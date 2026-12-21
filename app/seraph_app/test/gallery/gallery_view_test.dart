@@ -1085,6 +1085,36 @@ void main() {
     expect(find.text('Show share link'), findsOneWidget);
   });
 
+  testWidgets('the Gallery viewer keeps FR-015\'s label: a single '
+      'already-shared item reads "Show share link" (FR-001)',
+      (tester) async {
+    recordOpenedSheets = true;
+    openedSheets.clear();
+    addTearDown(() {
+      recordOpenedSheets = false;
+      openedSheets.clear();
+    });
+    final shareController = _ShareControllerWithShares()
+      ..sharedPaths['/space-a/Photos/photo-0.jpg'] = 'share7';
+    await setUpGallery(itemCount: 6, shareController: shareController);
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    // Open the viewer on photo-0 (the tile tap the grid test above uses)
+    // and share from its app bar.
+    await tester.tap(find.byType(GalleryTile).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(GalleryPhotoViewerView), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Share'));
+    await tester.pumpAndSettle();
+
+    expect(openedSheets.single, hasLength(1));
+    expect(openedSheets.single.single.serverPath,
+        '/space-a/Photos/photo-0.jpg');
+    expect(find.text('Show share link'), findsOneWidget);
+  });
+
   testWidgets('a narrow phone window keeps a usable column count',
       (tester) async {
     await setUpGallery(itemCount: 20);
