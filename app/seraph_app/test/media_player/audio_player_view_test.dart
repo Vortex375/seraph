@@ -2,8 +2,14 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
 import 'package:seraph_app/src/media_player/audio_player_view.dart';
+import 'package:seraph_app/src/share/share_controller.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
+import 'package:webdav_client/webdav_client.dart' show File;
+
+import '../gallery/gallery_test_support.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -96,6 +102,81 @@ void main() {
     await tester.pump();
     expect(prev().onPressed, isNotNull);
   });
+
+  group('the Share button resolves the track size (R2-F2)', () {
+    late _FakeFileService fileService;
+
+    setUp(() {
+      recordOpenedSheets = true;
+      openedSheets.clear();
+      fileService = _FakeFileService()
+        ..statResult = File(name: 'track.mp3', size: 4242);
+      Get.put<FileService>(fileService);
+      Get.put<ShareController>(FakeShareController());
+    });
+
+    tearDown(() {
+      recordOpenedSheets = false;
+      openedSheets.clear();
+    });
+
+    MediaItem track() => MediaItem(
+          id: 'space/track.mp3',
+          title: 'Track',
+          extras: {'path': 'space/track.mp3'},
+        );
+
+    testWidgets('the sheet opens with the size from the WebDAV stat',
+        (tester) async {
+      player.currentMediaItem.value = track();
+      await pumpPlayer(tester);
+
+      await tester.tap(find.byTooltip('Share'));
+      await tester.pumpAndSettle();
+
+      expect(fileService.statCalls, ['space/track.mp3']);
+      final target = openedSheets.single.single;
+      expect(target.serverPath, 'space/track.mp3');
+      expect(target.size, 4242);
+    });
+
+    testWidgets('a failed stat leaves the size null - the documented '
+        '0-byte relay fallback', (tester) async {
+      player.currentMediaItem.value = track();
+      fileService.statError = Exception('offline');
+      await pumpPlayer(tester);
+
+      await tester.tap(find.byTooltip('Share'));
+      await tester.pumpAndSettle();
+
+      // The sheet still opens; ShareTarget.size stays null and
+      // share_sheet.dart falls back to `target.size ?? 0` for the relay.
+      expect(openedSheets.single.single.size, isNull);
+    });
+  });
+}
+
+/// A [FileService] whose [stat] is the test's: records the paths it was
+/// asked about and answers [statResult], or throws [statError].
+class _FakeFileService extends FileService {
+  _FakeFileService()
+      : super(
+            FakeSettingsController('https://seraph.test'),
+            FakeLoginController(),
+            FakeShareController());
+
+  File? statResult;
+  Object? statError;
+  final statCalls = <String>[];
+
+  @override
+  Future<File?> stat(String path) async {
+    statCalls.add(path);
+    if (statError != null) {
+      throw statError!;
+    }
+    return statResult;
+  }
 }
 
 /// Stands in for [AudioPlayerController]: state is set directly, the commands

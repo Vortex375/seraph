@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/share/share_edit_controller.dart';
 
+/// The edit dialog for an EXISTING share, opened through
+/// [ShareController.editShare] (the Share link result dialog's Edit… and the
+/// My Shares row's Edit). Creating shares is the Share Sheet's job, through
+/// ShareService (createShareLinkForTarget / createMultiShareLink) - this
+/// dialog is strictly edit-only.
 class ShareDialog extends StatelessWidget {
 
   const ShareDialog({super.key});
@@ -16,7 +21,7 @@ class ShareDialog extends StatelessWidget {
         children: [
           const Icon(Icons.share),
           const SizedBox(width: 8),
-          controller.isNew.value ? const Text('Share Item') : const Text('Edit Share')
+          const Text('Edit Share')
         ]),
       content: Container(
         constraints: const BoxConstraints(minWidth: 600),
@@ -27,7 +32,7 @@ class ShareDialog extends StatelessWidget {
           children: [
             TextField(
               controller: controller.shareId,
-              readOnly: !controller.isNew.value,
+              readOnly: true,
               decoration: const InputDecoration(
                 labelText: 'ShareId',
                 helperText: 'This will be part of the share URL. Make it hard to guess if you want the share to be private.'
@@ -73,7 +78,7 @@ class ShareDialog extends StatelessWidget {
         ),
       ),
       actions: [
-        if (!controller.isNew.value) TextButton(
+        TextButton(
           onPressed: controller.unshare,
           child: Text('Unshare', style: TextStyle(color: Theme.of(context).colorScheme.error)),
         ),

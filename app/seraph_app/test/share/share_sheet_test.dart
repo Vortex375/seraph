@@ -578,6 +578,103 @@ void main() {
     });
   });
 
+  group('Share Sheet refreshes ShareController after creating (R2-F1)', () {
+    late _FakeShareService shareService;
+    late ShareController shareController;
+
+    setUp(() {
+      Get.testMode = true;
+      Get.reset();
+      shareService = _FakeShareService();
+      Get.put<ShareService>(shareService);
+      // The real controller: noteCreatedShare only touches sharedPaths, so
+      // no server round-trip is needed for this group.
+      shareController = ShareController();
+      Get.put<ShareController>(shareController);
+    });
+
+    tearDown(Get.reset);
+
+    testWidgets('after creating, the item reads as shared and the reopened '
+        'sheet tile reads "Show share link" (FR-001 labels)', (tester) async {
+      // The page opens the sheet the way the file browser placements do:
+      // existingShareId comes from the ShareController at open time.
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => showShareSheet(
+                context,
+                [serverTarget('a.jpg')],
+                existingShareId: shareController.getShareFor('space/a.jpg'),
+              ),
+              child: const Text('open sheet'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open sheet'));
+      await tester.pumpAndSettle();
+
+      // No share yet: the tile reads 'Create share link'.
+      expect(shareController.getShareFor('space/a.jpg'), isNull);
+      expect(find.text('Create share link'), findsOneWidget);
+
+      await tester.tap(find.text('Create share link'));
+      await tester.pumpAndSettle();
+
+      expect(shareService.creates, hasLength(1));
+      final createdId = shareService.creates.single['shareId'] as String;
+      // The controller now knows the item is shared.
+      expect(shareController.getShareFor('space/a.jpg'), createdId);
+
+      // Dismiss the result dialog, then the sheet, and reopen.
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('open sheet'));
+      await tester.pumpAndSettle();
+      expect(find.text('Show share link'), findsOneWidget);
+    });
+
+    test('a multi-item share does not mark its items shared (R8 rule)', () {
+      shareController.noteCreatedShare(const ShareData(
+        shareId: 'multi1',
+        title: '2 items',
+        readOnly: true,
+        items: [
+          ShareItemData(
+              providerId: 'space',
+              path: '/a.jpg',
+              isDir: false,
+              recursive: false),
+          ShareItemData(
+              providerId: 'space',
+              path: '/b.jpg',
+              isDir: false,
+              recursive: false),
+        ],
+      ));
+      expect(shareController.getShareFor('space/a.jpg'), isNull);
+
+      shareController.noteCreatedShare(const ShareData(
+        shareId: 'single1',
+        title: 'a.jpg',
+        readOnly: true,
+        items: [
+          ShareItemData(
+              providerId: 'space',
+              path: '/a.jpg',
+              isDir: false,
+              recursive: false),
+        ],
+      ));
+      expect(shareController.getShareFor('space/a.jpg'), 'single1');
+    });
+  });
+
   group('Open with on Web (T019, FR-006, research.md R11)', () {
     const channel = MethodChannel('plugins.flutter.io/url_launcher');
     final binding = TestDefaultBinaryMessengerBinding.instance;

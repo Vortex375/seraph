@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_service.dart';
-import 'package:webdav_client/webdav_client.dart';
 
 class ShareEditController extends GetxController {
   final shareId = TextEditingController();
@@ -13,10 +12,9 @@ class ShareEditController extends GetxController {
   final recursive = RxBool(false);
   final readOnly = RxBool(true);
 
-  final isNew = RxBool(true);
-
-  /// The share's items (data-model.md Share.items). A new share holds the
-  /// one item it was opened on; an existing share keeps its stored items.
+  /// The share's items (data-model.md Share.items); an existing share keeps
+  /// its stored items. Editing shares only - creating shares is the Share
+  /// Sheet's job through ShareService.
   final items = RxList<ShareItemData>.empty();
 
   /// "Include Subfolders" edits `items[0].recursive`, and only a share of
@@ -25,26 +23,8 @@ class ShareEditController extends GetxController {
 
   ShareService get _shareService => Get.find<ShareController>().shareService;
 
-  Future<void> newShare(File file) async {
-    isNew.value = true;
-    final isDir = file.isDir ?? false;
-    final (providerId, itemPath) = _splitServerPath(file.path ?? '');
-    items.value = [
-      ShareItemData(
-        providerId: providerId,
-        path: itemPath,
-        isDir: isDir,
-        recursive: false,
-      ),
-    ];
-    recursive.value = false;
-    shareId.text = generateRandomShareId(24);
-    title.text = file.name ?? '';
-  }
-
   Future<void> existingShare(String existingShareId) async {
     shareId.text = existingShareId;
-    isNew.value = false;
 
     final share = await _shareService.get(existingShareId);
     if (share == null) {
@@ -59,23 +39,6 @@ class ShareEditController extends GetxController {
     description.text = share.description;
     readOnly.value = share.readOnly;
     recursive.value = canEditSubfolders ? items.first.recursive : false;
-  }
-
-  /// `"<providerId>/<path>"` -> `(providerId, "/path")`; the path keeps its
-  /// leading slash, as the API stores it.
-  static (String, String) _splitServerPath(String path) {
-    var p = path;
-    if (p.startsWith('/')) {
-      p = p.substring(1);
-    }
-    if (p.endsWith('/')) {
-      p = p.substring(0, p.length - 1);
-    }
-    final index = p.indexOf('/');
-    if (index < 0) {
-      return (p, '');
-    }
-    return (p.substring(0, index), p.substring(index));
   }
 
   Future<void> submit() async {
@@ -108,17 +71,13 @@ class ShareEditController extends GetxController {
     };
 
     try {
-      if (isNew.value) {
-        await _shareService.create(body);
-      } else {
-        await _shareService.update(shareId.text, body);
-      }
+      await _shareService.update(shareId.text, body);
 
       Get.back();
-      Get.snackbar('Success', 'Share ${isNew.value ? 'created' : 'updated'}');
+      Get.snackbar('Success', 'Share updated');
       shareController.loadShares();
     } catch (e) {
-      Get.snackbar('${isNew.value ? 'Create' : 'Edit'} share failed', e.toString(),
+      Get.snackbar('Edit share failed', e.toString(),
           backgroundColor: Colors.amber[800], isDismissible: true);
     }
   }
