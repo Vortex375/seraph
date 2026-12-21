@@ -201,7 +201,10 @@ class MainActivity : AudioServiceActivity() {
      * `<cacheDir>/send/` shared through the FileProvider; a `relativePath`
      * is a device copy shared as its MediaStore URI with no copy made
      * (research.md R3). FR-009: original names and types - the FileProvider
-     * path keeps the file name, the intent carries the MIME type.
+     * path keeps the file name, each stream's own type travels with its URI,
+     * and the intent type is the shared type when all files agree, else
+     * the all-matching wildcard, so a mixed multi-send presents no file
+     * under another's type.
      */
     private fun handleSend(call: MethodCall, result: MethodChannel.Result) {
         @Suppress("UNCHECKED_CAST")
@@ -211,7 +214,8 @@ class MainActivity : AudioServiceActivity() {
             throw IllegalArgumentException("send needs at least one file")
         }
         val uris = ArrayList<Uri>(files.size)
-        var firstMimeType: String? = null
+        var sharedMimeType: String? = null
+        var allShareOneType = true
         for (file in files) {
             val path = file["path"] as? String
             val relativePath = file["relativePath"] as? String
@@ -232,15 +236,24 @@ class MainActivity : AudioServiceActivity() {
                     )
             }
             uris.add(uri)
-            if (firstMimeType == null) firstMimeType = mimeType
+            if (sharedMimeType == null) sharedMimeType = mimeType
+            if (mimeType != sharedMimeType) allShareOneType = false
         }
+        // FR-009: every stream keeps its own type - the FileProvider path
+        // carries the name and each URI answers getType with the file's own
+        // MIME type. The intent type only filters the chooser: the shared
+        // type when all files agree (single file included), "*/*" for a
+        // mixed-type multi-send, so no stream is presented under another
+        // file's type (research.md R3: send(paths, mimeTypes) plural).
+        val intentType =
+            if (allShareOneType && sharedMimeType != null) sharedMimeType else "*/*"
         val intent = if (uris.size == 1) {
             Intent(Intent.ACTION_SEND)
-                .setType(firstMimeType ?: "*/*")
+                .setType(intentType)
                 .putExtra(Intent.EXTRA_STREAM, uris[0])
         } else {
             Intent(Intent.ACTION_SEND_MULTIPLE)
-                .setType(firstMimeType ?: "*/*")
+                .setType(intentType)
                 .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
         }
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

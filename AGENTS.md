@@ -444,4 +444,6 @@ Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root. See `docs
   with `onRead(long, int, byte[])` - not a `StorageManager` nested class with a
   `ByteBuffer`. `androidx.core` (FileProvider) is on the app classpath already.
   Running `./gradlew` directly needs `JAVA_HOME=/usr/lib/jvm/java-17-openjdk`
-  (the system `java` is 8).
+  (the system `java` is 8). A literal `*/*` inside a Kotlin block comment
+  (KDoc included) terminates the comment at its `*/` and breaks the build -
+  write the wildcard out in prose there.
