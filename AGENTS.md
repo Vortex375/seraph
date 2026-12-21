@@ -458,3 +458,16 @@ Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root. See `docs
   (the system `java` is 8). A literal `*/*` inside a Kotlin block comment
   (KDoc included) terminates the comment at its `*/` and breaks the build -
   write the wildcard out in prose there.
+- `dart:ffi` is NOT available on Web: importing it anywhere in the
+  `main.dart` graph fails `flutter build web` at compile time (dart2js).
+  Native-only code goes in its own file behind a conditional import -
+  `import 'x_web.dart' if (dart.library.ffi) 'x_ffi.dart';` (verified:
+  dart2js picks the stub, the VM/native picks the ffi file) - plus a
+  `kIsWeb` runtime guard. `dart:io` DOES compile on Web (stub). dart:ffi
+  has no allocator (`malloc`/`calloc` live in `package:ffi`, which is not a
+  dependency here); when one is needed, look it up through
+  `DynamicLibrary.process()`. See `lib/src/file_browser/free_space_ffi.dart`
+  for the pattern.
+- `FileSystemEntity.setLastModifiedSync` does not exist in dart:io - only
+  `File` has it. Tests that backdate a directory's mtime have no Dart API;
+  age a session by its members' mtimes instead (see `SendFiles`' cleanup).

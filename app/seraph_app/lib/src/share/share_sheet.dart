@@ -1,11 +1,16 @@
 import 'dart:developer' as developer;
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:get/get.dart';
 import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/share/android_share_bridge.dart';
+import 'package:seraph_app/src/share/send_files.dart';
+import 'package:seraph_app/src/share/share_edit_controller.dart';
+import 'package:seraph_app/src/share/share_link_dialog.dart';
+import 'package:seraph_app/src/share/share_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webdav_client/webdav_client.dart' show File;
 
@@ -196,6 +201,7 @@ class ShareSheet extends StatelessWidget {
     required this.targets,
     required this.actions,
     this.openWith,
+    this.sendFiles,
   });
 
   final List<ShareTarget> targets;
@@ -204,6 +210,10 @@ class ShareSheet extends StatelessWidget {
   /// Injectable "Open with" side effects; null uses the service-backed
   /// default ([ShareOpenWith.fromServices]).
   final ShareOpenWith? openWith;
+
+  /// Injectable Send side effects; null uses the registered services
+  /// ([SendFiles] through the registered bridge). Tests inject their own.
+  final SendFiles? sendFiles;
 
   static const Map<ShareSheetActionKind, IconData> _icons = {
     ShareSheetActionKind.send: Icons.send,
@@ -236,14 +246,249 @@ class ShareSheet extends StatelessWidget {
   void _handle(ShareSheetActionKind kind, BuildContext context) {
     switch (kind) {
       case ShareSheetActionKind.send:
+        _send(context);
       case ShareSheetActionKind.shareLink:
-        // Stubbed tile handlers: the stories that own Send (FR-009,
-        // FR-011) and Share link (FR-014, FR-015) fill these in - WP06.
-        // Until then the sheet shows the rules and nothing more.
-        break;
+        _shareLink(context);
       case ShareSheetActionKind.openWith:
         _openWith(context);
     }
+  }
+
+  /// Send (T039, FR-009/FR-011/FR-012): folders are dropped with a notice
+  /// ("N of M items are not in Seraph yet..." is the Share link case; here
+  /// the contract's wording: a selection containing folders offers to send
+  /// only its files). The progress dialog shows "Preparing N files
+  /// (X MB)…" and Cancel; a device copy skips the download. A cancelled or
+  /// failed fetch hands nothing over.
+  Future<void> _send(BuildContext context) async {
+    final folders = targets.where((t) => t.isDir).toList();
+    final files = targets.where((t) => !t.isDir).toList();
+    if (files.isEmpty) {
+      // Nothing sendable (folders only - the tile is not even offered for
+      // such a selection; defensive).
+      return;
+    }
+    if (folders.isNotEmpty && context.mounted) {
+      final sendOnlyFiles = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Send'),
+          content: Text(
+              '${folders.length == 1 ? '1 folder' : '${folders.length} folders'} '
+              'cannot be sent. Send only the '
+              '${files.length == 1 ? 'file' : '${files.length} files'}?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Send files'),
+            ),
+          ],
+        ),
+      );
+      if (sendOnlyFiles != true || !context.mounted) {
+        return;
+      }
+    }
+
+    final messenger = ScaffoldMessenger.of(context);
+    final sendFiles = this.sendFiles ?? SendFiles();
+    // T040: cleanup before each Send (and at startup, initial_binding).
+    await sendFiles.cleanupOldSendSessions();
+
+    // FR-012: the selection is reduced to its files before the fetch.
+    // The bar tracks the download: device copies (R4) are handed over by
+    // their MediaStore identity and contribute no bytes.
+    final totalBytes = files
+        .where((t) => t.deviceRef == null)
+        .map((t) => t.size)
+        .whereType<int>()
+        .fold<int>(0, (sum, size) => sum + size);
+    final totalMb = (totalBytes / (1024 * 1024)).toStringAsFixed(1);
+    final total = files.length == 1 ? '1 file' : '${files.length} files';
+
+    // The progress dialog (contracts/share-ui.md): "Preparing N files
+    // (X MB)…" + Cancel, then the byte progress bar while fetching. The
+    // dialog reads its numbers from [progress], a mutable holder the
+    // progress callback updates; every update rebuilds the dialog through
+    // its captured StatefulBuilder state.
+    final cancelToken = CancelToken();
+    final progress = _SendProgress(totalBytes: totalBytes);
+    if (context.mounted) {
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            // Wire the holder's notifier to this dialog's rebuild trigger
+            // before the first frame; the progress callback below fires
+            // through it.
+            progress.onChanged = () => setDialogState(() {});
+            return AlertDialog(
+              title: Text('Preparing $total'
+                  '${totalBytes == 0 ? '' : ' ($totalMb MB)'}…'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LinearProgressIndicator(value: progress.value),
+                  const SizedBox(height: 16),
+                  Text(_formatBytes(progress.received)),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => cancelToken.cancel('cancelled by user'),
+                  child: const Text('Cancel'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    }
+
+    try {
+      final sent = await sendFiles.send(
+        files,
+        cancelToken: cancelToken,
+        onProgress: (bytes, _) => progress.update(bytes),
+      );
+      if (context.mounted) {
+        Navigator.of(context).pop();
+      }
+      if (sent == null && context.mounted) {
+        // Nothing was sendable (all folders): nothing to report.
+        return;
+      }
+    } on NotEnoughSpaceException catch (err) {
+      if (context.mounted) {
+        Navigator.of(context).pop();
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+              content: Text(
+                  'Not enough free space: ${err.total} bytes needed, '
+                  '${err.free} free')));
+      }
+      return;
+    } catch (err) {
+      if (context.mounted) {
+        Navigator.of(context).pop();
+        final cancelled =
+            err is DioException && err.type == DioExceptionType.cancel;
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+              content: Text(cancelled
+                  ? 'Send cancelled'
+                  : 'Send failed: $err')));
+      }
+      return;
+    }
+  }
+
+  /// The dialog's byte line: grouped thousands.
+  static String _formatBytes(int bytes) =>
+      '$bytes bytes'.replaceAllMapped(
+          RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
+
+  /// Share link (T033, FR-014/FR-015): one target uses the existing
+  /// one-item share or creates a read-only share of the item's defaults,
+  /// then opens the link result dialog. Multi-target: creates a new share
+  /// of the selection (WP07 owns the multi-target selection rules; the
+  /// sheet here only offers Share link for the single-target path).
+  Future<void> _shareLink(BuildContext context) async {
+    final service = Get.find<ShareService>();
+    final ShareData? share;
+    try {
+      if (targets.length == 1) {
+        share = await showShareLinkForTarget(service, targets.single);
+      } else {
+        // Multi-selection always creates a new link (FR-015).
+        share = await _createMultiShare(service);
+      }
+    } catch (err) {
+      developer.log('Share link failed: $err', name: 'seraph.share', error: err);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+              content: Text('Could not create the share link: $err')));
+      }
+      return;
+    }
+    if (share == null || !context.mounted) {
+      return;
+    }
+    final created = share;
+    // FR-022: the same dialog on Android as on Web; Send link is the
+    // Android-only extra (FR-014).
+    final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => ShareLinkResultDialog(
+        shareId: created.shareId,
+        title: created.title,
+        shareService: service,
+        showSendLink: android,
+      ),
+    );
+  }
+
+  /// Creates a share of every target in the selection (FR-014's "N items"
+  /// default title; data-model.md Share.title).
+  Future<ShareData?> _createMultiShare(ShareService service) async {
+    final items = <Map<String, dynamic>>[];
+    for (final target in targets) {
+      final serverPath = target.serverPath;
+      if (serverPath == null) {
+        continue;
+      }
+      final (providerId, itemPath) = _splitServerPath(serverPath);
+      items.add(ShareItemData(
+        providerId: providerId,
+        path: itemPath,
+        isDir: target.isDir,
+        recursive: target.isDir,
+      ).toJson());
+    }
+    if (items.isEmpty) {
+      return null;
+    }
+    final title = targets.length == 1 ? targets.single.name : '${targets.length} items';
+    final body = <String, dynamic>{
+      'shareId': ShareEditController.randomShareId(24),
+      'title': title,
+      'readOnly': true,
+      'items': items,
+    };
+    await service.create(body);
+    return ShareData(
+      shareId: body['shareId'] as String,
+      title: title,
+      readOnly: true,
+      items: items.map(ShareItemData.fromJson).toList(),
+    );
+  }
+
+  /// `"<providerId>/<path>"` -> `(providerId, "/path")`; the path keeps its
+  /// leading slash, as the API stores it.
+  static (String, String) _splitServerPath(String path) {
+    var p = path;
+    if (p.startsWith('/')) {
+      p = p.substring(1);
+    }
+    if (p.endsWith('/')) {
+      p = p.substring(0, p.length - 1);
+    }
+    final index = p.indexOf('/');
+    if (index < 0) {
+      return (p, '');
+    }
+    return (p.substring(0, index), p.substring(index));
   }
 
   /// Open with, wired (T019 for Web, T030 for Android): the device copy
@@ -304,13 +549,15 @@ final List<List<ShareTarget>> openedSheets = [];
 /// every Share button). [shareMode] marks a sheet opened while viewing
 /// someone else's share, which offers no Share link (FR-024). [existingShareId]
 /// is set when the single target already has a share of exactly that item
-/// (FR-015).
+/// (FR-015). [sendFiles] is an injectable Send seam; null uses the
+/// registered services.
 Future<void> showShareSheet(
   BuildContext context,
   List<ShareTarget> targets, {
   bool shareMode = false,
   String? existingShareId,
   ShareOpenWith? openWith,
+  SendFiles? sendFiles,
 }) {
   if (recordOpenedSheets) {
     openedSheets.add(List.of(targets));
@@ -325,6 +572,35 @@ Future<void> showShareSheet(
   return showModalBottomSheet<void>(
     context: context,
     builder: (_) => ShareSheet(
-        targets: targets, actions: actions, openWith: openWith),
+        targets: targets,
+        actions: actions,
+        openWith: openWith,
+        sendFiles: sendFiles),
   );
+}
+
+/// The Send progress dialog's mutable state: the bytes received so far and
+/// the total, with a notifier the dialog's StatefulBuilder captures. The
+/// progress callback updates the holder and calls the notifier; the dialog
+/// rebuilds on every tick (FR-011, US4-AS2).
+class _SendProgress {
+  _SendProgress({required this.totalBytes});
+
+  /// The bytes the selection needs; 0 when unknown (indeterminate bar).
+  final int totalBytes;
+
+  /// Bytes received so far.
+  int received = 0;
+
+  /// The dialog's rebuild trigger, wired once the dialog is open.
+  void Function()? onChanged;
+
+  /// The 0..1 bar value, or null when indeterminate.
+  double? get value =>
+      totalBytes == 0 ? null : (received / totalBytes).clamp(0.0, 1.0);
+
+  void update(int bytes) {
+    received = bytes;
+    onChanged?.call();
+  }
 }

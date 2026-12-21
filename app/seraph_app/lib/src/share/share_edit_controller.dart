@@ -138,7 +138,13 @@ class ShareEditController extends GetxController {
     }
   }
 
-  String generateRandomShareId(int length) {
+  String generateRandomShareId(int length) =>
+      ShareEditController.randomShareId(length);
+
+  /// [length] random alphanumerics (data-model.md Share.shareId). Static
+  /// so the Share Sheet's create paths can reuse it without a controller
+  /// instance.
+  static String randomShareId(int length) {
     const characters =
         'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     final random = Random.secure();

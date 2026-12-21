@@ -1,0 +1,311 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:seraph_app/src/share/android_share_bridge.dart';
+import 'package:seraph_app/src/share/share_dialog.dart';
+import 'package:seraph_app/src/share/share_edit_controller.dart';
+import 'package:seraph_app/src/share/share_link_dialog.dart';
+import 'package:seraph_app/src/share/share_service.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
+
+import '../gallery/gallery_test_support.dart';
+
+/// A [ShareService] whose every seam is the test's: [existingShareFor],
+/// [create], [update] and [revoke] record their arguments and answer from
+/// the test's knobs.
+class _FakeShareService extends ShareService {
+  _FakeShareService()
+      : super(FakeSettingsController('https://seraph.test'));
+
+  final creates = <Map<String, dynamic>>[];
+  final updates = <(String, Map<String, dynamic>)>[];
+  final revokes = <String>[];
+
+  /// What [existingShareFor] answers; null = no existing share.
+  ShareData? existing;
+
+  /// What [create] throws, when the test wants a failed creation.
+  Object? createError;
+
+  @override
+  Future<ShareData?> existingShareFor(String serverPath) async => existing;
+
+  @override
+  Future<void> create(Map<String, dynamic> body) async {
+    creates.add(body);
+    if (createError != null) {
+      throw createError!;
+    }
+  }
+
+  @override
+  Future<void> update(String shareId, Map<String, dynamic> body) async =>
+      updates.add((shareId, body));
+
+  @override
+  Future<void> revoke(String shareId) async => revokes.add(shareId);
+}
+
+/// A bridge that records Send link texts instead of opening a chooser.
+class _RecordingBridge extends AndroidShareBridge {
+  _RecordingBridge()
+      : super(
+            refreshTokenIfNeeded: ({bool force = false}) async {},
+            getRequestHeaders: () async => const {},
+            channel: const MethodChannel('seraph/share-test'));
+
+  final texts = <String>[];
+
+  @override
+  Future<void> sendText(String text) async => texts.add(text);
+}
+
+/// One item the sheet's Share link tile was pressed on.
+ShareTarget kFileTarget() => const ShareTarget(
+  name: 'a.jpg',
+  serverPath: 'space/a.jpg',
+  mimeType: 'image/jpeg',
+  size: 1024,
+);
+
+ShareTarget kFolderTarget() => const ShareTarget(
+  name: 'Docs',
+  serverPath: 'space/Docs',
+  isDir: true,
+);
+
+late _FakeShareService _shareService;
+late _RecordingBridge _bridge;
+late List<MethodCall> platformCalls;
+
+/// Pumps [ShareLinkResultDialog] for [shareId] with the fakes wired.
+Future<void> pumpDialog(
+  WidgetTester tester,
+  String shareId, {
+  String title = 'a.jpg',
+  bool showSendLink = false,
+  ShareService? service,
+  AndroidShareBridge? shareBridge,
+  void Function(String shareId)? onEdit,
+}) async {
+  await tester.pumpWidget(MaterialApp(
+    home: Scaffold(
+      body: Builder(
+        builder: (context) => ElevatedButton(
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (_) => ShareLinkResultDialog(
+              shareId: shareId,
+              title: title,
+              shareService: service ?? _shareService,
+              bridge: shareBridge ?? _bridge,
+              showSendLink: showSendLink,
+              onEdit: onEdit,
+            ),
+          ),
+          child: const Text('open'),
+        ),
+      ),
+    ),
+  ));
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  final binding = TestDefaultBinaryMessengerBinding.instance;
+
+  setUp(() {
+    Get.testMode = true;
+    Get.reset();
+    _shareService = _FakeShareService();
+    _bridge = _RecordingBridge();
+    platformCalls = [];
+    // Clipboard.setData and every other platform call is recorded.
+    binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      platformCalls.add(call);
+      return null;
+    });
+  });
+
+  tearDown(() {
+    binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null);
+    Get.reset();
+  });
+
+  group('create or show (FR-014, FR-015, T031)', () {
+    test('a new target creates a read-only share titled with the item name',
+        () async {
+      final service = _FakeShareService();
+
+      final created = await createShareLinkForTarget(
+        service,
+        kFileTarget(),
+        shareIdGenerator: () => 'newshare123',
+      );
+
+      expect(service.creates, hasLength(1));
+      final body = service.creates.single;
+      expect(body['readOnly'], true);
+      expect(body['title'], 'a.jpg');
+      expect(body['items'], hasLength(1));
+      final item = body['items'][0] as Map<String, dynamic>;
+      expect(item['providerId'], 'space');
+      expect(item['path'], '/a.jpg');
+      expect(item['isDir'], false);
+      expect(item['recursive'], false);
+      expect(created, isNotNull);
+      expect(created!.shareId, 'newshare123');
+    });
+
+    test('a folder target shares recursively (recursive: true)', () async {
+      final service = _FakeShareService();
+
+      final created = await createShareLinkForTarget(
+        service,
+        kFolderTarget(),
+        shareIdGenerator: () => 'folderid1',
+      );
+
+      expect(service.creates, hasLength(1));
+      final body = service.creates.single;
+      expect(body['readOnly'], true);
+      expect(body['title'], 'Docs');
+      final item = body['items'][0] as Map<String, dynamic>;
+      expect(item['isDir'], true);
+      expect(item['recursive'], true);
+      expect(created, isNotNull);
+    });
+
+    test('an existing one-item share is shown without a create call',
+        () async {
+      final service = _FakeShareService()
+        ..existing = const ShareData(
+          shareId: 'existing1',
+          title: 'a.jpg',
+          readOnly: true,
+          items: [
+            ShareItemData(
+              providerId: 'space',
+              path: '/a.jpg',
+              isDir: false,
+              recursive: false,
+            ),
+          ],
+        );
+
+      final result = await showShareLinkForTarget(service, kFileTarget());
+
+      expect(service.creates, isEmpty);
+      expect(result, isNotNull);
+      expect(result!.shareId, 'existing1');
+    });
+
+    test('a failed creation surfaces the error, not a phantom share',
+        () async {
+      final service = _FakeShareService()..createError = Exception('boom');
+
+      expect(
+        () => createShareLinkForTarget(service, kFileTarget(),
+            shareIdGenerator: () => 'x'),
+        throwsA(isA<Exception>()),
+      );
+    });
+  });
+
+  group('dialog surface (T032)', () {
+    testWidgets('shows the title, the selectable link and the actions',
+        (tester) async {
+      await pumpDialog(tester, 'abc123');
+
+      expect(find.text('a.jpg'), findsWidgets); // title
+      expect(find.text('https://seraph.test/app/#/share?path=abc123'),
+          findsOneWidget);
+      expect(find.text('Copy'), findsOneWidget);
+      expect(find.text('Edit…'), findsOneWidget);
+      expect(find.text('Unshare'), findsOneWidget);
+      // Send link is Android-only.
+      expect(find.text('Send link'), findsNothing);
+    });
+
+    testWidgets('Send link goes through the bridge as text/plain',
+        (tester) async {
+      await pumpDialog(tester, 'abc123', showSendLink: true);
+
+      expect(find.text('Send link'), findsOneWidget);
+      await tester.tap(find.text('Send link'));
+      await tester.pumpAndSettle();
+
+      expect(_bridge.texts, ['https://seraph.test/app/#/share?path=abc123']);
+    });
+
+    testWidgets('Copy puts linkFor(id) on the clipboard', (tester) async {
+      await pumpDialog(tester, 'abc123');
+
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Link copied'), findsOneWidget);
+      final copies = platformCalls
+          .where((c) => c.method == 'Clipboard.setData')
+          .toList();
+      expect(copies, hasLength(1));
+      expect((copies.single.arguments as Map)['text'],
+          'https://seraph.test/app/#/share?path=abc123');
+    });
+
+    testWidgets('Unshare asks before revoking', (tester) async {
+      await pumpDialog(tester, 'abc123');
+
+      await tester.tap(find.text('Unshare'));
+      await tester.pumpAndSettle();
+
+      // The confirmation is up; nothing was revoked yet.
+      expect(_shareService.revokes, isEmpty);
+      expect(find.textContaining('Revoke'), findsWidgets);
+
+      // Confirm in the dialog.
+      await tester.tap(find.text('Unshare').last);
+      await tester.pumpAndSettle();
+
+      expect(_shareService.revokes, ['abc123']);
+      // The result dialog is gone with the confirmation flow.
+      expect(find.text('https://seraph.test/app/#/share?path=abc123'),
+          findsNothing);
+    });
+
+    testWidgets('Edit… opens the ShareDialog for the share', (tester) async {
+      final edited = <String>[];
+      await pumpDialog(tester, 'abc123', onEdit: edited.add);
+
+      await tester.tap(find.text('Edit…'));
+      await tester.pumpAndSettle();
+
+      expect(edited, ['abc123']);
+    });
+
+    testWidgets('Edit… opens ShareDialog seeded with the existing share',
+        (tester) async {
+      // The real Edit… path: ShareController.editShare -> ShareEditController
+      // -> ShareDialog. Wire a seeded controller and pump the real dialog.
+      final controller = ShareEditController();
+      Get.put(controller);
+      controller.isNew.value = false;
+      controller.shareId.text = 'abc123';
+      controller.title.text = 'a.jpg';
+
+      await tester.pumpWidget(const MaterialApp(home: ShareDialog()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Edit Share'), findsOneWidget);
+      // The share ID field is read-only for existing shares.
+      final field = tester.widget<TextField>(find.byType(TextField).first);
+      expect(field.readOnly, isTrue);
+    });
+  });
+}
