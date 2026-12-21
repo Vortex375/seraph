@@ -116,9 +116,32 @@ class ChatController extends GetxController {
     }
   }
 
-  Future<void> sendCurrentMessage() async {
+  Future<void> sendCurrentMessage() {
+    return _sendMessage(
+      draftController.text.trim(),
+      clearDraft: true,
+    );
+  }
+
+  /// Confirms exactly one server-side proposal. The fixed message and id go
+  /// to the same stream endpoint; typed prose never confirms a proposal.
+  Future<void> confirmProposal(String proposalId) {
+    if (proposalId.isEmpty) {
+      return Future<void>.value();
+    }
+    return _sendMessage(
+      'Use these photos',
+      confirmProposalId: proposalId,
+      clearDraft: false,
+    );
+  }
+
+  Future<void> _sendMessage(
+    String draft, {
+    String? confirmProposalId,
+    required bool clearDraft,
+  }) async {
     final sessionId = activeSessionId.value;
-    final draft = draftController.text.trim();
     if (sessionId == null || draft.isEmpty || sending.value) {
       return;
     }
@@ -143,17 +166,24 @@ class ChatController extends GetxController {
 
     messages.add(userMessage);
     messages.add(assistantMessage);
-    draftController.clear();
+    if (clearDraft) {
+      draftController.clear();
+    }
     sending.value = true;
     appError.value = null;
     historyError.value = null;
     var replyStarted = false;
+    var failedBeforeStart = false;
 
     try {
       _cancelReplySubscription();
       final replyGeneration = ++_replyGeneration;
       _replyCompleter = Completer<void>();
-      _replySubscription = chatService.sendMessageAndStreamReply(sessionId, draft).listen(
+      _replySubscription = chatService.sendMessageAndStreamReply(
+        sessionId,
+        draft,
+        confirmProposalId: confirmProposalId,
+      ).listen(
         (event) async {
           if (replyGeneration != _replyGeneration ||
               activeSessionId.value != sessionId ||
@@ -170,6 +200,8 @@ class ChatController extends GetxController {
               event['citations'], last.citations);
           final images = _extractStreamImages(
               event['images'], last.images, sessionId);
+          final proposal = _extractStreamProposal(
+              event['proposal'], last.proposal);
           replyStarted = true;
 
           if (type == 'status') {
@@ -181,6 +213,7 @@ class ChatController extends GetxController {
               id: event['id'] as String? ?? last.id,
               citations: citations,
               images: images,
+              proposal: proposal,
               status: ChatMessageStatus.running,
               activity: event['activity'] as String?,
             ));
@@ -199,6 +232,7 @@ class ChatController extends GetxController {
             content: nextContent,
             citations: citations,
             images: images,
+            proposal: proposal,
             status: type == 'error'
                 ? ChatMessageStatus.failed
                 : ChatMessageStatus.running,
@@ -213,14 +247,21 @@ class ChatController extends GetxController {
             unawaited(_refreshSessionMetadata(sessionId));
           }
         },
-        onError: (_) {
+        onError: (Object error) async {
           if (replyGeneration != _replyGeneration || activeSessionId.value != sessionId) {
             return;
           }
           if (!replyStarted) {
+            failedBeforeStart = true;
             messages.remove(userMessage);
             messages.remove(assistantMessage);
-            draftController.text = draft;
+            if (_isProposalConflict(error, confirmProposalId)) {
+              await _reloadAfterProposalConflict(sessionId, replyGeneration);
+              return;
+            }
+            if (clearDraft) {
+              draftController.text = draft;
+            }
             appError.value = 'Failed to send message';
             sending.value = false;
             _completeReply();
@@ -238,19 +279,56 @@ class ChatController extends GetxController {
           unawaited(_finalizeReply(replyGeneration, sessionId));
         },
         onDone: () {
-          if (replyGeneration != _replyGeneration || activeSessionId.value != sessionId) {
+          if (failedBeforeStart ||
+              replyGeneration != _replyGeneration ||
+              activeSessionId.value != sessionId) {
             return;
           }
           unawaited(_finalizeReply(replyGeneration, sessionId));
         },
       );
       await _replyCompleter?.future;
-    } catch (_) {
+    } catch (error) {
       messages.remove(userMessage);
       messages.remove(assistantMessage);
-      draftController.text = draft;
+      if (_isProposalConflict(error, confirmProposalId)) {
+        await _reloadAfterProposalConflict(sessionId, _replyGeneration);
+        return;
+      }
+      if (clearDraft) {
+        draftController.text = draft;
+      }
       appError.value = 'Failed to send message';
       sending.value = false;
+    }
+  }
+
+  bool _isProposalConflict(Object error, String? confirmProposalId) =>
+      confirmProposalId != null &&
+      error is ChatRequestException &&
+      error.statusCode == 409;
+
+  /// A stale, foreign or already-confirmed proposal starts no turn. Replace
+  /// the optimistic confirmation with the server's current conversation.
+  Future<void> _reloadAfterProposalConflict(
+      String sessionId, int replyGeneration) async {
+    try {
+      final latestMessages = await chatService.listMessages(sessionId);
+      if (replyGeneration != _replyGeneration ||
+          activeSessionId.value != sessionId) {
+        return;
+      }
+      sending.value = false;
+      messages.assignAll(latestMessages);
+      _updateRunningReload(sessionId, latestMessages);
+    } catch (_) {
+      if (replyGeneration == _replyGeneration &&
+          activeSessionId.value == sessionId) {
+        sending.value = false;
+        historyError.value = 'Failed to load chat history';
+      }
+    } finally {
+      _completeReply();
     }
   }
 
@@ -391,10 +469,28 @@ class ChatController extends GetxController {
       }
       return latest.copyWith(
         images: latest.images.isEmpty ? previous.images : latest.images,
+        proposal: latest.proposal ?? previous.proposal,
         activity: latest.activity ??
             (latest.status == previous.status ? previous.activity : null),
       );
     }).toList();
+  }
+
+  ChatReferenceProposal? _extractStreamProposal(
+      dynamic rawProposal, ChatReferenceProposal? fallback) {
+    if (rawProposal is! Map<dynamic, dynamic>) {
+      return fallback;
+    }
+    final normalized = rawProposal.map(
+      (key, value) => MapEntry(key.toString(), value),
+    );
+    try {
+      return ChatReferenceProposal.fromJson(normalized);
+    } on FormatException {
+      return fallback;
+    } on TypeError {
+      return fallback;
+    }
   }
 
   List<ChatImage> _extractStreamImages(
