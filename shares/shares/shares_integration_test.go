@@ -302,6 +302,7 @@ func TestShareCrud(t *testing.T) {
 	}
 
 	req.Share.ShareId.Set("test")
+	req.Share.Owner.Set("user")
 	req.Share.Title.Set("some other title")
 	req.Share.Description.Set("some other description")
 
@@ -358,6 +359,7 @@ func TestShareCrud(t *testing.T) {
 		Share:     entities.MakePrototype(&shares.SharePrototype{}),
 	}
 	req.Share.ShareId.Set("test")
+	req.Share.Owner.Set("user")
 
 	err = messaging.Request(context.Background(), nc, shares.ShareCrudTopic, messaging.Json(&req), messaging.Json(&res))
 	if err != nil {
@@ -454,6 +456,7 @@ func TestShareCreateValidation(t *testing.T) {
 		Share:     entities.MakePrototype(&shares.SharePrototype{}),
 	}
 	req.Share.ShareId.Set("validation-empty-items")
+	req.Share.Owner.Set("user")
 	req.Share.Items.Set([]shares.ShareItem{})
 	res = shares.ShareCrudResponse{}
 	err := messaging.Request(context.Background(), nc, shares.ShareCrudTopic, messaging.Json(&req), messaging.Json(&res))
@@ -478,6 +481,7 @@ func TestShareCreateValidation(t *testing.T) {
 		Share:     entities.MakePrototype(&shares.SharePrototype{}),
 	}
 	req.Share.ShareId.Set("validation-max-items")
+	req.Share.Owner.Set("user")
 	res = shares.ShareCrudResponse{}
 	err = messaging.Request(context.Background(), nc, shares.ShareCrudTopic, messaging.Json(&req), messaging.Json(&res))
 	if err != nil {
@@ -581,6 +585,36 @@ func TestShareUpdateOwnership(t *testing.T) {
 	assert.Equal(t, 1, len(res.Share))
 	assert.Equal(t, "user-a", res.Share[0].Owner)
 	assert.Equal(t, "a's new title", res.Share[0].Title)
+
+	// an UPDATE without an owner is refused: the service enforces R7 itself
+	// rather than trusting the caller
+	req = shares.ShareCrudRequest{
+		Operation: "UPDATE",
+		Share:     entities.MakePrototype(&shares.SharePrototype{}),
+	}
+	req.Share.ShareId.Set("r7-share")
+	req.Share.Title.Set("no owner")
+
+	res = shares.ShareCrudResponse{}
+	err = messaging.Request(context.Background(), nc, shares.ShareCrudTopic, messaging.Json(&req), messaging.Json(&res))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.NotEqual(t, "", res.Error)
+
+	// and so is a DELETE without an owner
+	req = shares.ShareCrudRequest{
+		Operation: "DELETE",
+		Share:     entities.MakePrototype(&shares.SharePrototype{}),
+	}
+	req.Share.ShareId.Set("r7-share")
+
+	res = shares.ShareCrudResponse{}
+	err = messaging.Request(context.Background(), nc, shares.ShareCrudTopic, messaging.Json(&req), messaging.Json(&res))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.NotEqual(t, "", res.Error)
 
 	// clean up
 	req = shares.ShareCrudRequest{
@@ -1075,6 +1109,7 @@ func TestShareResolve(t *testing.T) {
 	}
 
 	req.Share.ShareId.Set("test")
+	req.Share.Owner.Set("user")
 	req.Share.Items.Set([]shares.ShareItem{{
 		ProviderId: "foo",
 		Path:       "/bar/baz",
@@ -1372,4 +1407,89 @@ func TestShareResolve(t *testing.T) {
 	assert.Equal(t, "", res.Error)
 	assert.Equal(t, "", res.ProviderId)
 	assert.Equal(t, "", res.Path)
+}
+
+// TestShareResolveCollidingEntryNames covers derived entry names colliding
+// with an actual base name: items "IMG_1.jpg", "IMG_1 (2).jpg", "IMG_1.jpg".
+// Name derivation must terminate and keep the names unique (a review finding:
+// the derivation used to spin forever on this input, hanging every resolve).
+func TestShareResolveCollidingEntryNames(t *testing.T) {
+	sharesProvider, nc, _ := getSharesProvider(t)
+
+	sharesProvider.Start()
+	defer sharesProvider.Stop()
+
+	// CREATE - two items with base name IMG_1.jpg and one literally named
+	// IMG_1 (2).jpg; the paths are unique, so CREATE accepts the share
+	req := shares.ShareCrudRequest{
+		Operation: "CREATE",
+		Share:     entities.MakePrototype(&shares.SharePrototype{}),
+	}
+	req.Share.ShareId.Set("test-name-collision")
+	req.Share.Owner.Set("user")
+	req.Share.Items.Set([]shares.ShareItem{
+		{ProviderId: "foo", Path: "/photos/IMG_1.jpg", IsDir: false, Recursive: false},
+		{ProviderId: "foo", Path: "/archive/IMG_1 (2).jpg", IsDir: false, Recursive: false},
+		{ProviderId: "foo", Path: "/docs/IMG_1.jpg", IsDir: false, Recursive: false},
+	})
+
+	res := shares.ShareCrudResponse{}
+	err := messaging.Request(context.Background(), nc, shares.ShareCrudTopic, messaging.Json(&req), messaging.Json(&res))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, "", res.Error)
+
+	// The root listing must terminate and derive unique names: the second
+	// IMG_1.jpg cannot take "IMG_1 (2).jpg" (already an item's own base
+	// name), so it gets " (3)".
+	resolveReq := shares.ShareResolveRequest{
+		ShareId: "test-name-collision",
+	}
+
+	resolveRes := shares.ShareResolveResponse{}
+	err = messaging.RequestTimeout(context.Background(), nc, shares.ShareResolveTopic, 5*time.Second, messaging.Json(&resolveReq), messaging.Json(&resolveRes))
+	if err != nil {
+		t.Fatalf("root resolve did not complete (entry name derivation may not terminate): %v", err)
+	}
+
+	assert.Equal(t, "", resolveRes.Error)
+	assert.Equal(t, "", resolveRes.ProviderId)
+	assert.Equal(t, []shares.ShareEntry{
+		{Name: "IMG_1.jpg", IsDir: false},
+		{Name: "IMG_1 (2).jpg", IsDir: false},
+		{Name: "IMG_1 (3).jpg", IsDir: false},
+	}, resolveRes.Entries)
+
+	// The name lookup for <name>/<rest> terminates the same way: the third
+	// entry is a file item, so anything below it is not found.
+	resolveReq = shares.ShareResolveRequest{
+		ShareId: "test-name-collision",
+		Path:    "IMG_1 (3).jpg/extra",
+	}
+
+	resolveRes = shares.ShareResolveResponse{}
+	err = messaging.RequestTimeout(context.Background(), nc, shares.ShareResolveTopic, 5*time.Second, messaging.Json(&resolveReq), messaging.Json(&resolveRes))
+	if err != nil {
+		t.Fatalf("item resolve did not complete (entry name derivation may not terminate): %v", err)
+	}
+
+	assert.Equal(t, "", resolveRes.Error)
+	assert.Equal(t, "", resolveRes.ProviderId)
+	assert.Equal(t, "", resolveRes.Path)
+
+	// clean up
+	req = shares.ShareCrudRequest{
+		Operation: "DELETE",
+		Share:     entities.MakePrototype(&shares.SharePrototype{}),
+	}
+	req.Share.ShareId.Set("test-name-collision")
+	req.Share.Owner.Set("user")
+
+	res = shares.ShareCrudResponse{}
+	err = messaging.Request(context.Background(), nc, shares.ShareCrudTopic, messaging.Json(&req), messaging.Json(&res))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, "", res.Error)
 }

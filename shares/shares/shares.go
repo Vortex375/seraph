@@ -266,7 +266,9 @@ func (s *SharesProvider) resolveSpace(ctx context.Context, userId string, spaceP
 
 // shareEntryNames derives the top-level entry name of every item: the base
 // name of its path. When several items share a base name, later ones get
-// " (2)", " (3)"... before the extension, in list order.
+// " (2)", " (3)"... before the extension, in list order. A derived name that
+// collides with an existing name (e.g. an item literally named "X (2).jpg")
+// takes the next free number, so the derivation always terminates.
 func shareEntryNames(items []ShareItem) []string {
 	counts := make(map[string]int, len(items))
 	used := make(map[string]bool, len(items))
@@ -275,9 +277,16 @@ func shareEntryNames(items []ShareItem) []string {
 		base := entryBaseName(item.Path)
 		counts[base]++
 		name := base
-		for used[name] {
+		if used[name] {
 			stem, ext := splitEntryBase(base)
-			name = fmt.Sprintf("%s (%d)%s", stem, counts[base], ext)
+			n := counts[base]
+			if n < 2 {
+				n = 2
+			}
+			for used[fmt.Sprintf("%s (%d)%s", stem, n, ext)] {
+				n++
+			}
+			name = fmt.Sprintf("%s (%d)%s", stem, n, ext)
 		}
 		used[name] = true
 		names[i] = name
@@ -405,13 +414,18 @@ func (s *SharesProvider) handleCrud(ctx context.Context, req *ShareCrudRequest) 
 				Error: "shareID is required for UPDATE operation",
 			}
 		}
+		// R7: the shares service enforces ownership itself rather than trusting
+		// the caller, so an UPDATE without an owner is refused.
+		if !req.Share.Owner.IsDefined() {
+			return &ShareCrudResponse{
+				Error: "owner is required for UPDATE operation",
+			}
+		}
 
 		// R7: match the share AND its owner, and never $set owner or shareId.
 		filter := SharePrototype{}
 		filter.ShareId.Set(req.Share.ShareId.Get())
-		if req.Share.Owner.IsDefined() {
-			filter.Owner.Set(req.Share.Owner.Get())
-		}
+		filter.Owner.Set(req.Share.Owner.Get())
 
 		set := bson.M{}
 		if req.Share.Title.IsDefined() {
@@ -465,8 +479,19 @@ func (s *SharesProvider) handleCrud(ctx context.Context, req *ShareCrudRequest) 
 				Error: "shareID is required for DELETE operation",
 			}
 		}
+		// R7 (defence in depth): only the owner may revoke, so a DELETE without
+		// an owner is refused and the filter always matches shareId AND owner.
+		if !req.Share.Owner.IsDefined() {
+			return &ShareCrudResponse{
+				Error: "owner is required for DELETE operation",
+			}
+		}
 
-		result := s.shares.FindOneAndDelete(ctx, req.Share)
+		filter := SharePrototype{}
+		filter.ShareId.Set(req.Share.ShareId.Get())
+		filter.Owner.Set(req.Share.Owner.Get())
+
+		result := s.shares.FindOneAndDelete(ctx, filter)
 		if result.Err() != nil {
 			if errors.Is(result.Err(), mongo.ErrNoDocuments) {
 				return &ShareCrudResponse{
