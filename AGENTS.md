@@ -477,3 +477,22 @@ Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root. See `docs
 - `FileSystemEntity.setLastModifiedSync` does not exist in dart:io - only
   `File` has it. Tests that backdate a directory's mtime have no Dart API;
   age a session by its members' mtimes instead (see `SendFiles`' cleanup).
+- Agent sessions here run with a **private `/tmp`** (PrivateTmp): files
+  written to `/tmp` are invisible to the Docker daemon, so a `docker run -v
+  /tmp/...:/data` bind mount arrives **empty** and services report "no such
+  file or directory" for content that plainly exists. Put anything a container
+  must read or write (walkthrough test data, fixtures) under a shared path
+  such as `/home/vortex/...`, and verify with `docker run --rm -v <host>:<ctr>
+  alpine ls <ctr>` before debugging the service.
+- Consistent sharing (spec 006) goes through the `seraph/share` MethodChannel:
+  Dart side `app/seraph_app/lib/src/share/android_share_bridge.dart`
+  (`AndroidShareBridge`, called only when `!kIsWeb && Platform.isAndroid`),
+  native side `MainActivity.kt` plus `RelayProvider.kt`. Dart→native methods:
+  `openWith`, `openDeviceCopy`, `send`, `sendText`; native→Dart `authHeaders`
+  is the relay's credential callback. `RelayProvider` is a ContentProvider
+  (authority `<packageName>.relay`) that streams a downloaded file to a
+  third-party app as `content://…relay/<id>/<name>` and fetches auth headers
+  from Dart per read - the OIDC token never leaves the Dart process. Anything
+  touching this channel or the relay changes `android/`, so gate it with
+  `flutter build apk` - `flutter analyze` and the web build do not exercise
+  the Android side at all.
