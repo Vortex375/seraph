@@ -13,6 +13,9 @@ from chat.file_access import AgentFileAccessService
 from chat.gallery_client import GalleryAiUnavailable
 from chat.links import AgentLink, LinkCollector
 from chat.photo_query import PhotoQueryDraft, PhotoQueryResolver, PhotoSearchDirectory
+from documents.models import GeneratedImage
+from images.client import ImageService
+from images.store import ImageStore
 from knowledge.seraph_knowledge import SeraphKnowledgeBase, SeraphKnowledgeDocument
 from music.client import MusicClient
 
@@ -30,11 +33,18 @@ class ChatDeps:
     """Per-turn dependencies shared by the chat tools; tools add the Agent Links they surface to ``links``."""
 
     user_id: str
+    session_id: str
     knowledge: SeraphKnowledgeBase
     file_access: AgentFileAccessService | None = None
     gallery: PhotoSearchDirectory | None = None
     music: MusicClient | None = None
     utc_offset: int = 0
+    images: ImageService | None = None
+    image_store: ImageStore | None = None
+    photo_search_used: bool = False
+    generation_attempted: bool = False
+    generated_image: GeneratedImage | None = None
+    proposal: Any | None = None
     links: LinkCollector = field(default_factory=LinkCollector)
 
     def files(self) -> AgentFileAccessService:

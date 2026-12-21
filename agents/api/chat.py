@@ -15,9 +15,11 @@ from chat.agent_factory import AgentFactory
 from chat.session_service import SessionService
 from chat.turns import TurnEvent, run_turn
 from db.session import get_db_session, get_session_factory
+from images.store import ImageStore
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
+KEEP_ALIVE_SECONDS = 15.0
 
 
 def get_agent_factory(request: Request) -> AgentFactory:
@@ -63,6 +65,24 @@ async def list_messages(session_id: str, user: CurrentUser, db: Db) -> list[Chat
     return [ChatMessageResponse.model_validate(message) for message in messages]
 
 
+@router.get("/sessions/{session_id}/images/{image_id}")
+async def get_generated_image(
+    session_id: str,
+    image_id: str,
+    user: CurrentUser,
+    session_factory: Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)],
+) -> Response:
+    image = await ImageStore(session_factory).get_image(user.user_id, session_id, image_id)
+    if image is None:
+        # Missing chats, missing images, wrong sessions and wrong owners are deliberately indistinguishable.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="chat session or image not found")
+    return Response(
+        content=image.data,
+        media_type=image.media_type,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.post("/sessions/{session_id}/messages/stream")
 async def create_message_and_stream(
     session_id: str,
@@ -104,5 +124,12 @@ async def _publish_turn(
 
 
 async def _sse(queue: asyncio.Queue[TurnEvent | None]) -> AsyncIterator[str]:
-    while (event := await queue.get()) is not None:
+    while True:
+        try:
+            event = await asyncio.wait_for(queue.get(), timeout=KEEP_ALIVE_SECONDS)
+        except TimeoutError:
+            yield ": keep-alive\n\n"
+            continue
+        if event is None:
+            return
         yield event.sse()
