@@ -23,19 +23,32 @@ import (
 	"umbasa.net/seraph/entities"
 )
 
+// One item (a file or a folder) of a [Share]. Items may span spaces; a
+// Share with a single item is what used to be called a "single" share.
+type ShareItem struct {
+	// the Space provider ID of the item's space
+	ProviderId string `bson:"providerId" json:"providerId"`
+
+	// the Path to the item, relative to its space
+	Path string `bson:"path" json:"path"`
+
+	// whether the item is a folder
+	IsDir bool `bson:"isDir" json:"isDir"`
+
+	// for folders: whether subfolders are shared as well. False for files.
+	Recursive bool `bson:"recursive" json:"recursive"`
+}
+
 // Prototype object for creating or updating [Share]
 type SharePrototype struct {
 	entities.Prototype
 
-	ShareId     entities.Definable[string] `bson:"shareId" json:"shareId"`
-	Owner       entities.Definable[string] `bson:"owner" json:"owner"`
-	Title       entities.Definable[string] `bson:"title" json:"title"`
-	Description entities.Definable[string] `bson:"description" json:"description"`
-	ProviderId  entities.Definable[string] `bson:"providerId" json:"providerId"`
-	Path        entities.Definable[string] `bson:"path" json:"path"`
-	Recursive   entities.Definable[bool]   `bson:"recursive" json:"recursive"`
-	ReadOnly    entities.Definable[bool]   `bson:"readOnly" json:"readOnly"`
-	IsDir       entities.Definable[bool]   `bson:"isDir" json:"isDir"`
+	ShareId     entities.Definable[string]      `bson:"shareId" json:"shareId"`
+	Owner       entities.Definable[string]      `bson:"owner" json:"owner"`
+	Title       entities.Definable[string]      `bson:"title" json:"title"`
+	Description entities.Definable[string]      `bson:"description" json:"description"`
+	Items       entities.Definable[[]ShareItem] `bson:"items" json:"items"`
+	ReadOnly    entities.Definable[bool]        `bson:"readOnly" json:"readOnly"`
 }
 
 // Entity representing a "share", i.e. information that makes
@@ -57,19 +70,12 @@ type Share struct {
 	// an optional Description text that can be shown when opening the share
 	Description string `bson:"description" json:"description"`
 
-	// the ProviderId of the file provider that hosts the shared file or folder
-	ProviderId string `bson:"providerId" json:"providerId"`
-
-	// the Path to the shared file or folder (respective to the provider)
-	Path string `bson:"path" json:"path"`
-
-	// when sharing a folder, determines whether sub-folders are shared as well
-	Recursive bool `bson:"recursive" json:"recursive"`
+	// the items (files and folders) this share makes available. A share
+	// always holds at least one item; a share of one file opens that file,
+	// every other share opens a folder of its items.
+	Items []ShareItem `bson:"items" json:"items"`
 
 	// determines whether users can modify files using the share
 	// TODO: support multiple modes, e.g. "upload only"
 	ReadOnly bool `bson:"readOnly" json:"readOnly"`
-
-	// whether a file or folder is shared
-	IsDir bool `bson:"isDir" json:"isDir"`
 }

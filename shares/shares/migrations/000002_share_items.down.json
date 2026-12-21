@@ -1,0 +1,31 @@
+[
+  {
+    "delete": "shares",
+    "deletes": [
+      {
+        "q": { "items.1": { "$exists": true } },
+        "limit": 0
+      }
+    ]
+  },
+  {
+    "update": "shares",
+    "updates": [
+      {
+        "q": { "items": { "$exists": true } },
+        "multi": true,
+        "u": [
+          {
+            "$set": {
+              "providerId": { "$arrayElemAt": ["$items.providerId", 0] },
+              "path": { "$arrayElemAt": ["$items.path", 0] },
+              "isDir": { "$arrayElemAt": ["$items.isDir", 0] },
+              "recursive": { "$arrayElemAt": ["$items.recursive", 0] }
+            }
+          },
+          { "$unset": ["items"] }
+        ]
+      }
+    ]
+  }
+]

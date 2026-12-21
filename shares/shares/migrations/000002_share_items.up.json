@@ -1,0 +1,26 @@
+[
+  {
+    "update": "shares",
+    "updates": [
+      {
+        "q": { "items": { "$exists": false } },
+        "multi": true,
+        "u": [
+          {
+            "$set": {
+              "items": [
+                {
+                  "providerId": "$providerId",
+                  "path": "$path",
+                  "isDir": "$isDir",
+                  "recursive": "$recursive"
+                }
+              ]
+            }
+          },
+          { "$unset": ["providerId", "path", "isDir", "recursive"] }
+        ]
+      }
+    ]
+  }
+]
