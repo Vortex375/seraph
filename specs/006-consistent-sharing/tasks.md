@@ -87,23 +87,23 @@ the Share Sheet skeleton. Every story builds on these.
 
 ### App: share service and sheet skeleton
 
-- [ ] T013 Create `app/lib/src/share/share_service.dart`:
+- [x] T013 Create `app/lib/src/share/share_service.dart`:
   - authenticated `list`, `get`, `create`, `update` and `revoke` against `/api/shares`, using `FileService.getRequestHeaders()` with `retryOnTokenFailure` (research.md R8)
   - a JSON mapping of data-model.md Share.items and ShareItem fields, and `createdAt`
   - `linkFor(shareId)` = `<serverUrl>/app/#/share?path=<shareId>`
   - `existingShareFor(serverPath)`, which matches only shares with exactly one item (R8, FR-015)
   - register it in `app/lib/src/initial_binding.dart`
-- [ ] T014 Rework three files to use `ShareService` and `items` only (depends on T013):
+- [x] T014 Rework three files to use `ShareService` and `items` only (depends on T013):
   - `app/lib/src/share/share_controller.dart` and `app/lib/src/share/share_edit_controller.dart`: no bare `Dio`. `sharedPaths` is built from one-item shares, and the public lookup reads the new public view.
   - `app/lib/src/share/share_dialog.dart`: "Include Subfolders" is shown only for a share of exactly one folder, and edits `items[0].recursive` (data-model.md ShareItem.recursive).
-- [ ] T015 [P] In `app/lib/src/share/share_view.dart`, a root that answers 404 shows the existing "Sorry, there's nothing here" state. Keep the existing `isDir` branch: viewer for `false`, browser for `true`.
-- [ ] T016 Write the test first. In `app/test/share/share_sheet_test.dart`, cover the action rules from the data-model.md Share Sheet table, per platform and share mode:
+- [x] T015 [P] In `app/lib/src/share/share_view.dart`, a root that answers 404 shows the existing "Sorry, there's nothing here" state. Keep the existing `isDir` branch: viewer for `false`, browser for `true`.
+- [x] T016 Write the test first. In `app/test/share/share_sheet_test.dart`, cover the action rules from the data-model.md Share Sheet table, per platform and share mode:
   - order Send, Share link, Open with
   - Send hidden on Web
   - Share link disabled with "N items are not in Seraph yet" when a target lacks `ShareTarget.serverPath`
   - Open with only for exactly one non-folder target
   - no Share link in share mode
-- [ ] T017 Create `app/lib/src/share/share_sheet.dart`:
+- [x] T017 Create `app/lib/src/share/share_sheet.dart`:
   - `ShareTarget` (data-model.md ShareTarget.name, .serverPath, .deviceRef, .isDir, .mimeType, .size)
   - `showShareSheet(List<ShareTarget>)` as a modal bottom sheet with the tiles, icons and labels from contracts/share-ui.md
   - tile handlers left as stubs that later stories fill in

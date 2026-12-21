@@ -1,15 +1,13 @@
-
 import 'dart:developer' as developer;
 
-import 'package:dio/dio.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/share/share_dialog.dart';
 import 'package:seraph_app/src/share/share_edit_controller.dart';
+import 'package:seraph_app/src/share/share_service.dart';
 import 'package:webdav_client/webdav_client.dart';
 
-class ShareController extends GetxController{
-
+class ShareController extends GetxController {
   static const String routeName = '/share';
 
   final RxBool shareMode = false.obs;
@@ -21,46 +19,63 @@ class ShareController extends GetxController{
 
   final RxMap<String, String> sharedPaths = RxMap();
 
+  /// Registered here, not only in InitialBinding: main() resolves the public
+  /// share in [init], which runs before the binding (InitialBinding keeps
+  /// this instance for every other start path).
+  late final ShareService shareService =
+      Get.put(ShareService(Get.find<SettingsController>()));
+
   Future<void> init() async {
     shareMode.value = Uri.base.fragment.startsWith(routeName);
 
-    final SettingsController settingsController = Get.find();
-    final dio = Dio(BaseOptions(baseUrl: settingsController.serverUrl.value));
-    
-    if (shareMode.value) {
-      final String shareId;
-      int index = Uri.base.fragment.indexOf('?path=');
-      if (index < 0) {
-        fail.value = true;
-        ready.value = true;
-        return;
-      }
-      final String path = Uri.base.fragment.substring(index + 6);
-      final split = path.split('/');
-      if (path.startsWith('/') && split.length > 1) {
-        shareId = split[1];
-      } else if (split.isNotEmpty) {
-        shareId = split[0];
-      } else {
-        fail.value = false;
-        ready.value = true;
-        return;
-      }
-
-      try {
-        final share = await dio.get('/public-api/shares/$shareId');
-        
-        final list = List.from(share.data);
-        title.value = Map.from(list[0])['title'].toString();
-        isDir.value = Map.from(list[0])['isDir'];
-
-      } catch (err) {
-        developer.log("Error while loading share: $err", name: 'seraph.share', error: err);
-        fail.value = true;
-      } finally {
-        ready.value = true;
-      }
+    if (!shareMode.value) {
+      ready.value = true;
+      return;
     }
+
+    final String? shareId = _shareIdFromFragment();
+    if (shareId == null) {
+      // A malformed /share?path=... is a dead link: the same "nothing here"
+      // state as a 404 (T015).
+      fail.value = true;
+      ready.value = true;
+      return;
+    }
+
+    try {
+      final share = await shareService.publicShare(shareId);
+      if (share == null) {
+        // Unknown share: the public view answers 404 / an empty list.
+        fail.value = true;
+      } else {
+        title.value = share.title;
+        isDir.value = share.isDir;
+      }
+    } catch (err) {
+      developer.log("Error while loading share: $err",
+          name: 'seraph.share', error: err);
+      fail.value = true;
+    } finally {
+      ready.value = true;
+    }
+  }
+
+  /// The share id from `#/share?path=<id>[/...]`, or null when the fragment
+  /// carries no usable id.
+  String? _shareIdFromFragment() {
+    final String fragment = Uri.base.fragment;
+    final int index = fragment.indexOf('?path=');
+    if (index < 0) {
+      return null;
+    }
+    final String path = fragment.substring(index + 6);
+    final split = path.split('/');
+    final String shareId = path.startsWith('/') && split.length > 1
+        ? split[1]
+        : split.isNotEmpty
+            ? split[0]
+            : '';
+    return shareId.isEmpty ? null : shareId;
   }
 
   bool isShared(String path) {
@@ -84,21 +99,20 @@ class ShareController extends GetxController{
   }
 
   Future<void> loadShares() async {
-    final SettingsController settingsController = Get.find();
-    final dio = Dio(BaseOptions(baseUrl: settingsController.serverUrl.value));
-
-    final shares = await dio.get('/api/shares');
-    final list = List.from(shares.data);
+    final shares = await shareService.list();
     sharedPaths.clear();
-    for (dynamic item in list) {
-      final map = Map.from(item);
-      String shareId = map['shareId'].toString();
-      String providerId = map['providerId'].toString();
-      String path = map['path'].toString();
+    for (final share in shares) {
+      // R8: only shares of exactly one item make their item "shared" - a
+      // file inside a multi-item share is not reported as shared.
+      if (share.items.length != 1) {
+        continue;
+      }
+      final item = share.items.single;
+      String path = item.path;
       if (!path.startsWith('/')) {
         path = "/$path";
       }
-      sharedPaths["/$providerId$path"] = shareId;
+      sharedPaths["/${item.providerId}$path"] = share.shareId;
     }
     developer.log("sharedPaths: $sharedPaths", name: 'seraph.share');
   }
