@@ -174,6 +174,38 @@ class ShareService {
         );
       });
 
+  /// FR-030 / research.md R9: the lazy reachability check behind a My Shares
+  /// row. `PROPFIND Depth: 1` on `/dav/s/<shareId>/` - exactly what a
+  /// recipient's request does - reachable when the root lists at least one
+  /// entry, or for a one-file share when the file answers. A failing request
+  /// (the target is gone or no longer accessible to the owner) throws, which
+  /// the caller reads as unreachable.
+  Future<bool> isReachable(ShareData share) => _withAuth(() async {
+        final response = await dio.request<String>(
+          '/dav/s/${share.shareId}/',
+          options: Options(
+            method: 'PROPFIND',
+            responseType: ResponseType.plain,
+            headers: {
+              'Depth': '1',
+              ...await _fileService.getRequestHeaders(),
+            },
+          ),
+        );
+        final entries = propfindResponseCount(response.data ?? '');
+        final oneFile =
+            share.items.length == 1 && !share.items.single.isDir;
+        // The root itself is always one response; a folder share is reachable
+        // when at least one entry sits below it, a one-file share whenever the
+        // file answers at all.
+        return oneFile ? entries >= 1 : entries >= 2;
+      });
+
+  /// The `<d:response>` count of a PROPFIND multistatus body, whatever
+  /// namespace prefix the server uses.
+  static int propfindResponseCount(String xml) =>
+      RegExp(r'<(?:[A-Za-z0-9_.-]+:)?response(?:\s|>)').allMatches(xml).length;
+
   /// The public lookup a share recipient's view needs. No credentials: a
   /// share-mode visitor is not signed in. Null when the share is unknown
   /// (the gateway answers 404 or an empty list).
