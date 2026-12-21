@@ -258,7 +258,7 @@ attachments).
 
 ### Tests
 
-- [ ] T045 [P] [US7] In `app/test/share/my_shares_view_test.dart`, use a fake `ShareService` to cover:
+- [x] T045 [P] [US7] In `app/test/share/my_shares_view_test.dart`, use a fake `ShareService` to cover:
   - newest first, with title, target label, date and "Editable"
   - the filter matches title or target label
   - Revoke confirms, removes the row and calls `revoke`
@@ -267,14 +267,14 @@ attachments).
 
 ### Implementation
 
-- [ ] T046 [US7] Create `app/lib/src/share/my_shares_view.dart` per contracts/share-ui.md "My Shares":
+- [x] T046 [US7] Create `app/lib/src/share/my_shares_view.dart` per contracts/share-ui.md "My Shares":
   - route `/my-shares` (research.md R10), list from `ShareService.list`
   - the target label per data-model.md (Derived, Target label), and `createdAt`
   - a lazy reachability check per visible row: `PROPFIND Depth: 1` on `/dav/s/<id>/`; reachable if there is at least one entry, or for a one-file share if the file answers (research.md R9)
   - the search filter
   - row actions Copy link, Open (share view), Edit and Revoke
   - pull-to-refresh on Android and a refresh button on Web
-- [ ] T047 [US7] Register `GetPage(name: MySharesView.routeName, ...)` in `app/lib/src/app.dart`. In `app/lib/src/app_bar/app_bar.dart` `_buildDropdown`, add "My Shares" after "Recent playlists", hidden in share mode (FR-025, FR-032).
+- [x] T047 [US7] Register `GetPage(name: MySharesView.routeName, ...)` in `app/lib/src/app.dart`. In `app/lib/src/app_bar/app_bar.dart` `_buildDropdown`, add "My Shares" after "Recent playlists", hidden in share mode (FR-025, FR-032).
 
 **Checkpoint**: All share links can be found and revoked in one place.
 

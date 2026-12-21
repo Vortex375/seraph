@@ -7,6 +7,7 @@ import 'package:seraph_app/src/jobs/jobs_view.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/media_player/history_view.dart';
 import 'package:seraph_app/src/music/music_view.dart';
+import 'package:seraph_app/src/share/my_shares_view.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/spaces_admin/spaces_list_view.dart';
 import '../settings/settings_view.dart';
@@ -98,6 +99,11 @@ Widget _buildDropdown(bool isAdmin, String currentRoute) {
     const DropdownMenuItem(
       value: HistoryView.routeName,
       child: Text('Recent playlists', overflow: TextOverflow.ellipsis),
+    ),
+    // FR-025: "My Shares" after "Recent playlists" (research.md R10).
+    const DropdownMenuItem(
+      value: MySharesView.routeName,
+      child: Text('My Shares', overflow: TextOverflow.ellipsis),
     ),
     const DropdownMenuItem(enabled: false, child: Divider()),
     if (isAdmin) ...const [
