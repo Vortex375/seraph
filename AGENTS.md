@@ -113,6 +113,11 @@ ticket — on `flutter analyze` alone; gate it on the web release build above.
   getters over private fields instead. The now-playing view also needs a taller
   test viewport (`tester.view.physicalSize = Size(800, 1200)`) or its column
   overflows.
+- get 4.7 does NOT replace an existing `Get.put` registration when a later
+  `put` hands it a *subtype* instance (`Get.put<Base>(sub)` after
+  `Get.put<Base>(base)` leaves `Get.find<Base>()` returning `base`). A test
+  that needs a different fake for one type must pass it through the test's
+  setup helper (e.g. `setUpGallery(shareController: ...)`), not re-put it.
 
 **`flutter analyze` must report zero issues, not merely zero errors — this is now a
 required gate.** The baseline is clean, so any info or warning `flutter analyze`

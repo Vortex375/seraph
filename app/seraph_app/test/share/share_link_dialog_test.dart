@@ -218,6 +218,149 @@ void main() {
     });
   });
 
+  group('multi-selection share (FR-016, US5-AS2, T041)', () {
+    /// A Device only Gallery Item: no `serverPath`, a device copy instead.
+    const deviceOnly = ShareTarget(
+      name: 'd.jpg',
+      deviceRef: (relativePath: 'photos/d.jpg', displayName: 'd.jpg'),
+      mimeType: 'image/jpeg',
+      size: 2048,
+    );
+
+    test('several targets create ONE read-only share with all items, '
+        'titled "N items"', () async {
+      final service = _FakeShareService();
+
+      final created = await createMultiShareLink(
+        service,
+        [
+          kFileTarget(),
+          const ShareTarget(name: 'b.jpg', serverPath: 'space/b.jpg'),
+          kFolderTarget(),
+        ],
+        shareIdGenerator: () => 'multi1',
+      );
+
+      expect(service.creates, hasLength(1));
+      final body = service.creates.single;
+      expect(body['readOnly'], true);
+      expect(body['title'], '3 items');
+      final items = body['items'] as List;
+      expect(items, hasLength(3));
+      expect(items[0]['providerId'], 'space');
+      expect(items[0]['path'], '/a.jpg');
+      expect(items[0]['isDir'], false);
+      expect(items[0]['recursive'], false);
+      // Folders are shared recursive, like single folder shares.
+      expect(items[2]['path'], '/Docs');
+      expect(items[2]['isDir'], true);
+      expect(items[2]['recursive'], true);
+
+      expect(created, isNotNull);
+      expect(created!.shareId, 'multi1');
+      expect(created.title, '3 items');
+      expect(created.readOnly, true);
+      expect(created.items, hasLength(3));
+    });
+
+    test('duplicate paths collapse to one entry; the title counts what '
+        'the share holds', () async {
+      final service = _FakeShareService();
+
+      final created = await createMultiShareLink(
+        service,
+        [
+          kFileTarget(), // space/a.jpg
+          // The same item through a differently spelled path.
+          const ShareTarget(name: 'a copy', serverPath: '/space//a.jpg'),
+        ],
+        shareIdGenerator: () => 'dup1',
+      );
+
+      expect(service.creates, hasLength(1));
+      final body = service.creates.single;
+      expect(body['items'], hasLength(1));
+      // De-duplication left exactly one item: FR-014's item-name title.
+      expect(body['title'], 'a.jpg');
+      expect(created!.title, 'a.jpg');
+    });
+
+    test('partitionMultiTargets de-duplicates and counts exclusions '
+        '(FR-021)', () {
+      final partition = partitionMultiTargets([
+        kFileTarget(),
+        deviceOnly,
+        kFileTarget(), // duplicate: collapses, not an exclusion
+        kFolderTarget(),
+      ]);
+
+      expect(partition.excluded, 1);
+      expect(partition.shareable.map((t) => t.serverPath),
+          ['space/a.jpg', 'space/Docs']);
+    });
+
+    test('Device only items and malformed paths are excluded, never '
+        'shared (FR-021)', () async {
+      final service = _FakeShareService();
+
+      // Only a Device only target: nothing to share, nothing created.
+      final result = await createMultiShareLink(
+        service,
+        [deviceOnly],
+        shareIdGenerator: () => 'x',
+      );
+      expect(result, isNull);
+      expect(service.creates, isEmpty);
+
+      // A malformed path is excluded like a Device only one.
+      final mixed = partitionMultiTargets([
+        kFileTarget(),
+        const ShareTarget(name: 'broken', serverPath: 'spaceonly'),
+      ]);
+      expect(mixed.excluded, 1);
+      expect(mixed.shareable, hasLength(1));
+    });
+
+    test('a failed creation surfaces the error, not a phantom share',
+        () async {
+      final service = _FakeShareService()..createError = Exception('boom');
+
+      expect(
+        () => createMultiShareLink(service, [kFileTarget()],
+            shareIdGenerator: () => 'x'),
+        throwsA(isA<Exception>()),
+      );
+    });
+
+    test('a multi-selection never reuses an existing share (FR-015)',
+        () async {
+      final service = _FakeShareService()
+        ..existing = const ShareData(
+          shareId: 'existing1',
+          title: 'a.jpg',
+          readOnly: true,
+          items: [
+            ShareItemData(
+              providerId: 'space',
+              path: '/a.jpg',
+              isDir: false,
+              recursive: false,
+            ),
+          ],
+        );
+
+      final created = await createMultiShareLink(
+        service,
+        [kFileTarget(), const ShareTarget(name: 'b.jpg', serverPath: 'space/b.jpg')],
+        shareIdGenerator: () => 'multi2',
+      );
+
+      // Despite the existing one-item share, a new share was created.
+      expect(service.creates, hasLength(1));
+      expect(created!.shareId, 'multi2');
+    });
+  });
+
   group('dialog surface (T032)', () {
     testWidgets('shows the title, the selectable link and the actions',
         (tester) async {

@@ -15,6 +15,8 @@ import 'package:seraph_app/src/gallery/gallery_tile.dart';
 import 'package:seraph_app/src/gallery/local/local_image_loader.dart';
 import 'package:seraph_app/src/gallery/local/local_source.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror.dart';
+import 'package:seraph_app/src/share/share_controller.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
 
 /// Gallery Mode: the user's photos in Seraph, as a grid of thumbnails ordered
 /// by Capture Date, newest first, scrolling back through the whole
@@ -257,6 +259,7 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
         children: [
           _SelectionBar(
               controller: controller,
+              onShare: _shareSelected,
               onFreeUp: _freeUpSelected,
               onErase: _eraseSelected,
               onBackUpAgain: _backUpAgainSelected),
@@ -371,6 +374,29 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
     await controller.backUpAgainSelected();
     messenger.showSnackBar(
         const SnackBar(content: Text('Queued for backup at the next sync.')));
+  }
+
+  /// The selection bar's Share (T044, FR-016): the Share Sheet for every
+  /// selected Gallery Item, targets built as in T023 (the shared builder
+  /// [shareTargetForGalleryItem] the photo viewer uses too). A single
+  /// selection keeps FR-015's existing-share behaviour. Rows the mirror no
+  /// longer holds (erased and dropped elsewhere) resolve to nothing and are
+  /// simply not shared.
+  Future<void> _shareSelected() async {
+    final items = await controller.selectedItems();
+    if (!mounted || items.isEmpty) {
+      return;
+    }
+    final shareController = Get.find<ShareController>();
+    final targets = items.map(shareTargetForGalleryItem).toList();
+    await showShareSheet(
+      context,
+      targets,
+      existingShareId:
+          targets.length == 1 && targets.single.serverPath != null
+              ? shareController.getShareFor(targets.single.serverPath!)
+              : null,
+    );
   }
 
   Future<void> _freeUpSelected() => _freeUpSpace(controller.selected.toSet());
@@ -1064,12 +1090,14 @@ class _SummaryBar extends StatelessWidget {
 class _SelectionBar extends StatelessWidget {
   const _SelectionBar({
     required this.controller,
+    required this.onShare,
     required this.onFreeUp,
     required this.onErase,
     required this.onBackUpAgain,
   });
 
   final GalleryGridController controller;
+  final VoidCallback onShare;
   final VoidCallback onFreeUp;
   final VoidCallback onErase;
   final VoidCallback onBackUpAgain;
@@ -1094,6 +1122,11 @@ class _SelectionBar extends StatelessWidget {
               onPressed: controller.clearSelection,
             ),
             Expanded(child: Text('$count selected')),
+            IconButton(
+              icon: const Icon(Icons.share),
+              tooltip: 'Share',
+              onPressed: onShare,
+            ),
             if (controller.selectedErased.isNotEmpty)
               IconButton(
                 icon: const Icon(Icons.cloud_upload_outlined),

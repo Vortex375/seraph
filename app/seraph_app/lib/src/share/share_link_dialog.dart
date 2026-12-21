@@ -137,7 +137,8 @@ class _ShareLinkResultDialogState extends State<ShareLinkResultDialog> {
 
 /// FR-014 / FR-015 / US3-AS1 / US3-AS2: the share link for [target],
 /// creating a read-only share of the item's defaults when none exists.
-/// One target only (multi-target handling is WP07): the share is of exactly
+/// One target only - a multi-selection goes through [createMultiShareLink],
+/// which always creates a new share (FR-015). The share is of exactly
 /// [target], titled with its name, read-only, and recursive for folders.
 ///
 /// Throws when the create fails - the caller surfaces the error; it never
@@ -207,5 +208,93 @@ Future<ShareData?> showShareLinkForTarget(
     service,
     target,
     shareIdGenerator: () => ShareEditController.randomShareId(24),
+  );
+}
+
+/// Splits a multi-selection for the Share Sheet's Share link (T042):
+/// [shareable] holds every target that can enter a share - server-backed
+/// and de-duplicated by normalized path, first wins - and [excluded] counts
+/// the selection's items that cannot: Device only Gallery Items with no
+/// `serverPath` (FR-021) plus paths the one parser rejects. Duplicate
+/// paths collapse into one entry without counting as excluded - they ARE
+/// in Seraph, just not twice.
+///
+/// The Share Sheet uses this for the partial-selection confirmation
+/// (contracts/share-ui.md): "N of M items are not in Seraph yet. Share the
+/// other K?" with N = [excluded], M = the selection size, K =
+/// [shareable].length.
+({List<ShareTarget> shareable, int excluded}) partitionMultiTargets(
+    List<ShareTarget> targets) {
+  final seen = <String>{};
+  final shareable = <ShareTarget>[];
+  var excluded = 0;
+  for (final target in targets) {
+    final serverPath = target.serverPath;
+    final normalized = serverPath == null
+        ? null
+        : ShareService.normalizeServerPath(serverPath);
+    if (normalized == null) {
+      excluded++;
+      continue;
+    }
+    if (!seen.add('${normalized.$1}${normalized.$2}')) {
+      // A duplicate path: one share entry, not an exclusion.
+      continue;
+    }
+    shareable.add(target);
+  }
+  return (shareable: shareable, excluded: excluded);
+}
+
+/// FR-016 / US5-AS2 / T042: the multi-selection's share - ONE read-only
+/// share whose items are every shareable target of [targets] (see
+/// [partitionMultiTargets]: Device only items dropped, duplicate paths
+/// collapsed). Folders are shared recursive, like single folder shares.
+/// Default title per FR-014: "N items" over the unique entries - or the
+/// single remaining item's name when de-duplication leaves exactly one.
+/// A multi-selection always creates a NEW share (FR-015): the existing
+/// one-item share lookup is never consulted here.
+///
+/// Returns null when nothing shareable remains (defensive - the sheet only
+/// offers the tile when at least one target has a server path).
+/// Throws when the create fails - the caller surfaces the error; it never
+/// shows a phantom share.
+Future<ShareData?> createMultiShareLink(
+  ShareService service,
+  List<ShareTarget> targets, {
+  required String Function() shareIdGenerator,
+}) async {
+  final shareable = partitionMultiTargets(targets).shareable;
+  if (shareable.isEmpty) {
+    return null;
+  }
+  final items = <Map<String, dynamic>>[];
+  for (final target in shareable) {
+    // partitionMultiTargets proved the path parses; parse it once more
+    // through the SAME one parser rather than threading tuples through.
+    final (providerId, itemPath) =
+        ShareService.normalizeServerPath(target.serverPath!)!;
+    items.add(ShareItemData(
+      providerId: providerId,
+      path: itemPath,
+      isDir: target.isDir,
+      recursive: target.isDir,
+    ).toJson());
+  }
+  final title = shareable.length == 1
+      ? shareable.single.name
+      : '${shareable.length} items';
+  final body = <String, dynamic>{
+    'shareId': shareIdGenerator(),
+    'title': title,
+    'readOnly': true,
+    'items': items,
+  };
+  await service.create(body);
+  return ShareData(
+    shareId: body['shareId'] as String,
+    title: title,
+    readOnly: true,
+    items: items.map(ShareItemData.fromJson).toList(),
   );
 }

@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +8,9 @@ import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
 import 'package:seraph_app/src/share/android_share_bridge.dart';
+import 'package:seraph_app/src/share/send_files.dart';
 import 'package:seraph_app/src/share/share_controller.dart';
+import 'package:seraph_app/src/share/share_service.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
 
 import '../gallery/gallery_test_support.dart';
@@ -28,6 +31,51 @@ ShareTarget deviceTarget(String name) => ShareTarget(
       mimeType: 'image/jpeg',
       size: 2048,
     );
+
+/// A [ShareService] whose every seam is the test's: [existingShareFor],
+/// [create] records its argument; the rest stays unimplemented (these
+/// tests never reach it).
+class _FakeShareService extends ShareService {
+  _FakeShareService()
+      : super(FakeSettingsController('https://seraph.test'));
+
+  final creates = <Map<String, dynamic>>[];
+
+  /// What [existingShareFor] answers; null = no existing share.
+  ShareData? existing;
+
+  @override
+  Future<ShareData?> existingShareFor(String serverPath) async => existing;
+
+  @override
+  Future<void> create(Map<String, dynamic> body) async {
+    creates.add(body);
+  }
+}
+
+/// A [SendFiles] that records what the sheet hands over instead of
+/// downloading anything.
+class _RecordingSendFiles extends SendFiles {
+  final sends = <List<ShareTarget>>[];
+
+  @override
+  Future<List<ShareSendFile>?> send(
+    List<ShareTarget> targets, {
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    sends.add(targets);
+    return [
+      for (final target in targets)
+        ShareSendFile(
+            displayName: target.name,
+            mimeType: target.mimeType ?? kUnknownMimeType),
+    ];
+  }
+
+  @override
+  Future<void> cleanupOldSendSessions() async {}
+}
 
 List<ShareSheetActionKind> kinds(List<ShareSheetAction> actions) =>
     actions.map((a) => a.kind).toList();
@@ -100,8 +148,8 @@ void main() {
           'Send file');
     });
 
-    test('Share link is disabled with its reason when a target lacks '
-        'serverPath (FR-003, FR-021)', () {
+    test('a partial selection keeps Share link enabled - its tap confirms '
+        'before creating (FR-021, US5-AS4)', () {
       final actions = shareSheetActions(
         targets: [serverTarget('a.jpg'), deviceTarget('b.jpg')],
         isWeb: false,
@@ -110,23 +158,30 @@ void main() {
       );
       final shareLink =
           actions.firstWhere((a) => a.kind == ShareSheetActionKind.shareLink);
-      expect(shareLink.enabled, isFalse);
-      expect(shareLink.disabledReason, '1 item is not in Seraph yet');
+      // The tile stays choosable: FR-021's "say how many items are
+      // excluded and offer to share the rest" happens in the tap's
+      // confirmation (contracts/share-ui.md), which a disabled tile
+      // could never reach.
+      expect(shareLink.enabled, isTrue);
+      expect(shareLink.disabledReason, isNull);
       // The rest is still offered: the enabled actions remain.
       expect(kinds(actions), contains(ShareSheetActionKind.send));
     });
 
-    test('the disabled reason counts every excluded item', () {
+    test('several excluded items still leave Share link offered', () {
       final actions = shareSheetActions(
-        targets: [serverTarget('a.jpg'), deviceTarget('b.jpg'), deviceTarget('c.jpg')],
+        targets: [
+          serverTarget('a.jpg'),
+          deviceTarget('b.jpg'),
+          deviceTarget('c.jpg'),
+        ],
         isWeb: false,
         android: true,
         shareMode: false,
       );
       final shareLink =
           actions.firstWhere((a) => a.kind == ShareSheetActionKind.shareLink);
-      expect(shareLink.enabled, isFalse);
-      expect(shareLink.disabledReason, '2 items are not in Seraph yet');
+      expect(shareLink.enabled, isTrue);
     });
 
     test('Share link is not offered when every target is Device only '
@@ -291,15 +346,27 @@ void main() {
       expect(find.byIcon(Icons.open_in_new), findsOneWidget);
     });
 
-    testWidgets('a disabled Share link shows its reason as the subtitle '
-        'and cannot be tapped', (tester) async {
+    testWidgets('a partial selection renders an enabled Share link tile',
+        (tester) async {
       await pumpSheet(tester, [serverTarget('a.jpg'), deviceTarget('b.jpg')]);
 
       expect(find.text('Create share link'), findsOneWidget);
-      expect(find.text('1 item is not in Seraph yet'), findsOneWidget);
-      final disabled = find.byWidgetPredicate(
-          (w) => w is ListTile && !w.enabled && w.title is Text && (w.title as Text).data == 'Create share link');
-      expect(disabled, findsOneWidget);
+      final tile = find.byWidgetPredicate((w) =>
+          w is ListTile &&
+          w.title is Text &&
+          (w.title as Text).data == 'Create share link');
+      expect(tile, findsOneWidget);
+      expect(tester.widget<ListTile>(tile).enabled, isTrue);
+    });
+
+    testWidgets(
+        'a multi-selection offers Send and Share link, no Open with '
+        '(US5-AS1)', (tester) async {
+      await pumpSheet(tester, [serverTarget('a.jpg'), serverTarget('b.jpg')]);
+
+      expect(find.text('Send 2 files'), findsOneWidget);
+      expect(find.text('Create share link'), findsOneWidget);
+      expect(find.text('Open with…'), findsNothing);
     });
 
     testWidgets('no Share link tile in share mode', (tester) async {
@@ -317,6 +384,164 @@ void main() {
       expect(find.text('Send file'), findsNothing);
       expect(find.text('Create share link'), findsOneWidget);
       expect(find.text('Open with…'), findsOneWidget);
+    });
+  });
+
+  group('Share link and Send on a multi-selection (T041, T042)', () {
+    late _FakeShareService shareService;
+
+    setUp(() {
+      Get.testMode = true;
+      Get.reset();
+      shareService = _FakeShareService();
+      // The sheet's Share link resolves the service through Get; everything
+      // else the result dialog might touch is only reached by taps these
+      // tests do not make.
+      Get.put<ShareService>(shareService);
+    });
+
+    tearDown(Get.reset);
+
+    Future<void> pumpSheetWith(WidgetTester tester, List<ShareTarget> targets,
+        {SendFiles? sendFiles}) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () =>
+                  showShareSheet(context, targets, sendFiles: sendFiles),
+              child: const Text('open sheet'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open sheet'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'several server targets create ONE share of all items, titled '
+        '"N items" (FR-016, US5-AS2)', (tester) async {
+      await pumpSheetWith(tester, [
+        serverTarget('a.jpg'),
+        serverTarget('b.jpg'),
+        serverTarget('Docs', isDir: true),
+      ]);
+
+      await tester.tap(find.text('Create share link'));
+      await tester.pumpAndSettle();
+
+      expect(shareService.creates, hasLength(1));
+      final body = shareService.creates.single;
+      expect(body['readOnly'], true);
+      expect(body['title'], '3 items');
+      expect(body['items'], hasLength(3));
+
+      // The link result dialog came up with the share's title and link.
+      expect(find.text('3 items'), findsOneWidget);
+      expect(
+          find.textContaining('https://seraph.test/app/#/share?path='),
+          findsOneWidget);
+    });
+
+    testWidgets('a partial selection asks before sharing the rest '
+        '(FR-021, US5-AS4)', (tester) async {
+      await pumpSheetWith(tester,
+          [serverTarget('a.jpg'), serverTarget('b.jpg'), deviceTarget('c.jpg')]);
+
+      await tester.tap(find.text('Create share link'));
+      await tester.pumpAndSettle();
+
+      // Nothing created yet - the contract's confirmation is up.
+      expect(shareService.creates, isEmpty);
+      expect(
+          find.text(
+              '1 of 3 items are not in Seraph yet. Share the other 2?'),
+          findsOneWidget);
+
+      // Cancelling creates nothing.
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(shareService.creates, isEmpty);
+
+      // Choosing to share confirms and creates the share of the other two.
+      await tester.tap(find.text('Create share link'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Share'));
+      await tester.pumpAndSettle();
+
+      expect(shareService.creates, hasLength(1));
+      final body = shareService.creates.single;
+      expect(body['title'], '2 items');
+      final items = body['items'] as List;
+      expect(items, hasLength(2));
+      // The Device only item is not among them.
+      expect(items.map((e) => (e as Map)['path']), containsAll([
+        '/a.jpg',
+        '/b.jpg',
+      ]));
+    });
+
+    testWidgets(
+        'Send with folders offers to send only the files (FR-012, '
+        'US5-AS5)', (tester) async {
+      final sendFiles = _RecordingSendFiles();
+      await pumpSheetWith(tester,
+          [serverTarget('a.jpg'), serverTarget('Docs', isDir: true)],
+          sendFiles: sendFiles);
+
+      // One file + one folder: the tile counts the files only.
+      expect(find.text('Send file'), findsOneWidget);
+      await tester.tap(find.text('Send file'));
+      await tester.pumpAndSettle();
+
+      // The notice: folders cannot be sent, only the files are offered.
+      expect(
+          find.text('1 folder cannot be sent. Send only the file?'),
+          findsOneWidget);
+      expect(sendFiles.sends, isEmpty);
+
+      // Cancel sends nothing.
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(sendFiles.sends, isEmpty);
+
+      // Confirming sends the files, the folder dropped.
+      await tester.tap(find.text('Send file'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send files'));
+      await tester.pumpAndSettle();
+
+      expect(sendFiles.sends, hasLength(1));
+      expect(sendFiles.sends.single.map((t) => t.name), ['a.jpg']);
+    });
+
+    testWidgets(
+        'a single selection behaves as a single-item share (US5-AS3, '
+        'FR-015)', (tester) async {
+      shareService.existing = const ShareData(
+        shareId: 'existing1',
+        title: 'a.jpg',
+        readOnly: true,
+        items: [
+          ShareItemData(
+            providerId: 'space',
+            path: '/a.jpg',
+            isDir: false,
+            recursive: false,
+          ),
+        ],
+      );
+      await pumpSheetWith(tester, [serverTarget('a.jpg')]);
+
+      await tester.tap(find.text('Create share link'));
+      await tester.pumpAndSettle();
+
+      // The existing one-item share is shown, not duplicated.
+      expect(shareService.creates, isEmpty);
+      expect(
+          find.text('https://seraph.test/app/#/share?path=existing1'),
+          findsOneWidget);
     });
   });
 
