@@ -25,6 +25,7 @@ import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/music/music_models.dart';
 import 'package:seraph_app/src/music/music_playlists_view.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
 
 /// Starts playback of [tracks] as a whole queue ("play all").
 ///
@@ -120,6 +121,8 @@ void openMusicArtist(
 ///
 /// Items, in this order, each shown only when its rule holds:
 ///
+/// - **Share** — the Share Sheet for the Track's file (FR-023a); the target
+///   is the Track's Space `path`, its content type and size.
 /// - **Play next** — [showPlayNext] is set and [onPlayNext] is present; it
 ///   queues the track with the same handler as the inline button.
 /// - **Add to playlist** — the track has an `id` (research R1);
@@ -174,6 +177,10 @@ class TrackMenuButton extends StatelessWidget {
       icon: const Icon(Icons.more_vert),
       tooltip: 'More actions',
       itemBuilder: (context) => [
+        const PopupMenuItem<String>(
+          value: 'share',
+          child: Text('Share'),
+        ),
         if (showPlayNext && onPlayNext != null)
           const PopupMenuItem<String>(
             value: 'playNext',
@@ -197,6 +204,19 @@ class TrackMenuButton extends StatelessWidget {
       ],
       onSelected: (value) {
         switch (value) {
+          case 'share':
+            showShareSheet(
+              context,
+              [
+                ShareTarget(
+                  name: track.title,
+                  serverPath: track.path.isEmpty ? null : track.path,
+                  mimeType:
+                      track.contentType.isEmpty ? null : track.contentType,
+                  size: track.size,
+                ),
+              ],
+            );
           case 'playNext':
             onPlayNext?.call(track);
           case 'add':

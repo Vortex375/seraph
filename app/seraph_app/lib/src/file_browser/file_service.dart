@@ -178,6 +178,48 @@ class FileService {
     return '${settingsController.serverUrl}$pathPrefix$path';
   }
 
+  /// Best-effort MIME type from a path's suffix, for callers that hold only
+  /// the path - the now-playing screen's Share builds its ShareTarget from
+  /// a MediaItem, which carries no MIME. Null for an unknown suffix; the
+  /// Android relay then falls back to `application/octet-stream`.
+  static const Map<String, String> mimeBySuffix = {
+    'mp3': 'audio/mpeg',
+    'm4a': 'audio/mp4',
+    'm4b': 'audio/mp4',
+    'aac': 'audio/aac',
+    'flac': 'audio/flac',
+    'ogg': 'audio/ogg',
+    'oga': 'audio/ogg',
+    'opus': 'audio/opus',
+    'wav': 'audio/wav',
+    'jpg': 'image/jpeg',
+    'jpeg': 'image/jpeg',
+    'png': 'image/png',
+    'gif': 'image/gif',
+    'webp': 'image/webp',
+    'heic': 'image/heic',
+    'heif': 'image/heif',
+    'bmp': 'image/bmp',
+    'mp4': 'video/mp4',
+    'm4v': 'video/mp4',
+    'mkv': 'video/x-matroska',
+    'mov': 'video/quicktime',
+    'webm': 'video/webm',
+    'pdf': 'application/pdf',
+    'txt': 'text/plain',
+    'md': 'text/markdown',
+    'csv': 'text/csv',
+    'json': 'application/json',
+  };
+
+  String? mimeTypeForPath(String path) {
+    final dot = path.lastIndexOf('.');
+    if (dot < 0) {
+      return null;
+    }
+    return mimeBySuffix[path.substring(dot + 1).toLowerCase()];
+  }
+
   /// The file's raw bytes at full resolution - what the file viewer's HDR
   /// page feeds the native photo view. Same authenticated GET the
   /// `Image.network` in [getImage] issues, minus the image decode; 401/403

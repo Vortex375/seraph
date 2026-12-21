@@ -2,7 +2,6 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 
-import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,7 +10,6 @@ import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:webdav_client/webdav_client.dart';
 
 class FileViewerController extends GetxController {
@@ -119,14 +117,6 @@ class FileViewerController extends GetxController {
     } else {
       isUiVisible(true);
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    }
-  }
-
-  Future<void> openExternally() async {
-    final FileService fileService = Get.find();
-    if (kIsWeb) {
-      await launchUrl(Uri.parse(fileService.getFileUrl(files[pageController.page!.toInt()].path!)),
-          webOnlyWindowName: '_blank');
     }
   }
 

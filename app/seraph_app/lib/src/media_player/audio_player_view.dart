@@ -2,11 +2,13 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
 import 'package:seraph_app/src/media_player/album_art.dart';
 import 'package:seraph_app/src/media_player/audio_tags.dart';
 import 'package:seraph_app/src/media_player/history_view.dart';
 import 'package:seraph_app/src/media_player/queue_view.dart';
+import 'package:seraph_app/src/share/share_sheet.dart';
 
 class AudioPlayerView extends StatefulWidget {
 
@@ -49,6 +51,29 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
             },
           ),
           actions: [
+            // FR-023a: the now-playing screen offers the Share Sheet for
+            // the current Track's file. The MIME is guessed from the
+            // path's suffix - a MediaItem carries none.
+            Obx(() {
+              final item = controller.currentMediaItem.value;
+              final path = item == null ? null : mediaItemPath(item);
+              return IconButton(
+                icon: const Icon(Icons.share),
+                tooltip: 'Share',
+                onPressed: item == null || path == null
+                    ? null
+                    : () {
+                        final fileService = Get.find<FileService>();
+                        showShareSheet(context, [
+                          ShareTarget(
+                            name: item.title,
+                            serverPath: path,
+                            mimeType: fileService.mimeTypeForPath(path),
+                          ),
+                        ]);
+                      },
+              );
+            }),
             IconButton(
               icon: const Icon(Icons.queue_music),
               tooltip: 'Queue',
