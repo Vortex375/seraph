@@ -343,6 +343,21 @@ void main() {
       expect(target.mimeType, 'audio/mpeg');
     });
 
+    testWidgets('Share offers no Share link in share mode (FR-024, '
+        'US2-AS4)', (tester) async {
+      // A recipient who reached the now-playing screen through a shared
+      // file (FileViewerView's MediaBottomBar -> AudioPlayerView) must
+      // not be offered Share link: only Open with.
+      shareController.shareMode.value = true;
+      await pumpPlayer(tester);
+      await tester.tap(find.byTooltip('Share'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Open with…'), findsOneWidget);
+      expect(find.text('Create share link'), findsNothing);
+      expect(find.text('Send file'), findsNothing);
+    });
+
     testWidgets('Share is disabled without a current Track',
         (tester) async {
       tester.view.physicalSize = const Size(800, 1200);
