@@ -39,7 +39,10 @@ class _ChatSessionViewState extends State<ChatSessionView> {
     super.didChangeDependencies();
     final isLargeLayout = MediaQuery.sizeOf(context).width >= 800;
     final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
-    if (!isLargeLayout && isCurrent) {
+    // Width does not determine visibility here. The large-layout redirect is
+    // one-time; until it replaces this route (and after a compact-to-large
+    // resize when no redirect occurs), the conversation remains on screen.
+    if (isCurrent) {
       controller.showConversation(this);
     } else {
       controller.hideConversation(this);

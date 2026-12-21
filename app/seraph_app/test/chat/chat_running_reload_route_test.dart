@@ -93,27 +93,55 @@ void main() {
     await tester.pump();
     expect(service.messageReads, greaterThan(readsAfterReturn));
   });
+
+  testWidgets('compact-to-large resize keeps the visible conversation polling', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 900);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_routeApp(size: null));
+    await tester.pumpAndSettle();
+
+    final readsBeforeResize = service.messageReads;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(service.messageReads, greaterThan(readsBeforeResize));
+
+    tester.view.physicalSize = const Size(1200, 900);
+    await tester.pump();
+    await tester.pumpAndSettle();
+    final readsAfterResize = service.messageReads;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(service.messageReads, greaterThan(readsAfterResize),
+        reason: 'a resize must not hide a conversation that remains on screen');
+  });
 }
 
 Widget _routeApp({
   String initialRoute = '${ChatSessionView.routeName}?id=session-1',
-  Size size = const Size(420, 900),
-}) => MediaQuery(
-      data: MediaQueryData(size: size),
-      child: GetMaterialApp(
-        initialRoute: initialRoute,
-        getPages: [
-          GetPage(name: ChatView.routeName, page: () => const ChatView()),
-          GetPage(
-              name: ChatSessionView.routeName,
-              page: () => const ChatSessionView()),
-          GetPage(
-            name: '/other',
-            page: () => const Scaffold(body: Text('Other route')),
-          ),
-        ],
+  Size? size = const Size(420, 900),
+}) {
+  final app = GetMaterialApp(
+    initialRoute: initialRoute,
+    getPages: [
+      GetPage(name: ChatView.routeName, page: () => const ChatView()),
+      GetPage(
+          name: ChatSessionView.routeName,
+          page: () => const ChatSessionView()),
+      GetPage(
+        name: '/other',
+        page: () => const Scaffold(body: Text('Other route')),
       ),
-    );
+    ],
+  );
+  if (size == null) {
+    return app;
+  }
+  return MediaQuery(
+    data: MediaQueryData(size: size),
+    child: app,
+  );
+}
 
 class _RouteChatService extends ChatService {
   _RouteChatService() : super(FakeSettingsController(), FakeLoginController());
