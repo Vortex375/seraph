@@ -146,7 +146,8 @@ Location: `agents/`
 Agents structure:
 - `app/main.py`: FastAPI entry point (`create_app()`); the lifespan connects NATS once and builds the
   `AgentFactory` (model, retrieval, spaces, file access) into `app.state`.
-- `app/settings.py`: settings from env (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CHAT_MODEL_NAME`, `NATS_URL`, ...).
+- `app/settings.py`: settings from env (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CHAT_MODEL_NAME`,
+  `IMAGE_GENERATION_MODEL_NAME`, `NATS_URL`, ...).
 - `api/`: HTTP routes with typed `Depends` (`get_db_session`, `get_session_factory`, `get_agent_factory`,
   `get_spaces_client`). `api/chat.py` starts each turn as a background task and relays its events as SSE.
   `api/photos.py` serves `POST /api/v1/photos/query` (the app posts one typed English sentence, the
@@ -168,6 +169,23 @@ Agents structure:
   (`search_music`, `artist_albums`, `album_tracks`, `list_playlists`, `playlist_tracks`); `links.py` the
   `AgentLink` and `LinkCollector` behind the answer's links; `prompts.py` the system prompt;
   `session_service.py` reads sessions and history for the API.
+- `images/`, `chat/image_tools.py`: image generation (spec 007). `IMAGE_GENERATION_MODEL_NAME` picks the image
+  model, independently of `CHAT_MODEL_NAME`; blank or absent means the feature is off (the prompt then says image
+  generation is not set up and no image tools are registered). The model is an OpenRouter Image API model, so image
+  generation needs an OpenRouter key: `OPENAI_BASE_URL=https://openrouter.ai/api/v1` with `OPENAI_API_KEY` (e.g.
+  `IMAGE_GENERATION_MODEL_NAME=google/gemini-nano-banana-3`). `images/client.py` is that API's client
+  (capabilities from `GET {base}/images/models`, generation via `POST {base}/images` with
+  `provider.data_collection: "deny"`; failures become `ImageServiceError`s the model explains);
+  `images/references.py` picks Reference Photos and loads metadata-free Thumbnails; `images/store.py` persists
+  Generated Images and Reference Proposals in the agents' own Postgres (`generated_images`,
+  `reference_proposals`), owned by their chat and deleted with it (ADR 0005) — never in a Space, never indexed by
+  file search or Gallery Mode. `chat/image_tools.py` registers `generate_image` and `propose_reference_photos`
+  only when the model is configured. Confirmation rule: photos of a Person from the user's life reach the provider
+  only after the user confirms the proposal with the "Use these photos" button (the app sends
+  `confirm_proposal_id`; a typed "yes" is never a confirmation). `scripts/eval_image_intent.py` (with
+  `scripts/image_intent_eval.json`) is the opt-in search/generation intent eval: the real model needs
+  `OPENAI_API_KEY` and reports SC-001/SC-002; `--offline` replays expected tool calls with a `FunctionModel`
+  (wiring rehearsal only, no acceptance claim).
 - `music/`: the async NATS client for the music service's read-only Subsonic surface (`music/client.py`).
   It sends only the allowlisted methods from `specs/003-helpful-chat-agent/contracts/nats.md` and raises
   anything else before sending it, so no conversation can change the player's state or any playlist (SC-004).

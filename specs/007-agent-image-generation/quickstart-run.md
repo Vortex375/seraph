@@ -1,5 +1,107 @@
 # Quickstart run
 
+## WP07 (attempt 1)
+
+Date: 2026-12-22
+
+### Scope: paid verification postponed by user decision — not passed
+
+No real chat-model or image-provider request was made: `OPENAI_API_KEY` is set nowhere in the environment and there
+is no `agents/.env`, so no paid call was possible. The following remain **POSTPONED / OPEN**, not passed:
+
+| Execution | State |
+|---|---|
+| T043 real-chat-model eval (`scripts/eval_image_intent.py` default mode; SC-001/SC-002) | **POSTPONED** |
+| Quickstart §7 real-provider checks (feature off, text-only model, invalid model) | **POSTPONED** |
+| T020 §2, T041 §6 and the SC-004/SC-005 real-provider records (deferred by earlier packages) | **OPEN** (unchanged) |
+
+### T042 — AGENTS.md updated
+
+The repo `AGENTS.md` "Agents app" section now documents: `IMAGE_GENERATION_MODEL_NAME` (independent of
+`CHAT_MODEL_NAME`, blank/absent means off, and image generation needs an OpenRouter key via
+`OPENAI_BASE_URL`/`OPENAI_API_KEY`, e.g. `google/gemini-nano-banana-3`); the `images/` module
+(`client.py` OpenRouter Image API client, `references.py` Reference Photo/Thumbnail pipeline,
+`store.py` persistence); `chat/image_tools.py`; chat-owned Postgres storage (`generated_images`,
+`reference_proposals`, deleted with the chat, ADR 0005, never in a Space and never indexed); the button
+confirmation rule (library photos reach the provider only via the "Use these photos" button /
+`confirm_proposal_id`; a typed "yes" is never a confirmation); and the opt-in eval
+`scripts/eval_image_intent.py` (real model needs `OPENAI_API_KEY`; `--offline` is a wiring rehearsal only).
+
+### T043 — non-paid parts run; paid parts OPEN
+
+- `uv run python scripts/eval_image_intent.py` (default mode): prints "SKIP: real-model eval not run;
+  OPENAI_API_KEY is not set", exit 0 — no paid request, SC-001/SC-002 remain unverified.
+- `uv run python scripts/eval_image_intent.py --offline`: **PASS** — offline search safety 20/20, offline
+  generation wiring 20/20, search intent 20/20, unclear intent 5/5, tool-result intent 3/3. The eval factory is
+  built with the full image tool surface registered (image client, image store, file tools, gallery search — all
+  fake clients), so the replay runs the real agent/tool wiring. This is **not** real-model SC-001/SC-002
+  acceptance evidence.
+- Quickstart §7 (off / text-only model / invalid model) needs the real chat model and provider → postponed. The
+  same behaviour has deterministic coverage (FunctionModel + fake provider clients) that passes in the full
+  suite below:
+  - Off (FR-024): `test_image_tools.py::test_without_a_model_the_tool_is_not_registered_and_the_instructions_say_it_is_not_set_up`
+    and `test_with_a_model_the_tool_and_feature_specific_instructions_are_registered`.
+  - Text-only model: `test_image_tools.py::test_a_text_only_model_cannot_change_a_generated_image_and_says_so`
+    plus the `input_references_max` limit tests.
+  - Invalid model / provider failure (FR-025): `test_image_client.py::test_404_on_either_path_has_the_documented_message_and_is_not_retried`,
+    `test_image_tools.py::test_a_provider_error_finishes_the_turn_with_an_explanation` and
+    `test_after_a_provider_failure_the_same_confirmed_proposal_works_next_turn`.
+
+### T044 — quickstart §1 gates (run on the tree with zero code changes; WP07 touches docs only)
+
+| Gate | Result |
+|---|---|
+| `cd agents && uv run ruff check .` | passed |
+| `cd agents && uv run mypy .` | Success: no issues in 98 source files |
+| `cd agents && RUNTIME_ENV=dev DB_HOST=localhost DB_PORT=5432 DB_USER=ai DB_PASS=ai DB_DATABASE=ai NATS_URL=nats://localhost:4222 uv run pytest tests/ -q -rs` | **311 passed, 8 skipped, 1 failed** |
+| `cd app/seraph_app && flutter analyze` | **No issues found** |
+| `cd app/seraph_app && flutter test` | **918 passed**, 0 failed |
+| `cd app/seraph_app && flutter build web --release --base-href=/app/` | ✓ Built build/web (only the pre-existing get_storage WASM dry-run and font-asset warnings) |
+
+Dev services: the running `nats`, `mongodb` and `agents-db` containers on the standard ports; no `agents-api`
+container; `OPENAI_API_KEY` unset, so no paid request was possible.
+
+The single pytest failure is `tests/test_fileprovider_client_integration.py::test_basic_operations` (fastavro
+`EOFError: Expected -37 bytes, read 6`) — the pre-existing baseline failure already recorded under WP04, WP05
+(same 311/8/1 result) and WP08. This run executed on a tree with **zero code changes** (WP07 changes docs only),
+so the failure demonstrably reproduces on the unmodified base; it is a Go test-server/Avro environment issue
+unrelated to image generation. It was not hidden or fixed as part of this package.
+
+Skipped tests (8; skips are not passes):
+
+- `test_chat_docker_integration.py` ×3 — Agents API not reachable at `http://localhost:8000` (no agents-api container).
+- `test_chat_docker_integration.py` ×2 — `OPENAI_API_KEY` required (end-to-end agent response/walk).
+- `test_ingestion_integration.py` ×2 — `OPENAI_API_KEY` not set.
+- `test_reference_photo_integration.py` ×1 — required dev services absent:
+  `nats: no responders available for request` (NATS runs, but that test's responder subjects have no responder).
+
+### Scope check: `android/` and Go files
+
+- `android/`: **no file changed** — `git diff --name-only main...HEAD` contains zero files under any `android/`
+  directory, and the WP07 diff (this file + `AGENTS.md`) touches none.
+- Go files: **changed in the feature, not by WP07.** The 12 Go files in `main...HEAD` all come from the single
+  commit `d7d8fe5 "file-provider: add atomic no-replace publication"` (WP10's Save review fix; the reviewer
+  required storage-enforced create-only publication and the package was reviewed and accepted — see the WP10
+  board): `api-gateway/webdav/atomic_put.go`, `atomic_put_integration_test.go`, `atomic_put_test.go`,
+  `file-provider/fileprovider/{client,messages,messages_test,rename_no_replace,rename_no_replace_test,server}.go`,
+  `file-provider/cmd/fileprovider-testserver/main.go`, `file-provider-dir/main.go`,
+  `file-provider-smb/smbprovider/filesystem.go`. The WP07 diff adds **no** Go or `android/` changes.
+  Note: quickstart §1's sentence "No Go code and nothing under `android/` changes" is stale with respect to the
+  feature diff because of that accepted WP10 change; it remains true of the WP07 diff and of this gate run.
+  WP10's deployment order still applies: api-gateway and file-provider* before app clients.
+
+### Requirement verdicts
+
+| Requirement | Verdict | Evidence |
+|---|---|---|
+| FR-023 | **MET** | `IMAGE_GENERATION_MODEL_NAME` is an independent env-backed setting (blank/whitespace → unset, `agents/app/settings.py` validator; `tests/test_settings.py`; Compose entries in `docker-compose.yml`, `docker-compose.dev.yml`, `agents/compose.yaml`); the operator changes it without any code change; documented in `AGENTS.md` (T042). |
+| FR-024 | **MET** (automated) | No model → `images=None` → image tools not registered and `IMAGE_GENERATION_DISABLED_PROMPT` tells the agent to say generation is not set up while all other features stay available (`chat/agent_factory.py`, `chat/prompts.py`); tested by the two registration/instruction tests and `test_app_builds_the_image_client_from_its_own_setting`. The real-chat-model "says so when asked" walkthrough is a paid §7 check → **OPEN**. |
+| FR-025 | **MET** (automated) | Provider timeouts/failures/refusals become `ImageServiceError`/`ToolFailed` messages returned to the model (`images/client.py` message table, `chat/tools.py::_errors_to_model`), which explains them without ending the turn; tested by `test_a_provider_error_finishes_the_turn_with_an_explanation`, `test_after_a_provider_failure_the_same_confirmed_proposal_works_next_turn` and the foreign/unknown-id refusal tests. Real-chat explanation quality is a paid check → **OPEN**. |
+| `contracts/agent-tools.md` | **MET** | Tools registered only when the model is set; the contract's check order 1–6 is implemented in that order in `chat/image_tools.py`; `proposal_id`/`based_on` semantics, the one-attempt guard and the prompt rules are covered by `tests/test_image_tools.py` and `chat/prompts.py`. |
+| `contracts/http.md` | **MET** | `confirm_proposal_id` with one conditional update before the turn and 409 for unknown/foreign/non-open; `status` event with `activity: "generating_image"` and 15 s `: keep-alive` (`api/chat.py`, `chat/turns.py`); `images`/`proposal` fields on messages; owner-scoped `GET .../images/{image_id}` with `Cache-Control: private, no-store` + `nosniff` and indistinguishable 404; chat deletion removes images/proposals. Covered by the suite (311 passed). |
+| `contracts/image-api.md` | **MET** | `GET {base}/images/models` capabilities (cached after success), `POST {base}/images` with `provider.data_collection: "deny"`, reference order (image being changed first, then photos grouped by person), 180 s timeout → "did not answer", provider error message truncation, 404 message, no-image message, 32 MB/media-type limits, no automatic retry — `images/client.py` + `tests/test_image_client.py`. |
+| `contracts/app.md` | **MET** | Verified by earlier packages and recorded below: preview/route, proposal button + `confirm_proposal_id` + 409 reload, Save with `If-None-Match: *` conditional creation, collision suffixes and `statSize` verification, read-only reason, real-stack evidence (WP09 section). |
+
 ## WP05 (attempt 1)
 
 Date: 2026-12-22
