@@ -16,6 +16,7 @@ import 'package:seraph_app/src/gallery/local/local_image_loader.dart';
 import 'package:seraph_app/src/gallery/local/local_source.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 
 /// Gallery Mode: the user's photos in Seraph, as a grid of thumbnails ordered
 /// by Capture Date, newest first, scrolling back through the whole
@@ -138,6 +139,7 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: seraphAppBar(context,
           name: 'Gallery',
           routeName: GalleryView.routeName,

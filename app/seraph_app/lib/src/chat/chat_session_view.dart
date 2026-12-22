@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:seraph_app/src/chat/chat_controller.dart';
 import 'package:seraph_app/src/chat/chat_view.dart';
 import 'package:seraph_app/src/chat/chat_widgets.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 
 /// One conversation as its own page (route `/chat/session?id=<sessionId>`,
 /// US4). Its [Scaffold] [AppBar] holds the back button and the reactive
@@ -89,6 +90,7 @@ class _ChatSessionViewState extends State<ChatSessionView> {
             }
           },
           child: Scaffold(
+            bottomNavigationBar: const MediaBottomBar(),
             appBar: AppBar(
               leading: IconButton(
                 icon: const Icon(Icons.arrow_back),

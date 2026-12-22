@@ -13,6 +13,7 @@ import 'package:seraph_app/src/gallery/mirror/gallery_mirror_database.dart';
 import 'package:seraph_app/src/gallery/sync/gallery_backup_schedule_coordinator.dart';
 import 'package:seraph_app/src/gallery/sync/gallery_data_sync_controller.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 
 /// Which folders feed Gallery Mode - *In Seraph* (what this screen has always
 /// shown), on a device with a Local Source, *On this device* (ticket 29):
@@ -472,6 +473,7 @@ class _GallerySourceFoldersViewState extends State<GallerySourceFoldersView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: AppBar(
         title: const Text('Gallery folders'),
         actions: [

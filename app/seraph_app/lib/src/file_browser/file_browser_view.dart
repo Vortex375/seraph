@@ -18,6 +18,11 @@ import 'package:webdav_client/webdav_client.dart';
 class FileBrowserView extends StatelessWidget {
 
   static const routeName = '/files';
+
+  // Breadcrumb row and progress line under the app bar. The bar's
+  // preferredSize must match their real height, or the toolbar gets squeezed.
+  static const double _breadCrumbHeight = 40;
+  static const double _bottomHeight = _breadCrumbHeight + 4;
   
   const FileBrowserView({super.key});
 
@@ -96,6 +101,7 @@ class FileBrowserView extends StatelessWidget {
     final List<Widget> bottoms = [];
     bottoms.add(Obx(() => SizedBox(
       width: double.infinity,
+      height: _breadCrumbHeight,
       child: Align(
         alignment: Alignment.centerLeft,
         child: BreadCrumb(
@@ -161,7 +167,7 @@ class FileBrowserView extends StatelessWidget {
               }),
             ],
             bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(32),
+              preferredSize: const Size.fromHeight(_bottomHeight),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.start,
                 mainAxisSize: MainAxisSize.max,
@@ -212,7 +218,7 @@ class FileBrowserView extends StatelessWidget {
               )
             ],
             bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(32),
+              preferredSize: const Size.fromHeight(_bottomHeight),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.start,
                 mainAxisSize: MainAxisSize.max,

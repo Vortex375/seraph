@@ -11,11 +11,17 @@ class MediaBottomBar extends StatelessWidget {
   
   @override
   Widget build(BuildContext context) {
-    final AudioPlayerController controller = Get.find();
+    // Unregistered only in widget tests that pump a single page.
+    final AudioPlayerController? controller =
+        Get.isRegistered<AudioPlayerController>() ? Get.find<AudioPlayerController>() : null;
+    // Scaffold strips the body's bottom inset whenever a bottom bar is set,
+    // so a closed player still has to reserve it.
+    final closed = SizedBox(height: MediaQuery.paddingOf(context).bottom);
+    if (controller == null) return closed;
 
     return Obx(() {
       if (!controller.open.value) {
-        return const SizedBox.shrink();
+        return closed;
       }
 
       int? duration = controller.currentMediaItem.value?.duration?.inMilliseconds;
