@@ -26,10 +26,12 @@ class FakeSaveBackend implements GalleryCreateOnlyBackend {
   final List<String> putCalls = [];
   final List<String> createOnlyAttempts = [];
   final List<String> unconditionalPutCalls = [];
+  final List<String> removeCalls = [];
   GalleryUploadException? putError;
   int? verificationSize;
   bool gatePut = false;
   void Function(String path)? onCreateOnly;
+  void Function(String path)? onStat;
   final allowPut = Completer<void>();
 
   static String key(String spaceProviderId, String path) =>
@@ -46,6 +48,7 @@ class FakeSaveBackend implements GalleryCreateOnlyBackend {
   Future<int?> statSize(String spaceProviderId, String path) async {
     final callKey = key(spaceProviderId, path);
     statCalls.add(callKey);
+    onStat?.call(path);
     final reportedSize = verificationSize;
     if (reportedSize != null && putCalls.contains(callKey)) {
       return reportedSize;
@@ -83,7 +86,9 @@ class FakeSaveBackend implements GalleryCreateOnlyBackend {
 
   @override
   Future<void> remove(String spaceProviderId, String path) async {
-    files.remove(key(spaceProviderId, path));
+    final callKey = key(spaceProviderId, path);
+    removeCalls.add(callKey);
+    files.remove(callKey);
   }
 }
 
@@ -199,8 +204,8 @@ void main() {
       expect(backend.putCalls, hasLength(3));
     });
 
-    test('success requires statSize to equal the uploaded byte count',
-        () async {
+    test('size mismatch reports a verification failure and never deletes the '
+        'current path', () async {
       final backend = FakeSaveBackend();
       backend.verificationSize = bytes.length - 1;
 
@@ -212,8 +217,42 @@ void main() {
           contains('could not be verified'),
         )),
       );
+      const path = '/Photos/generated-20261221-180411-12345678.png';
       expect(backend.putCalls, hasLength(1));
       expect(backend.statCalls, hasLength(1));
+      // D010: the mismatch is a verification failure, not a partial file.
+      // The path is left in place so a concurrent writer's replacement can
+      // never be deleted by cleanup.
+      expect(backend.removeCalls, isEmpty);
+      expect(backend.contentAt('space-a', path), bytes);
+    });
+
+    test('a competitor replacing the path before verification is preserved',
+        () async {
+      final backend = FakeSaveBackend();
+      backend.verificationSize = bytes.length - 1;
+      const path = '/Photos/generated-20261221-180411-12345678.png';
+      final competitor = Uint8List.fromList([9, 9, 9, 9, 9]);
+      // Between the create-only PUT and statSize another writer replaces the
+      // path; saveChatImage must report the mismatch and leave it untouched.
+      backend.onStat = (statPath) {
+        if (statPath == path && backend.contentAt('space-a', path) != null) {
+          backend.onStat = null;
+          backend.seed('space-a', path, competitor);
+        }
+      };
+
+      await expectLater(
+        save(backend),
+        throwsA(isA<GalleryUploadException>().having(
+          (error) => error.message,
+          'message',
+          contains('could not be verified'),
+        )),
+      );
+      expect(backend.contentAt('space-a', path), competitor);
+      expect(backend.removeCalls, isEmpty);
+      expect(backend.unconditionalPutCalls, isEmpty);
     });
 
     test('a read-only PUT shows its reason and leaves no partial file',
@@ -321,6 +360,47 @@ void main() {
       const name = 'generated-20261221-180411-12345678.png';
       expect(find.text('Saved to /space-a/Photos/$name'), findsOneWidget);
       expect(backend.contentAt('space-a', '/Photos/$name'), onePixelPng);
+    });
+
+    testWidgets('the saved copy opens after the chat source is removed',
+        (tester) async {
+      var chatSourceAvailable = true;
+      final chatImage = image('image/png');
+      Future<Uint8List> fetchImage(String sessionId, String imageId) async {
+        if (!chatSourceAvailable) throw StateError('Chat deleted');
+        return onePixelPng;
+      }
+
+      await tester.pumpWidget(GetMaterialApp(
+        home: ChatImageView(
+          sessionId: 'session-1',
+          imageId: chatImage.id,
+          image: chatImage,
+          fetchImage: fetchImage,
+          uploadBackend: backend,
+          pickFolder: (context) async => folder,
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(saveButton());
+      await tester.pumpAndSettle();
+
+      const name = 'generated-20261221-180411-12345678.png';
+      final savedBytes = backend.contentAt('space-a', '/Photos/$name');
+      chatSourceAvailable = false;
+      expect(savedBytes, onePixelPng);
+      await expectLater(
+        fetchImage('session-1', chatImage.id),
+        throwsStateError,
+      );
+
+      await tester.pumpWidget(GetMaterialApp(
+        home: Scaffold(body: Image.memory(savedBytes!)),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Image), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('a read-only Space shows the reason and no success message',

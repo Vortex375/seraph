@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 from typing import cast
 from uuid import uuid4
 
@@ -173,6 +174,25 @@ async def test_delete_session_explicitly_removes_only_its_images(
     assert await store.images_by_message("session-1") == {}
     other_loaded = await store.get_image("alice", "session-2", other.id)
     assert other_loaded is not None and other_loaded.data == PAYLOAD
+
+
+@pytest.mark.asyncio
+async def test_delete_session_leaves_a_saved_space_copy(
+    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    """US4-AS3: chat storage and the user's saved Space copy have independent lifetimes."""
+    await _seed_session(session_factory, "session-1", "alice")
+    store = ImageStore(session_factory)
+    saved = await _save_image(store)
+    saved_copy = tmp_path / "space-a" / "Photos" / "generated.png"
+    saved_copy.parent.mkdir(parents=True)
+    saved_copy.write_bytes(PAYLOAD)
+
+    async with session_factory() as db:
+        assert await SessionService(db).delete_session("alice", "session-1") is True
+
+    assert await store.get_image("alice", "session-1", saved.id) is None
+    assert saved_copy.read_bytes() == PAYLOAD
 
 
 @pytest.mark.asyncio

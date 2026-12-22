@@ -69,7 +69,9 @@ String _targetPath(PickedFolder folder, String name) {
 /// create-only publication makes that check atomic with the write, so a
 /// collision cannot replace a file created concurrently.
 /// Success is returned only after a separate [GalleryUploadBackend.statSize]
-/// call confirms the exact uploaded byte count. Failures propagate to the
+/// call confirms the exact uploaded byte count. A size mismatch is a
+/// verification failure and is never repaired by deleting the path: another
+/// writer may have replaced it since this PUT. Failures propagate to the
 /// caller for display.
 Future<ChatImageSaveResult> saveChatImage({
   required ChatImage image,
@@ -95,6 +97,10 @@ Future<ChatImageSaveResult> saveChatImage({
 
     final storedSize = await backend.statSize(folder.spaceProviderId, path);
     if (storedSize != bytes.length) {
+      // Never delete the current path here. The create-only PUT published
+      // atomically, so a mismatch is a verification failure rather than a
+      // partial file, and a concurrent writer may have replaced the path
+      // since this PUT; deleting it could destroy that replacement.
       throw GalleryUploadException(
         'The saved file could not be verified (expected ${bytes.length} bytes, '
         'found ${storedSize ?? 'no file'}). Please try again.',

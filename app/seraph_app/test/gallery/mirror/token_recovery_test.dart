@@ -152,6 +152,30 @@ void main() {
     });
 
     test(
+        'a 405 - the real gateway\'s answer to a write into a read-only '
+        'Space - does not refresh - it is permanent and read-only, not '
+        'token-related', () async {
+      var refreshCalls = 0;
+
+      await expectLater(
+        withTokenRecovery<void>(
+          op: () async => throw _dioErr(405),
+          refreshToken: () async => refreshCalls++,
+          translate: translateWebDavError,
+        ),
+        throwsA(
+          isA<GalleryUploadException>()
+              .having((e) => e.bucket, 'bucket',
+                  GalleryUploadFailureBucket.permanent)
+              .having((e) => e.readOnly, 'readOnly', isTrue)
+              .having((e) => e.message, 'message', contains('read-only')),
+        ),
+      );
+
+      expect(refreshCalls, 0);
+    });
+
+    test(
         'a 404 returned to [statSize] is NOT a token failure and is NOT '
         'refreshed - it is the "path is free" signal [WebDavGalleryUploadBackend'
         '].statSize handles itself before reaching this helper', () async {

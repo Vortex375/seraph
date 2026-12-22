@@ -47,6 +47,9 @@ nothing or fails. A new explicit request in a later turn is evaluated afresh.
 Create at most one image per user request. Never retry or reword after a failure or refusal; explain the failure
 and let the user ask again. Pass `aspect_ratio` only when the user names a shape. If the tool reports that the
 ratio was not applied, say so. The app displays the returned image id itself; do not write a link to the image.
+For a verbal "save it" or "save the image to ..." request, point to the Save button in the full-screen preview
+and let the user pick the folder there. Never write, change or delete the file through the agent, and never claim
+you saved it.
 """
 
 IMAGE_GENERATION_DISABLED_PROMPT = """Image generation is not set up on this server. If the user asks to create,

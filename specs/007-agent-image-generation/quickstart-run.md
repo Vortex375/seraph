@@ -1,4 +1,176 @@
-# Quickstart run — WP08 (attempt 1)
+# Quickstart run
+
+## WP09 (attempt 1)
+
+Date: 2026-12-22
+
+### D005 scope and open execution
+
+No real chat-model or image-provider request was made. A fixed one-pixel Generated Image (fixed fake-provider
+bytes) was used instead. The real-chat-model US4-AS4 verbal-save evaluation remains **OPEN / NOT VERIFIABLE** by
+decision D005; T038 remains open solely for that paid execution and its record. The prompt rule, its automated test,
+the read-only tool surface and all non-paid Save checks below are complete.
+
+### Implementation and automated evidence
+
+- `agents/chat/prompts.py` and `contracts/agent-tools.md` say that a verbal save request points to the Save button
+  in the full-screen preview, lets the user choose the folder there, and never writes or claims to write through the
+  agent. `test_with_a_model_the_tool_and_feature_specific_instructions_are_registered` failed before the rule and
+  passes with it. The existing exact tool-registration test in `test_agent_factory.py` proves that the file tools are
+  only `list_spaces`, `list_folder`, `search_files`, `file_info` and `read_file` (FR-022).
+- D010: `saveChatImage` performs the contracts/app.md sequence - atomic create-only PUT, then `statSize`. A size
+  mismatch is reported as a verification failure and the current path is **never deleted**: the create-only PUT
+  publishes atomically, so a mismatch is not a partial file, and a concurrent writer may have replaced the path
+  since (an unconditional delete could destroy that replacement). The earlier best-effort cleanup and the
+  undeliverable client-side If-Match variants are gone. FR-021's no-partial guarantee comes from the gateway's
+  existing atomic PUT, whose own tests (`api-gateway/webdav/atomic_put_test.go`: interrupted upload leaves no file,
+  short bodies are rejected, staging is hidden from listings) are the retained evidence.
+- New regression tests: "size mismatch reports a verification failure and never deletes the current path" and
+  "a competitor replacing the path before verification is preserved" (the Reviewer's race: the replaced object
+  stays byte for byte; no DELETE is ever issued).
+- The real gateway answers a write into a read-only Space with **405**, not 403 (x/net/webdav's handlePut maps the
+  staged read-only Write failure to 405; documented in `api-gateway/webdav/atomic_put.go`). `translateWebDavError`
+  now classifies 405 as the permanent read-only failure, so the app shows the read-only reason required by
+  contracts/app.md instead of "Could not reach Seraph (405)"; `token_recovery_test.dart` covers it without a token
+  refresh.
+- Focused agents run over `test_image_tools.py`, `test_image_store.py` and `test_agent_factory.py` over the isolated
+  WP09 dev stack — **37 passed**. `test_image_store.py::test_delete_session_leaves_a_saved_space_copy` passes: real
+  `SessionService.delete_session` removes the chat's Generated Image while a fake saved Space copy remains byte for
+  byte unchanged (US4-AS3 app side).
+- No agents code changed in this review-fix round (the reviewed `bfdf179` is untouched); the full agents suite was
+  not re-run.
+
+### Quickstart §5 on Android and Chromium — real non-paid Seraph dev stack (D006)
+
+The shared flow in `integration_test/chat_image_save_target_flow.dart` uses the production `ChatImageView` Save
+button, real `FolderPickerDialog`, production `WebDavGalleryUploadBackend`/`FileService`/`ChatService` and the
+actual `ChatService.deleteSession`. Only the Generated Image bytes are a fixed fake-provider fixture; chats, Spaces,
+HTTP, NATS, WebDAV and PostgreSQL are the real services of an isolated WP09 dev stack
+(`docker-compose.dev.yml` + `app/seraph_app/tool/wp09_real_stack.compose.yaml`, Go images rebuilt from the restored
+committed code; agents model calls point at a closed local port and image generation/ingestion are disabled, so no
+paid request is possible).
+
+Setup and independent verification (`agents` uv environment for psycopg):
+
+```bash
+docker compose -f docker-compose.dev.yml -f app/seraph_app/tool/wp09_real_stack.compose.yaml \
+  up -d --build nats mongodb agents-db agents-api api-gateway spaces file-provider-dir
+# fixed fake Generated Image bytes + real chat session through the real API:
+(cd agents && uv run --python 3.12 python ../app/seraph_app/tool/wp09_real_stack_setup.py \
+  --fixture-out ../app/seraph_app/.dart_tool/wp09/fixture.json)
+# after the target runs, independently re-check deletion + saved bytes through the gateway:
+(cd agents && uv run --python 3.12 python ../app/seraph_app/tool/wp09_real_stack_setup.py \
+  --verify-deleted ../app/seraph_app/.dart_tool/wp09/fixture.json)
+```
+
+Android (emulator `flutter_emulator` from `/home/vortex/Development/android-sdk`, launched with
+`QT_QPA_PLATFORM=xcb`; the gateway is reached over `adb reverse tcp:18080 tcp:18080`):
+
+```bash
+export PATH=/home/vortex/Development/flutter/flutter/bin:/home/vortex/Development/android-sdk/platform-tools:$PATH
+adb -s emulator-5554 reverse tcp:18080 tcp:18080
+cd app/seraph_app
+flutter test integration_test/chat_image_save_test.dart -d emulator-5554 \
+  --dart-define=WP09_SAVE_SERVER_URL=http://127.0.0.1:18080 \
+  --dart-define=WP09_SESSION_ID=<fixture sessionId> \
+  --dart-define=WP09_IMAGE_ID=11111111-1111-1111-1111-111111111111 \
+  --dart-define=WP09_BASE_NAME=generated-20261221-180411-11111111.png \
+  --dart-define="WP09_SECOND_NAME=generated-20261221-180411-11111111 (1).png" \
+  --dart-define=WP09_SAVE_TARGET=Android-emulator-5554 --timeout=300s -r expanded
+```
+
+Result: **1 passed** — "WP09 real-stack quickstart section 5 passed on Android-emulator-5554". The run built and
+installed the debug APK; its debug output shows the real message list, the real preview loading the fixture image,
+`direct readDir: ok: [wp09-save dir=true, wp09-readonly dir=true]` from the real gateway, and the completed save,
+collision, read-only, delete and reopen steps.
+
+Chromium web, using Flutter's supported integration-test driver. The browser runs from the `flutter web-server`
+device, so a harness CORS proxy forwards to the real gateway and echoes the request Origin with
+`Access-Control-Allow-Credentials: true` (dio's web XHR is credentialed; a wildcard origin is rejected):
+
+```bash
+chromedriver --port=4444 --allowed-ips=127.0.0.1
+python3 app/seraph_app/tool/wp09_cors_proxy.py --port 18082   # -> 127.0.0.1:18080
+export PATH=/home/vortex/Development/flutter/flutter/bin:$PATH
+cd app/seraph_app
+flutter drive \
+  --driver=test_driver/integration_test.dart \
+  --target=integration_test/chat_image_save_test.dart \
+  -d web-server --driver-port=4444 --chrome-binary=/usr/bin/chromium \
+  --dart-define=WP09_SAVE_SERVER_URL=http://127.0.0.1:18082 \
+  --dart-define=WP09_SESSION_ID=<fixture sessionId> \
+  --dart-define=WP09_IMAGE_ID=11111111-1111-1111-1111-111111111111 \
+  --dart-define=WP09_BASE_NAME=generated-20261221-180411-11111111.png \
+  --dart-define="WP09_SECOND_NAME=generated-20261221-180411-11111111 (1).png" \
+  --dart-define=WP09_SAVE_TARGET=Chromium-web-realstack --timeout=300
+```
+
+Result: **All tests passed** (the same shared assertions as Android; this Flutter version rejects
+`integration_test -d chrome`, so the SDK-documented `flutter drive -d web-server` path is used).
+
+Each target run got a fresh fixture (the stack is reset with `down -v` + a fresh provider directory between runs,
+because the setup is not idempotent), and after **each** run `--verify-deleted` independently confirmed through
+the real gateway and database:
+
+```json
+{
+  "chatImageStatus": 404,
+  "generatedImageRows": 0,
+  "chatSessionRows": 0,
+  "savedCopiesReopened": 3,
+  "collisionOriginalPreserved": true,
+  "readOnlyFileAbsent": true
+}
+```
+
+On **both targets**, the final run proved:
+
+1. Cancelling the real folder dialog writes nothing. Picking `wp09-save/Photos` in that dialog saves the complete
+   image; the success message appears only after the separate size confirmation; saving again creates ` (1)` and
+   both copies reopen by GET+decode through the real Space.
+2. A pre-existing same-name file keeps its original bytes and the new copy uses ` (1)`. A read-only Space shows its
+   reason (the real gateway's 405 translated to the read-only message) and creates no file.
+3. The actual chat is deleted through the production `ChatService` and real API (DELETE 204); the image endpoint
+   then 404s and the database rows are gone, while all three saved Space copies still reopen byte for byte
+   (US4-AS3, saved-copy survival after actual chat deletion).
+4. The verbal-save prompt rule is tested automatically. Its real-chat-model execution is **not run** on either
+   target, as D005 requires.
+
+The local fake WebDAV harness (`tool/wp09_fake_webdav_server.py`) remains in the tree as supplemental local
+evidence only; per D006 it is not acceptance evidence, and the acceptance evidence above crosses the real
+gateway/Spaces/file-provider boundary.
+
+### Build gates and skipped/failing tests
+
+- `cd agents && uv run --python 3.12 ruff check .` — passed. `uv run --python 3.12 mypy .` — **98 source files, no
+  issues**. Focused agents tests (above) — **37 passed**. No agents code changed this round, so the full agents
+  suite (last recorded: 292 passed, 8 skipped, 1 deselected baseline Avro failure) was not re-run.
+- `cd app/seraph_app && flutter analyze` — **no issues** (run alone; the earlier combined analyze+test run was
+  OOM-killed and its result is not claimed).
+- `flutter test` (run alone) — **918 passed**: 916 at the previous handoff, plus the competitor-preservation
+  regression test and the 405 read-only translation test (the old mismatch-cleanup test was replaced one-for-one
+  by the never-delete version, so it adds no count).
+- `flutter build web --release --base-href=/app/` — passed (non-blocking font/CupertinoIcons asset warning as
+  before).
+- Android target run built and installed the debug APK successfully; no `android/` file changed.
+- No Go file changed: `git diff --exit-code -- api-gateway` is clean; the Go images were rebuilt from the restored
+  committed code and verified to contain no conditional-delete symbols.
+
+### Requirement verdict
+
+| Requirement | Verdict | Evidence |
+|---|---|---|
+| FR-021 | **MET** (real non-paid dev stack) | Chosen-folder Save through the real gateway/provider on Android and Chromium; atomic create-only PUT; success only after exact-size confirmation; mismatch never deletes; read-only and cancel checks; gateway atomic-PUT tests cover interrupted uploads. |
+| FR-022 | **MET** | Exact agent tool-registration test exposes read-only file tools only; verbal-save rule forbids agent writes. |
+| US4-AS1 | **MET** | Complete bytes reach the picked folder through the real Space and the location is shown only after size confirmation on both targets. |
+| US4-AS2 | **MET** | Same-name original remains byte for byte unchanged; suffix copies coexist on both targets and in unit tests. |
+| US4-AS3 | **MET** | Actual chat deletion (DELETE 204, rows gone, image 404) through the real API on both targets; all saved copies reopen afterwards; app-side deletion test unchanged. |
+| US4-AS4 | **NOT VERIFIABLE** (real-model portion) | Prompt rule and no-write tool surface are tested; real-chat-model verbal-save behavior is postponed by D005. |
+| SC-008 | **MET** | Saved copies reopen by GET+decode from their chosen folders through the real Space and collision originals are never replaced. |
+| `contracts/app.md` | **MET** | Folder dialog, naming/collisions, conditional create, size confirmation, messages, read-only (real 405) and cancel behavior verified on the real stack. |
+| `contracts/agent-tools.md` | **MET** for rule/wiring; real-model behavior **OPEN** | Contract and prompt updated and tested; no paid verbal-save evaluation claimed. |
+
+## WP08 (attempt 1)
 
 Date: 2026-12-22
 
