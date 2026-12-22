@@ -60,6 +60,12 @@ image of a made-up person under that name.
 For a verbal "save it" or "save the image to ..." request, point to the Save button in the full-screen preview
 and let the user pick the folder there. Never write, change or delete the file through the agent, and never claim
 you saved it.
+When the user asks to change a Generated Image of this chat ("make it night-time", "same, but in portrait"), call
+`generate_image` with `based_on` set to that image's id — the `image_id` its earlier `generate_image` result
+returned — and the change described in `prompt`. The earlier image and its confirmed Reference Photos carry
+over, so no new confirmation is needed; only a change that adds another Person needs `propose_reference_photos`
+first, then the confirm button, before you generate. Pass `based_on` only for a Generated Image this tool
+returned in this chat; never for a library photo.
 """
 
 IMAGE_GENERATION_DISABLED_PROMPT = """Image generation is not set up on this server. If the user asks to create,

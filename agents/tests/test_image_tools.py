@@ -230,13 +230,16 @@ def _content(part: ToolReturnPart) -> dict[str, Any]:
 
 
 def _call(
-    prompt: str = PROMPT, aspect_ratio: str | None = "16:9", proposal_id: str | None = None
+    prompt: str = PROMPT, aspect_ratio: str | None = "16:9", proposal_id: str | None = None,
+    based_on: str | None = None,
 ) -> dict[int, DeltaToolCall]:
     args: dict[str, Any] = {"prompt": prompt}
     if aspect_ratio is not None:
         args["aspect_ratio"] = aspect_ratio
     if proposal_id is not None:
         args["proposal_id"] = proposal_id
+    if based_on is not None:
+        args["based_on"] = based_on
     return {0: DeltaToolCall(name="generate_image", json_args=json.dumps(args))}
 
 
@@ -545,6 +548,11 @@ async def test_with_a_model_the_tool_and_feature_specific_instructions_are_regis
     assert "ask which person in the library that is" in instructions
     assert "never propose library photos for them" in instructions
     assert "made-up person" in instructions
+    # The refinement rule of contracts/agent-tools.md (T040): changes pass `based_on`, and a change
+    # needs no new confirmation unless it adds new Reference Photos.
+    assert "based_on" in instructions
+    assert "no new confirmation" in instructions
+    assert "based_on" in tool.parameters_json_schema["properties"]
     assert "image generation is not set up" not in instructions
 
 
@@ -991,3 +999,332 @@ async def test_unknown_or_ambiguous_names_fail_with_the_reason_and_no_proposal(
     assert client.generate_calls == []
     async with session_factory() as db:
         assert (await db.scalars(select(ReferenceProposal))).all() == []
+
+
+# --- T039: FR-006 refinement of a Generated Image (`based_on`, research.md R9) ---------------
+
+EARLIER_BYTES = b"\x89PNG\r\n\x1a\nearlier-image-bytes"
+
+
+def _image_url(data: bytes, media_type: str = "image/png") -> dict[str, Any]:
+    """One ``references`` entry carrying exactly these bytes."""
+    return {
+        "type": "image_url",
+        "image_url": {"url": f"data:{media_type};base64,{base64.b64encode(data).decode()}"},
+    }
+
+
+async def _seed_image(
+    store: ImageStore,
+    *,
+    session_id: str = "session-1",
+    message_id: str = "turn-0",
+    reference_photos: list[dict[str, str]] | None = None,
+    data: bytes = EARLIER_BYTES,
+) -> GeneratedImage:
+    return await store.save_image(
+        session_id=session_id,
+        assistant_message_id=message_id,
+        prompt="An earlier lighthouse",
+        media_type="image/png",
+        data=data,
+        reference_photos=reference_photos or [],
+    )
+
+
+@pytest.mark.asyncio
+async def test_based_on_sends_the_earlier_image_first_and_keeps_its_row(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """US5-AS1/FR-006: a change sends the earlier Generated Image as the first reference; both rows stay."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    earlier = await _seed_image(store)
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=1, aspect_ratios=("1:1", "16:9"))
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _call(prompt="Make it night-time", based_on=earlier.id)
+            return
+        returned.extend(parts)
+        yield "Created the night-time version."
+
+    events = await _run(session_factory, _factory(script, client, store), message="Make it night-time")
+
+    assert events[-1].type == "done"
+    assert len(client.generate_calls) == 1
+    call = client.generate_calls[0]
+    assert call["references"] == [_image_url(EARLIER_BYTES)], "the earlier image must be the only reference"
+    assert call["prompt"].startswith("Make it night-time")
+    assert "Reference photos:" not in call["prompt"], "no photos were sent, so no photo line belongs in the prompt"
+    assert len(returned) == 1
+    assert returned[0].outcome == "success"
+    tool_result = _content(returned[0])
+    assert tool_result["references"] == []
+
+    new_image = await store.get_image("alice", "session-1", tool_result["image_id"])
+    assert new_image is not None
+    assert new_image.based_on_id == earlier.id
+    assert new_image.reference_photos == []
+    # The earlier row is kept, untouched, with its own bytes (FR-006).
+    kept = await store.get_image("alice", "session-1", earlier.id)
+    assert kept is not None
+    assert kept.assistant_message_id == "turn-0"
+    assert kept.data == EARLIER_BYTES
+    async with session_factory() as db:
+        assert len((await db.scalars(select(GeneratedImage))).all()) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("origin", ["foreign", "unknown"])
+async def test_a_based_on_id_outside_this_session_is_refused_without_sending_anything(
+    session_factory: async_sessionmaker[AsyncSession], origin: str
+) -> None:
+    """T039: contract check 4 — an id from another session or an unknown id never reaches the provider."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    if origin == "foreign":
+        async with session_factory() as db:
+            db.add(ChatSession(id="session-2", user_id="alice", title="Other"))
+            await db.commit()
+        earlier = await _seed_image(store, session_id="session-2", message_id="turn-other")
+        based_on = earlier.id
+    else:
+        based_on = "00000000-0000-0000-0000-000000000000"
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=3, aspect_ratios=("1:1", "16:9"))
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _call(prompt="Make it night-time", based_on=based_on)
+            return
+        returned.extend(parts)
+        yield "I could not find that image in this chat."
+
+    events = await _run(session_factory, _factory(script, client, store), message="Make it night-time")
+
+    assert events[-1].type == "done", "FR-025: a refusal must not end or damage the chat"
+    assert client.capability_calls == 0, "the refusal happens before the provider is even asked"
+    assert client.generate_calls == []
+    assert len(returned) == 1
+    assert returned[0].outcome == "failed"
+    assert "not in this chat" in str(returned[0].content)
+    async with session_factory() as db:
+        images = (await db.scalars(select(GeneratedImage))).all()
+        assert len(images) == (1 if origin == "foreign" else 0), "only the pre-existing row remains"
+
+
+@pytest.mark.asyncio
+async def test_based_on_carries_reference_photos_forward_without_resending_them(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """US5-AS2/FR-013/FR-016: the confirmed photos stay listed but are not sent again; no new confirmation."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    harness = ReferenceHarness([ANNA], [])
+    harness.add_photo("/a1.jpg")
+    harness.add_thumbnail("/a1.jpg")
+    anna = {"person": "Anna", "provider_id": "space-a", "path": "/a1.jpg"}
+    earlier = await _seed_image(store, reference_photos=[anna])
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=1, aspect_ratios=("1:1", "16:9"))
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _call(prompt="Same, but in portrait format", based_on=earlier.id)
+            return
+        returned.extend(parts)
+        yield "Created the portrait version."
+
+    events = await _run(
+        session_factory, _propose_factory(script, client, store, harness), message="Same, but in portrait format"
+    )
+
+    assert events[-1].type == "done"
+    assert len(client.generate_calls) == 1
+    call = client.generate_calls[0]
+    assert call["references"] == [_image_url(EARLIER_BYTES)], "only the earlier image is sent"
+    assert call["references"] != _reference_urls(["/a1.jpg"]), "Anna's Thumbnail must not be sent again"
+    assert len(returned) == 1
+    assert returned[0].outcome == "success", "a change needs no new confirmation (FR-013 version chain)"
+    tool_result = _content(returned[0])
+    assert tool_result["references"] == ["Anna"], "FR-016: the answer still shows whose photos it is based on"
+    stored = await store.get_image("alice", "session-1", tool_result["image_id"])
+    assert stored is not None
+    assert stored.reference_photos == [anna], "the earlier Reference Photos are carried into the new row"
+    assert stored.based_on_id == earlier.id
+    async with session_factory() as db:
+        assert (await db.scalars(select(ReferenceProposal))).all() == [], "no proposal was needed or created"
+
+
+@pytest.mark.asyncio
+async def test_based_on_with_a_new_proposal_appends_its_photos_after_the_earlier_image(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """US5-AS3 at the tool level: a newly confirmed proposal is sent after the earlier image."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    harness = ReferenceHarness([ANNA], [])
+    harness.add_photo("/b1.jpg")
+    harness.add_thumbnail("/b1.jpg")
+    anna = {"person": "Anna", "provider_id": "space-a", "path": "/a1.jpg"}
+    earlier = await _seed_image(store, reference_photos=[anna])
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=2, aspect_ratios=("1:1", "16:9"))
+    ben_photos = [{"person": "Ben", "provider_id": "space-a", "path": "/b1.jpg"}]
+    proposal = await _make_proposal(store, "session-1", "turn-1", ben_photos)
+    assert await store.confirm_proposal("alice", "session-1", proposal.id) is not None
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _call(prompt="Add Ben next to her", based_on=earlier.id, proposal_id=proposal.id)
+            return
+        returned.extend(parts)
+        yield "Created the version with Ben."
+
+    events = await _run(
+        session_factory, _propose_factory(script, client, store, harness), message="Add Ben next to her"
+    )
+
+    assert events[-1].type == "done"
+    assert len(client.generate_calls) == 1
+    call = client.generate_calls[0]
+    assert call["references"] == [_image_url(EARLIER_BYTES)] + _reference_urls(["/b1.jpg"]), (
+        "the earlier image stays first; only the new photos are appended"
+    )
+    assert "reference 2 shows Ben." in call["prompt"], "the earlier image takes reference number 1"
+    tool_result = _content(returned[0])
+    assert tool_result["references"] == ["Anna", "Ben"]
+    stored = await store.get_image("alice", "session-1", tool_result["image_id"])
+    assert stored is not None
+    assert stored.reference_photos == [anna, ben_photos[0]], "earlier photos plus the new confirmed ones"
+    assert stored.based_on_id == earlier.id
+
+
+@pytest.mark.asyncio
+async def test_a_new_proposal_repeating_an_earlier_photo_is_listed_only_once(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """T039: the combined reference_photos list is deduplicated by photo coordinates."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    harness = ReferenceHarness([ANNA], [])
+    harness.add_photo("/a1.jpg")
+    harness.add_thumbnail("/a1.jpg")
+    anna = {"person": "Anna", "provider_id": "space-a", "path": "/a1.jpg"}
+    earlier = await _seed_image(store, reference_photos=[anna])
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=2, aspect_ratios=("1:1", "16:9"))
+    proposal = await _make_proposal(store, "session-1", "turn-1", [anna])
+    assert await store.confirm_proposal("alice", "session-1", proposal.id) is not None
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _call(prompt="Make it night-time", based_on=earlier.id, proposal_id=proposal.id)
+            return
+        returned.extend(parts)
+        yield "Created the night-time version."
+
+    events = await _run(
+        session_factory, _propose_factory(script, client, store, harness), message="Make it night-time"
+    )
+
+    assert events[-1].type == "done"
+    assert returned[0].outcome == "success"
+    call = client.generate_calls[0]
+    assert call["references"] == [_image_url(EARLIER_BYTES)] + _reference_urls(["/a1.jpg"])
+    tool_result = _content(returned[0])
+    stored = await store.get_image("alice", "session-1", tool_result["image_id"])
+    assert stored is not None
+    assert stored.reference_photos == [anna], "the repeated photo is listed once"
+
+
+@pytest.mark.asyncio
+async def test_the_earlier_image_counts_towards_the_models_reference_limit(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """T040: earlier image plus new photos together must fit the model's reference limit."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    harness = ReferenceHarness([ANNA], [])
+    harness.add_photo("/b1.jpg")
+    harness.add_thumbnail("/b1.jpg")
+    earlier = await _seed_image(store)
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=1, aspect_ratios=("1:1", "16:9"))
+    proposal = await _make_proposal(
+        store, "session-1", "turn-1", [{"person": "Ben", "provider_id": "space-a", "path": "/b1.jpg"}]
+    )
+    assert await store.confirm_proposal("alice", "session-1", proposal.id) is not None
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _call(prompt="Add Ben next to her", based_on=earlier.id, proposal_id=proposal.id)
+            return
+        returned.extend(parts)
+        yield "I could not make that change with this model."
+
+    events = await _run(
+        session_factory, _propose_factory(script, client, store, harness), message="Add Ben next to her"
+    )
+
+    assert events[-1].type == "done"
+    assert client.generate_calls == []
+    assert len(returned) == 1
+    assert returned[0].outcome == "failed"
+    assert "at most 1" in str(returned[0].content), "the refusal must name the model's limit"
+    async with session_factory() as db:
+        images = (await db.scalars(select(GeneratedImage))).all()
+        assert len(images) == 1, "only the earlier image remains"
+
+
+@pytest.mark.asyncio
+async def test_a_text_only_model_cannot_change_a_generated_image_and_says_so(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """T039: a model with no image input fails the change with an explanation, never silently."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    earlier = await _seed_image(store)
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=0, aspect_ratios=("1:1", "16:9"))
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _call(prompt="Make it night-time", based_on=earlier.id)
+            return
+        returned.extend(parts)
+        yield "This image model cannot change an existing image."
+
+    events = await _run(session_factory, _factory(script, client, store), message="Make it night-time")
+
+    assert events[-1].type == "done", "FR-025: the chat stays usable"
+    assert client.generate_calls == []
+    assert len(returned) == 1
+    assert returned[0].outcome == "failed"
+    assert "takes no input images" in str(returned[0].content)
+    async with session_factory() as db:
+        images = (await db.scalars(select(GeneratedImage))).all()
+        assert len(images) == 1, "the earlier image is kept and nothing new is stored"

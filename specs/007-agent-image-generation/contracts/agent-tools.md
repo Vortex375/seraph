@@ -52,6 +52,9 @@ Unchanged for the model. It also sets `photo_search_used`.
 - For someone from the user's life, use `propose_reference_photos`. For "me", ask which Person that is. Famous people and
   fictional characters are described in the prompt.
 - Do not retry or reword after a refusal.
+- For a change to a Generated Image of this chat, pass `based_on` with that image's id; the earlier image and its
+  confirmed Reference Photos carry over, so no new confirmation is needed unless the change adds another Person,
+  which needs `propose_reference_photos` and the button first.
 - For "save it" or another verbal request to save a Generated Image: point to the Save button in the full-screen
   preview and let the user pick the folder there. Never write the file through the agent or claim to have saved it.
 - The existing sentence that the agent cannot create anything is changed to files, folders and playlists.

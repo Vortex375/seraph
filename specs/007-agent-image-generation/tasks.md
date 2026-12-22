@@ -151,11 +151,11 @@ calls the paid image API.
 
 ### Tests for User Story 5
 
-- [ ] T039 [P] [US5] Extend `agents/tests/test_image_tools.py`: `based_on` sends the earlier image as the first reference and keeps its row; an id from another session is refused; the new image lists the earlier image's Reference Photos plus new ones, without sending the earlier ones again; no new confirmation is needed without a new proposal; a text-only model fails with an explanation
+- [x] T039 [P] [US5] Extend `agents/tests/test_image_tools.py`: `based_on` sends the earlier image as the first reference and keeps its row; an id from another session is refused; the new image lists the earlier image's Reference Photos plus new ones, without sending the earlier ones again; no new confirmation is needed without a new proposal; a text-only model fails with an explanation
 
 ### Implementation for User Story 5
 
-- [ ] T040 [US5] Add `based_on` to `generate_image` in `agents/chat/image_tools.py` per research.md R9, storing data-model.md `generated_images.based_on_id` and the combined `generated_images.reference_photos`, and count the earlier image towards the model's limit. Add the rule for changes to `agents/chat/prompts.py`. Makes T039 pass
+- [x] T040 [US5] Add `based_on` to `generate_image` in `agents/chat/image_tools.py` per research.md R9, storing data-model.md `generated_images.based_on_id` and the combined `generated_images.reference_photos`, and count the earlier image towards the model's limit. Add the rule for changes to `agents/chat/prompts.py`. Makes T039 pass
 - [ ] T041 [US5] Run quickstart §6, including the likeness check after five changes, and record it in `specs/007-agent-image-generation/quickstart-run.md`. If the person is no longer recognisable, send the original photos again and update research.md R9
 
 ---
