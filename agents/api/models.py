@@ -9,6 +9,7 @@ class SessionCreateRequest(BaseModel):
 
 class MessageCreateRequest(BaseModel):
     message: str
+    confirm_proposal_id: str | None = None
 
 
 class SessionResponse(BaseModel):
@@ -52,6 +53,12 @@ class ChatImageResponse(BaseModel):
     reference_photos: list[ReferencePhotoResponse] = Field(default_factory=list)
 
 
+class ChatReferenceProposalResponse(BaseModel):
+    id: str
+    status: str
+    photos: list[ReferencePhotoResponse] = Field(default_factory=list)
+
+
 class ChatMessageResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -63,6 +70,7 @@ class ChatMessageResponse(BaseModel):
     status: str = "finished"
     error: str | None = None
     images: list[ChatImageResponse] = Field(default_factory=list)
+    proposal: ChatReferenceProposalResponse | None = None
 
 
 class DocumentStatusResponse(BaseModel):

@@ -92,7 +92,19 @@ async def create_message_and_stream(
     factory: Annotated[AgentFactory, Depends(get_agent_factory)],
     session_factory: Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)],
 ) -> StreamingResponse:
-    await _require_session(db, user.user_id, session_id)
+    if payload.confirm_proposal_id is not None:
+        # Confirmation is deliberately completed before creating the turn task. The store's single
+        # conditional UPDATE checks owner, session and open state; every loser gets 409 and no turn.
+        confirmed = await ImageStore(session_factory).confirm_proposal(
+            user.user_id, session_id, payload.confirm_proposal_id
+        )
+        if confirmed is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="reference proposal is not open for this chat",
+            )
+    else:
+        await _require_session(db, user.user_id, session_id)
     queue: asyncio.Queue[TurnEvent | None] = asyncio.Queue()
     task = asyncio.create_task(
         _publish_turn(
