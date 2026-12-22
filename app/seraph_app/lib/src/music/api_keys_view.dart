@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/music/music_service.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 
 /// Longest key name the server accepts (contracts/rest-api.md); validated
 /// client-side so an obviously bad name never round-trips.
@@ -307,6 +308,7 @@ class _ApiKeysViewState extends State<ApiKeysView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: AppBar(
         title: const Text('API keys'),
         actions: [

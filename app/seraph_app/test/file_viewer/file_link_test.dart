@@ -13,6 +13,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response;
+import 'package:seraph_app/src/app_bar/app_bar.dart';
 import 'package:seraph_app/src/chat/chat_models.dart';
 import 'package:seraph_app/src/chat/chat_navigation.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
@@ -282,6 +283,9 @@ void main() {
 
       expect(Get.find<FileBrowserController>().isMissing.value, isTrue);
       expect(find.text('No longer available'), findsOneWidget);
+      // The breadcrumb and progress line must not squeeze the toolbar.
+      expect(tester.getCenter(find.byType(SeraphWordmark)).dy,
+          kToolbarHeight / 2);
     });
 
     testWidgets('a missing folder in share mode shows the share wording',

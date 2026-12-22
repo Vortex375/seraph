@@ -10,6 +10,7 @@ import 'package:seraph_app/src/share/share_link_dialog.dart';
 import 'package:seraph_app/src/share/share_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:seraph_app/src/widgets/fast_scroll.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 
 /// The row's target label (data-model.md "Target label"): the item's name for
 /// one item, "N items" otherwise. The one-item name goes through
@@ -347,6 +348,7 @@ class _MySharesViewState extends State<MySharesView> {
     }
 
     return Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: seraphAppBar(
         context,
         name: 'My Shares',

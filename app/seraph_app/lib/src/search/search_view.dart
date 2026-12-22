@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:path/path.dart' as p;
 import 'package:seraph_app/src/search/search_controller.dart';
 import 'package:seraph_app/src/widgets/fast_scroll.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 
 class SearchView extends StatelessWidget {
   
@@ -16,6 +17,7 @@ class SearchView extends StatelessWidget {
     final MySearchController controller = Get.find();
 
     return Obx(() => Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: AppBar(
         title: TextField(
           controller: controller.queryTextController,

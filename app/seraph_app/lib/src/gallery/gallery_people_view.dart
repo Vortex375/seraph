@@ -8,6 +8,7 @@ import 'package:seraph_app/src/gallery/gallery_search_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_tile.dart';
 import 'package:seraph_app/src/gallery/gallery_view.dart';
 import 'package:seraph_app/src/widgets/fast_scroll.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 
 /// The square region (in pixels) of an [imageWidth] x [imageHeight] photo to
 /// draw as a face avatar: centred on [box] (normalised 0..1), [margin] of the
@@ -50,6 +51,7 @@ class _GalleryPeopleViewState extends State<GalleryPeopleView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: AppBar(title: const Text('People')),
       body: Obx(() {
         final people = search.people.toList();

@@ -51,11 +51,6 @@ class FileViewerView extends StatelessWidget{
           ),
         ],
       ),
-      bottomNavigationBar: AnimatedOpacity(
-        opacity: controller.isUiVisible.value ? 1.0: 0.0,
-        duration: const Duration(milliseconds: 200),
-        child: const MediaBottomBar()
-      ),
       extendBody: true,
       extendBodyBehindAppBar: true,
       body: Obx(() {
@@ -141,20 +136,27 @@ class FileViewerView extends StatelessWidget{
               ),
             );
           } else if (fileService.isAudioFile(file)) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text('${file.name}'),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () {
-                      controller.playAudioFile(index);
-                    }, 
-                    child: const Text('Play')
-                  )
-                ]
-              ),
+            // The only page here with the mini player: it is the playback
+            // control for the Play button.
+            return Column(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text('${file.name}'),
+                      const SizedBox(height: 16),
+                      ElevatedButton(
+                        onPressed: () {
+                          controller.playAudioFile(index);
+                        }, 
+                        child: const Text('Play')
+                      )
+                    ]
+                  ),
+                ),
+                const MediaBottomBar(),
+              ],
             );
           } else if (fileService.isVideoFile(file)) {
             return Obx(() { 

@@ -116,6 +116,8 @@ class MyApp extends StatelessWidget {
         ),
         GetPage(
           name: GalleryPhotoViewerView.routeName,
+          // A plain fade leaves the motion to the photo's Hero flight.
+          transition: Transition.fadeIn,
           page: () => GalleryPhotoViewerView(
             initialIndex: int.tryParse(Get.parameters['index'] ?? '') ?? 0,
           ),

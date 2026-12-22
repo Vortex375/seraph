@@ -4,6 +4,7 @@ import 'package:seraph_app/src/app_bar/app_bar.dart';
 import 'package:seraph_app/src/chat/chat_controller.dart';
 import 'package:seraph_app/src/chat/chat_session_view.dart';
 import 'package:seraph_app/src/chat/chat_widgets.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 
 class ChatView extends StatefulWidget {
   const ChatView({super.key});
@@ -101,6 +102,7 @@ class _ChatViewState extends State<ChatView> {
       );
 
       return Scaffold(
+        bottomNavigationBar: const MediaBottomBar(),
         appBar: seraphAppBar(
           context,
           name: 'Chat',

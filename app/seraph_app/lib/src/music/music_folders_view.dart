@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:seraph_app/src/gallery/folder_picker_dialog.dart';
 import 'package:seraph_app/src/jobs/jobs_view.dart';
 import 'package:seraph_app/src/music/music_service.dart';
+import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 
 /// The Music Folders management screen (US4): lists the user's Music Folders
 /// with each folder's track count and scan state, and offers the three
@@ -164,6 +165,7 @@ class _MusicFoldersViewState extends State<MusicFoldersView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      bottomNavigationBar: const MediaBottomBar(),
       appBar: AppBar(
         title: const Text('Music folders'),
         actions: [

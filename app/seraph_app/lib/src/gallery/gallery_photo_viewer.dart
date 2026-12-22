@@ -481,8 +481,7 @@ class _GalleryPhotoPageState extends State<GalleryPhotoPage> {
               // nothing is zoomed.
               widget.transformationController.value = Matrix4.identity();
             },
-            thumbnail: _thumbnailImage(
-                hasCloud: hasCloud, providerId: providerId, path: path),
+            thumbnail: _thumbnailImage(),
           )
         : hdrPhotoNativeAvailable
             ? HdrPhotoPage(
@@ -497,8 +496,7 @@ class _GalleryPhotoPageState extends State<GalleryPhotoPage> {
                   // while nothing is zoomed.
                   widget.transformationController.value = Matrix4.identity();
                 },
-                thumbnail: _thumbnailImage(
-                    hasCloud: hasCloud, providerId: providerId, path: path),
+                thumbnail: _thumbnailImage(),
               )
             : _buildFlutter(
                 hasCloud: hasCloud, providerId: providerId, path: path);
@@ -566,8 +564,8 @@ class _GalleryPhotoPageState extends State<GalleryPhotoPage> {
         // reclaims the swipe and the photo does not pan - identical to
         // the file viewer's `panEnabled: isZoomedIn`.
         panEnabled: zoomed,
-        child: Center(
-          child: widget.item.hasLocalCopy
+        child: _hero(
+          widget.item.hasLocalCopy
               ? _LocalPhotoStack(
                   item: widget.item,
                   localLoader: widget.localLoader,
@@ -585,34 +583,61 @@ class _GalleryPhotoPageState extends State<GalleryPhotoPage> {
     );
   }
 
-  /// The photo's already-loaded thumbnail - the same provider the grid
-  /// (or the previous viewing) warmed, so this serves from Flutter's image
-  /// cache and never re-fetches.
-  Widget _thumbnailImage({
-    required bool hasCloud,
-    String? providerId,
-    String? path,
-  }) {
+  /// The Hero destination: the rectangle the contained photo occupies, not the
+  /// whole page. The flight is cover-fitted, so the tile's square crop opens up
+  /// into the full photo. It draws the grid tile's own (already decoded) image
+  /// with the sharper thumbnail on top as soon as that has decoded.
+  Widget _hero(Widget child) {
     final item = widget.item;
-    return Image(
-      image: item.hasLocalCopy
-          ? LocalGalleryImage(
-              loader: widget.localLoader,
-              relativePath: item.localRelativePath!,
-              displayName: item.localDisplayName!,
-              width: galleryThumbnailSize,
-              height: galleryThumbnailSize,
-            )
-          : GalleryImage(
-              loader: widget.loader,
-              providerId: providerId!,
-              path: path!,
-              size: galleryThumbnailSize,
-            ),
-      fit: BoxFit.contain,
-      errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+    Widget hero = Hero(
+      tag: galleryHeroTag(item),
+      flightShuttleBuilder: (context, animation, direction, from, to) {
+        final tile = direction == HeroFlightDirection.push ? from : to;
+        return Stack(fit: StackFit.expand, children: [
+          (tile.widget as Hero).child,
+          Image(
+            image: _thumbnailProvider,
+            fit: BoxFit.cover,
+            errorBuilder: (context, error, stackTrace) =>
+                const SizedBox.shrink(),
+          ),
+        ]);
+      },
+      child: child,
     );
+    if (item.displayWidth > 0 && item.displayHeight > 0) {
+      hero = AspectRatio(
+          aspectRatio: item.displayWidth / item.displayHeight, child: hero);
+    }
+    return Center(child: hero);
   }
+
+  /// The photo's 512px thumbnail - the same provider the grid (or the previous
+  /// viewing) warmed, so this serves from Flutter's image cache or the loader's
+  /// disk cache and never re-fetches.
+  ImageProvider get _thumbnailProvider {
+    final item = widget.item;
+    return item.hasLocalCopy
+        ? LocalGalleryImage(
+            loader: widget.localLoader,
+            relativePath: item.localRelativePath!,
+            displayName: item.localDisplayName!,
+            width: galleryThumbnailSize,
+            height: galleryThumbnailSize,
+          )
+        : GalleryImage(
+            loader: widget.loader,
+            providerId: item.providerId!,
+            path: item.path!,
+            size: galleryThumbnailSize,
+          );
+  }
+
+  Widget _thumbnailImage() => _hero(Image(
+        image: _thumbnailProvider,
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+      ));
 }
 
 /// The cloud image pair - a 512px thumbnail behind the full-resolution
