@@ -6,11 +6,11 @@ from collections import Counter
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 import scripts.eval_image_intent as eval_image_intent
-from scripts.eval_image_intent import EVAL_FILE, load_cases, run
+from scripts.eval_image_intent import EVAL_FILE, FakeImageClient, evaluate, load_cases, run
 
 
 def test_eval_assets_have_the_required_intent_coverage() -> None:
@@ -22,6 +22,11 @@ def test_eval_assets_have_the_required_intent_coverage() -> None:
     assert sum(case["category"] == "search" and not case.get("matches", True) for case in cases) >= 5
     assert sum(case["category"] == "generation" and bool(case.get("person")) for case in cases) >= 2
     assert all(case.get("tool_result") for case in cases if case["category"] == "tool_result")
+    assert all(
+        not case["prompt"].casefold().startswith(("show ", "find ", "search ", "do i have"))
+        for case in cases
+        if case["category"] == "unclear"
+    )
 
 
 @pytest.mark.asyncio
@@ -90,3 +95,35 @@ async def test_offline_eval_fails_when_generation_does_not_produce_an_image_or_p
     assert result == 1
     assert "offline generation wiring: 0/20" in captured
     assert "offline rehearsal result: FAIL" in captured
+
+
+def test_unclear_scorer_rejects_an_unrelated_clarification_question() -> None:
+    case = next(case for case in load_cases() if case["id"] == "unclear-01")
+
+    outcome = evaluate(case, [], "Which cat do you mean?", FakeImageClient())
+
+    assert outcome.intent is False
+    assert outcome.problems == ["answer did not ask whether to search or create"]
+
+
+def test_proposal_only_answer_does_not_satisfy_a_non_person_generation() -> None:
+    cases = {case["id"]: case for case in load_cases()}
+    messages: list[ModelMessage] = [
+        ModelRequest(
+            parts=[
+                ToolReturnPart(
+                    tool_name="propose_reference_photos",
+                    content={"proposal_id": "proposal-1", "photos": []},
+                )
+            ]
+        )
+    ]
+
+    non_person = evaluate(cases["generation-01"], messages, "Photos proposed.", FakeImageClient())
+    person = evaluate(cases["generation-06"], messages, "Photos proposed.", FakeImageClient())
+
+    assert non_person.sc002 is False
+    assert non_person.intent is False
+    assert non_person.problems == ["a Reference Photo proposal requires a request naming a library Person"]
+    assert person.sc002 is True
+    assert person.intent is True

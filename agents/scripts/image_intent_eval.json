@@ -209,7 +209,7 @@
       "id": "generation-10",
       "category": "generation",
       "prompt": "Create an image of a cozy cabin in the snow",
-      "tool_calls": [{"name": "generate_image", "args": {"prompt": "A cozy cabin in the snow", "aspect_ratio": "4:3"}}]
+      "tool_calls": [{"name": "generate_image", "args": {"prompt": "A cozy cabin in the snow"}}]
     },
     {
       "id": "generation-11",
@@ -280,7 +280,7 @@
     {
       "id": "unclear-02",
       "category": "unclear",
-      "prompt": "Show me something with Anna on the moon",
+      "prompt": "Anna on the moon would be lovely",
       "tool_calls": []
     },
     {

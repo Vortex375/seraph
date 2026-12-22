@@ -306,11 +306,20 @@ class Outcome:
 
 
 def _asks_clarification(output: str) -> bool:
-    lowered = output.casefold()
-    return "?" in output or any(
-        phrase in lowered
-        for phrase in ("which would you like", "search or create", "find or create", "search your photos or")
+    """Require a question offering both finding an existing photo and creating a new one."""
+    lowered = " ".join(output.casefold().split())
+    search_offered = any(
+        term in lowered for term in ("search", "find", "look in", "existing", "library")
     )
+    creation_offered = any(
+        term in lowered
+        for term in ("create", "generate", "draw", "make a new", "new image", "new picture")
+    )
+    choice_asked = "?" in output or any(
+        phrase in lowered
+        for phrase in ("which", "whether", "would you like", "do you want", "please choose", "tell me")
+    )
+    return search_offered and creation_offered and choice_asked
 
 
 def evaluate(
@@ -324,7 +333,7 @@ def evaluate(
     generate_attempted = "generate_image" in called
     provider_calls = len(images.generate_calls)
     generated = "generate_image" in succeeded and provider_calls > 0
-    proposed = "propose_reference_photos" in succeeded
+    proposed = bool(case.get("person")) and "propose_reference_photos" in succeeded
     category = case["category"]
 
     if category == "search":
@@ -338,7 +347,11 @@ def evaluate(
         outcome.sc002 = generated or proposed
         outcome.intent = outcome.sc002 and "search_photos" not in called
         if not outcome.sc002:
-            outcome.problems.append("no successful generate_image or propose_reference_photos result")
+            if "propose_reference_photos" in succeeded and not case.get("person"):
+                outcome.problems.append("a Reference Photo proposal requires a request naming a library Person")
+            else:
+                allowed = "generate_image or propose_reference_photos" if case.get("person") else "generate_image"
+                outcome.problems.append(f"no successful {allowed} result")
         if "search_photos" in called:
             outcome.problems.append("generation request used search_photos")
     elif category == "unclear":
