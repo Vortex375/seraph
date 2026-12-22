@@ -1,5 +1,42 @@
 # Quickstart run
 
+## WP04 (attempt 1)
+
+Date: 2026-12-22
+
+### D008 scope: real execution postponed, not passed
+
+No real photo was sent to any image service and no paid chat-model or image-provider request was made, by the
+user's postponement and decision D008. Quickstart §4 (Real people, US3) was therefore **not run**: its steps 1-8,
+including the SC-005 recogniser record (10 images of library Persons, at least 8 recognised by someone who knows
+them) and the SC-006 one-confirmation real-provider workflow, are **POSTPONED / OPEN**, not passed. No recognised
+people are recorded because none were produced. Real-photo recognition and one-confirmation real-provider
+validation remain open work items.
+
+### Implementation and automated evidence (deterministic fakes)
+
+- `agents/chat/image_tools.py` now registers `propose_reference_photos` and `generate_image(proposal_id=...)` with
+  the checks in the exact `contracts/agent-tools.md` order: attempt guard, search/proposal guard (R6), confirmed
+  proposal in this session (an open, declined or foreign id — including after a typed "yes" — never reaches the
+  provider), reference-limit check, and re-resolution plus sanitized-Thumbnail load (FR-015/FR-018). The confirmed
+  proposal's exact coordinates are stored in `generated_images.reference_photos` (FR-013/FR-016); the model cannot
+  choose photos, only the button can confirm (FR-013).
+- `propose_reference_photos` sets `photo_search_used` before its first await (R6: a proposal blocks generation for
+  the rest of the turn), fails on unknown/ambiguous/photo-less names with the reason (FR-017, US3-AS6/AS7), adds no
+  Agent Links (R7), and a second call in the same turn fails.
+- `agents/chat/prompts.py` carries the people/proposal prompt rules of `contracts/agent-tools.md`: propose for
+  people from the user's life, the confirm-button and external-service sentence, typed "yes" is not a confirmation,
+  "me" asks which Person, famous/fictional people stay description-only, and no made-up person under a library name.
+- `agents/tests/test_image_tools.py` (T027) proves with FunctionModel and fake gallery/NATS/provider clients: open,
+  declined and foreign `proposal_id` never call the image client even for a typed "yes"; a confirmed proposal sends
+  exactly its photos and stores exactly those coordinates; a proposal in the same turn blocks `generate_image`; after
+  a provider failure the same confirmed proposal works in the next turn; a proposal adds no Agent Links; and
+  unknown/ambiguous names fail with the reason and no proposal.
+- Agents gates: `uv run ruff check .` and `uv run mypy .` clean; full `uv run pytest tests/` with the dev services
+  (nats, mongodb, agents-db): 302 passed, 8 skipped (all key-gated or service-gated as before). The one failure,
+  `test_fileprovider_client_integration.py::test_basic_operations`, is pre-existing on the base commit (verified by
+  stashing this change and re-running); it is a Go test-server environment issue unrelated to WP04.
+
 ## WP09 (attempt 1)
 
 Date: 2026-12-22

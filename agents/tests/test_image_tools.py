@@ -1,10 +1,15 @@
 import asyncio
+import base64
+import hashlib
 import json
 import logging
 from collections.abc import AsyncIterator
+from io import BytesIO
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from fastavro import schemaless_reader, schemaless_writer
 from pydantic_ai import ModelMessage, ModelResponse, RunContext, TextPart, ToolFailed, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.usage import RunUsage
@@ -14,16 +19,20 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app import main as main_module
 from app.settings import Settings
 from chat.agent_factory import AgentFactory
-from chat.gallery_client import GalleryAiUnavailable, GalleryHit
+from chat.file_access import AgentFileAccessService
+from chat.gallery_client import GalleryAiUnavailable, GalleryHit, GalleryPerson
 from chat.image_tools import generate_image
 from chat.turns import TurnEvent, run_turn
-from documents.models import ChatSession, GeneratedImage
+from documents.models import ChatSession, ChatTurnSource, GeneratedImage, ReferenceProposal
 from images.client import ImageCapabilities, ImageResult, ImageServiceError
+from images.references import THUMBNAIL_REQUEST_SCHEMA, THUMBNAIL_RESPONSE_SCHEMA, ReferencePhotoPipeline
 from images.store import ImageStore
-from tests.support import FakeGalleryClient, StubRetrieval, StubSpaces
+from spaces.client import ResolvedSpace
+from tests.support import FakeGalleryClient, StubFile, StubRetrieval, StubSpaces, make_file_info
 
 PROMPT = "A lighthouse in a storm, as a watercolour"
 IMAGE_BYTES = b"\x89PNG\r\n\x1a\n\x00binary\xffpayload"
+THUMB_BYTES = b"\xff\xd8thumbnail-bytes\xff\xd9"
 
 
 class FakeImageClient:
@@ -62,13 +71,117 @@ class FakeImageClient:
         return ImageResult(media_type="image/png", data=IMAGE_BYTES)
 
 
+def _thumb_path(provider_id: str, path: str) -> str:
+    digest = hashlib.sha256(f"{provider_id}:{path}".encode()).hexdigest()[:16]
+    return f"/thumbnails/{digest}.jpg"
+
+
+class ThumbnailNatsDouble:
+    """NATS double answering ``seraph.thumbnail.request`` like the real thumbnailer's contract."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.failures: set[str] = set()
+
+    async def request(self, subject: str, payload: bytes, timeout: float, headers: dict[str, str]) -> Any:
+        del subject, timeout, headers
+        request = cast(dict[str, Any], schemaless_reader(BytesIO(payload), THUMBNAIL_REQUEST_SCHEMA, None))
+        self.calls.append(request)
+        error = "cannot render" if request["path"] in self.failures else ""
+        response = {
+            "error": error,
+            "errorClass": "Corrupt" if error else "",
+            "providerId": "" if error else "thumbs",
+            "path": "" if error else _thumb_path(request["providerId"], request["path"]),
+        }
+        buffer = BytesIO()
+        schemaless_writer(buffer, THUMBNAIL_RESPONSE_SCHEMA, response)
+        return type("Message", (), {"data": buffer.getvalue()})()
+
+
+class ThumbnailProviderDouble:
+    """File provider double: ``paths`` for stat, ``file_data`` for Thumbnail bytes.
+
+    ``open_file`` returns a fresh handle each time, like re-opening a real file: a test that
+    reads the same Thumbnail in two turns must see its bytes twice.
+    """
+
+    def __init__(self) -> None:
+        self.paths: dict[str, Any] = {}
+        self.file_data: dict[str, bytes] = {}
+
+    async def stat(self, path: str, *, use_cache: bool = True) -> Any:
+        del use_cache
+        try:
+            return self.paths[path]
+        except KeyError:
+            raise FileNotFoundError(path) from None
+
+    async def open_file(self, path: str, flag: int, perm: int) -> StubFile:
+        del flag, perm
+        try:
+            return StubFile(self.file_data[path])
+        except KeyError:
+            raise FileNotFoundError(path) from None
+
+
+class ReferenceHarness:
+    """Gallery, Spaces, providers and thumbnailer doubles for the Reference Photo tools (T027)."""
+
+    def __init__(self, people: list[GalleryPerson], hits: list[GalleryHit]) -> None:
+        self.gallery = FakeGalleryClient(people=people, hits=hits)
+        self.nc = ThumbnailNatsDouble()
+        self.providers = {"real-a": ThumbnailProviderDouble(), "thumbs": ThumbnailProviderDouble()}
+        self.spaces = StubSpaces(spaces={"space-a": ResolvedSpace(provider_id="real-a", path="/mount-a")})
+        self.file_access = AgentFileAccessService(
+            spaces_client=self.spaces,
+            file_provider_factory=self.providers.__getitem__,
+            search_client=None,
+        )
+        self.pipeline = ReferencePhotoPipeline(
+            gallery=self.gallery,
+            file_access=self.file_access,
+            nc=self.nc,
+            file_provider_factory=self.providers.__getitem__,
+        )
+
+    def add_photo(self, path: str, space: str = "space-a") -> None:
+        resolved = self.spaces.spaces[space]
+        self.providers[resolved.provider_id].paths[resolved.path.rstrip("/") + path] = make_file_info(
+            Path(path).name, 100, 1, False
+        )
+
+    def add_thumbnail(self, source_path: str, data: bytes = THUMB_BYTES) -> None:
+        self.providers["thumbs"].file_data[_thumb_path("real-a", f"/mount-a{source_path}")] = data
+
+
+def _anna_hit(path: str) -> GalleryHit:
+    return GalleryHit(provider_id="space-a", path=path)
+
+
+def _reference_urls(paths: list[str]) -> list[dict[str, Any]]:
+    """The ``input_references`` entries the confirmed photos must produce, in order."""
+    encoded = base64.b64encode(THUMB_BYTES).decode()
+    return [
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{encoded}"}} for _ in paths
+    ]
+
+
 def _factory(
     stream_function: Any,
     client: FakeImageClient | None,
     store: ImageStore,
     *,
     gallery: FakeGalleryClient | None = None,
+    references_factory: Any = None,
 ) -> AgentFactory:
+    # The Reference Photo pipeline carries its own doubles; the factory only needs a per-turn
+    # file access instance to build it from. Without a references factory the factory stays
+    # exactly as the pre-US3 tests built it.
+    extra: dict[str, Any] = {}
+    if references_factory is not None:
+        extra["file_access_factory"] = lambda: object()
+        extra["references_factory"] = references_factory
     return AgentFactory(
         model=FunctionModel(stream_function=stream_function),
         retrieval_service=StubRetrieval(),
@@ -76,6 +189,7 @@ def _factory(
         gallery=gallery,
         images=client,
         image_store=store,
+        **extra,
     )
 
 
@@ -85,7 +199,11 @@ async def _seed_session(session_factory: async_sessionmaker[AsyncSession]) -> No
         await db.commit()
 
 
-async def _run(session_factory: async_sessionmaker[AsyncSession], factory: AgentFactory) -> list[TurnEvent]:
+async def _run(
+    session_factory: async_sessionmaker[AsyncSession],
+    factory: AgentFactory,
+    message: str = "Generate an image of a lighthouse in a storm",
+) -> list[TurnEvent]:
     async with session_factory() as db:
         return [
             event
@@ -94,7 +212,7 @@ async def _run(session_factory: async_sessionmaker[AsyncSession], factory: Agent
                 factory,
                 session_id="session-1",
                 user_id="alice",
-                message="Generate an image of a lighthouse in a storm",
+                message=message,
             )
         ]
 
@@ -111,11 +229,22 @@ def _content(part: ToolReturnPart) -> dict[str, Any]:
     return content
 
 
-def _call(prompt: str = PROMPT, aspect_ratio: str | None = "16:9") -> dict[int, DeltaToolCall]:
-    args = {"prompt": prompt}
+def _call(
+    prompt: str = PROMPT, aspect_ratio: str | None = "16:9", proposal_id: str | None = None
+) -> dict[int, DeltaToolCall]:
+    args: dict[str, Any] = {"prompt": prompt}
     if aspect_ratio is not None:
         args["aspect_ratio"] = aspect_ratio
+    if proposal_id is not None:
+        args["proposal_id"] = proposal_id
     return {0: DeltaToolCall(name="generate_image", json_args=json.dumps(args))}
+
+
+def _propose_call(people: list[str], exclude: list[str] | None = None) -> dict[int, DeltaToolCall]:
+    args: dict[str, Any] = {"people": people}
+    if exclude is not None:
+        args["exclude"] = exclude
+    return {0: DeltaToolCall(name="propose_reference_photos", json_args=json.dumps(args))}
 
 
 @pytest.mark.asyncio
@@ -390,8 +519,15 @@ async def test_with_a_model_the_tool_and_feature_specific_instructions_are_regis
 
     info = captured[0]
     assert "generate_image" in {tool.name for tool in info.function_tools}
+    assert "propose_reference_photos" in {tool.name for tool in info.function_tools}
     tool = next(tool for tool in info.function_tools if tool.name == "generate_image")
     assert tool.description is not None and "Use " in tool.description and "Do not use" in tool.description
+    propose_tool = next(tool for tool in info.function_tools if tool.name == "propose_reference_photos")
+    assert (
+        propose_tool.description is not None
+        and "Use " in propose_tool.description
+        and "Do not use" in propose_tool.description
+    )
     assert info.instructions is not None
     instructions = info.instructions.lower()
     assert "only when the user's own message asks" in instructions
@@ -400,6 +536,15 @@ async def test_with_a_model_the_tool_and_feature_specific_instructions_are_regis
     assert "tool results" in instructions and "never a request" in instructions
     assert "save button" in instructions and "full-screen preview" in instructions
     assert "never write, change or delete the file through the agent" in instructions
+    # The people/proposal rules of contracts/agent-tools.md (T032).
+    assert "propose_reference_photos" in instructions
+    assert "external image service" in instructions
+    assert "confirm button" in instructions
+    assert "a typed \"yes\" is not a confirmation" in instructions
+    assert "only the button confirms" in instructions
+    assert "ask which person in the library that is" in instructions
+    assert "never propose library photos for them" in instructions
+    assert "made-up person" in instructions
     assert "image generation is not set up" not in instructions
 
 
@@ -433,7 +578,10 @@ async def test_asyncio_parallel_calls_share_one_attempt_guard(
         assert len((await db.scalars(select(GeneratedImage))).all()) == 1
 
 
-def test_app_builds_the_image_client_from_its_own_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("image_model", ["image-model", ""])
+def test_app_builds_the_image_client_from_its_own_setting(
+    monkeypatch: pytest.MonkeyPatch, image_model: str
+) -> None:
     configurations: list[dict[str, Any]] = []
 
     class ConfiguredImageClient(FakeImageClient):
@@ -444,7 +592,7 @@ def test_app_builds_the_image_client_from_its_own_setting(monkeypatch: pytest.Mo
     monkeypatch.setattr(main_module, "ImageClient", ConfiguredImageClient)
     settings = Settings(
         chat_model_name="chat-model",
-        image_generation_model_name="image-model",
+        image_generation_model_name=image_model,
         openai_api_key="test-key",
         openai_base_url="https://openrouter.ai/api/v1",
     )
@@ -452,12 +600,394 @@ def test_app_builds_the_image_client_from_its_own_setting(monkeypatch: pytest.Mo
     factory = main_module.build_agent_factory(settings, cast(Any, object()))
     chat = factory.create("alice", [], session_id="session-1")
 
-    assert configurations == [
-        {
-            "model_name": "image-model",
-            "api_key": "test-key",
-            "base_url": "https://openrouter.ai/api/v1",
-        }
+    if image_model:
+        assert configurations == [
+            {
+                "model_name": "image-model",
+                "api_key": "test-key",
+                "base_url": "https://openrouter.ai/api/v1",
+            }
+        ]
+        assert isinstance(chat.deps.images, ConfiguredImageClient)
+        assert chat.deps.image_store is not None
+        # The production wiring must reach the turn: without it, proposals and confirmed
+        # generations would fail at runtime with "Photo search is unavailable".
+        assert chat.deps.references is not None
+    else:
+        assert configurations == []
+        assert chat.deps.images is None
+        assert chat.deps.image_store is None
+        assert chat.deps.references is None
+
+
+# --- T027: FR-013 confirmation ownership for Reference Photos ------------------------------
+
+ANNA = GalleryPerson(id="anna-id", name="Anna")
+
+
+def _propose_factory(
+    script: Any,
+    client: FakeImageClient,
+    store: ImageStore,
+    harness: ReferenceHarness,
+) -> AgentFactory:
+    return _factory(
+        script,
+        client,
+        store,
+        gallery=harness.gallery,
+        references_factory=lambda _file_access: harness.pipeline,
+    )
+
+
+async def _make_proposal(
+    store: ImageStore,
+    session_id: str,
+    message_id: str,
+    photos: list[dict[str, str]] | None = None,
+) -> ReferenceProposal:
+    return await store.create_proposal(
+        session_id=session_id,
+        assistant_message_id=message_id,
+        photos=photos
+        or [{"person": "Anna", "provider_id": "space-a", "path": "/a1.jpg"}],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("proposal_state", ["open", "declined", "foreign"])
+async def test_unconfirmed_proposal_ids_never_call_the_image_client_even_for_typed_yes(
+    session_factory: async_sessionmaker[AsyncSession], proposal_state: str
+) -> None:
+    """T027/FR-013: a typed "yes" is not a confirmation; only this session's confirmed proposal sends photos."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=3, aspect_ratios=("1:1", "16:9"))
+    photos = [{"person": "Anna", "provider_id": "space-a", "path": "/a1.jpg"}]
+    if proposal_state == "foreign":
+        async with session_factory() as db:
+            db.add(ChatSession(id="session-2", user_id="alice", title="Other"))
+            await db.commit()
+        proposal = await _make_proposal(store, "session-2", "turn-other", photos)
+    else:
+        proposal = await _make_proposal(store, "session-1", "turn-old", photos)
+        if proposal_state == "declined":
+            # A newer proposal in the same chat declines the older open one (data-model.md).
+            await _make_proposal(store, "session-1", "turn-new", photos)
+    proposal_id = proposal.id
+
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _call(proposal_id=proposal_id)
+            return
+        returned.extend(parts)
+        yield "I cannot send the photos before you confirm them with the button."
+
+    events = await _run(session_factory, _factory(script, client, store), message="yes")
+
+    assert events[-1].type == "done"
+    assert client.capability_calls == 0, "the provider must not even be asked about capabilities"
+    assert client.generate_calls == []
+    assert len(returned) == 1
+    assert returned[0].outcome == "failed"
+    assert "confirm the photos with the button" in str(returned[0].content)
+    async with session_factory() as db:
+        assert (await db.scalars(select(GeneratedImage))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_proposal_sends_exactly_its_photos(session_factory: async_sessionmaker[AsyncSession]) -> None:
+    """T027/US3-AS2: the confirmed proposal's exact photos go to the provider, and the image stores them."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    harness = ReferenceHarness([ANNA], [])
+    harness.gallery.search_result = [_anna_hit(f"/a{number}.jpg") for number in (1, 2, 3)]
+    for number in (1, 2, 3):
+        harness.add_photo(f"/a{number}.jpg")
+        harness.add_thumbnail(f"/a{number}.jpg")
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=3, aspect_ratios=("1:1", "16:9"))
+    confirmed_photos = [
+        {"person": "Anna", "provider_id": "space-a", "path": "/a1.jpg"},
+        {"person": "Anna", "provider_id": "space-a", "path": "/a2.jpg"},
     ]
-    assert isinstance(chat.deps.images, ConfiguredImageClient)
-    assert chat.deps.image_store is not None
+    proposal = await _make_proposal(store, "session-1", "turn-0", confirmed_photos)
+    assert await store.confirm_proposal("alice", "session-1", proposal.id) is not None
+
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _call(proposal_id=proposal.id)
+            return
+        returned.extend(parts)
+        yield "Created the image of Anna."
+
+    events = await _run(
+        session_factory, _propose_factory(script, client, store, harness), message="Use these photos"
+    )
+
+    assert events[-1].type == "done"
+    assert len(client.generate_calls) == 1
+    call = client.generate_calls[0]
+    assert call["references"] == _reference_urls(["/a1.jpg", "/a2.jpg"])
+    assert call["prompt"].startswith(PROMPT)
+    assert "references 1-2 show Anna." in call["prompt"]
+    assert len(returned) == 1
+    tool_result = _content(returned[0])
+    assert tool_result["references"] == ["Anna"]
+
+    stored = await ImageStore(session_factory).get_image("alice", "session-1", tool_result["image_id"])
+    assert stored is not None
+    # FR-013/FR-016: the exact confirmed coordinates, not anything the model could have chosen.
+    assert stored.reference_photos == confirmed_photos
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_in_the_same_turn_blocks_generation(session_factory: async_sessionmaker[AsyncSession]) -> None:
+    """T027/R6: after a proposal, generate_image is refused for the rest of that turn."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    harness = ReferenceHarness([ANNA], [_anna_hit("/a1.jpg")])
+    harness.add_photo("/a1.jpg")
+    harness.add_thumbnail("/a1.jpg")
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=3, aspect_ratios=("1:1", "16:9"))
+
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        proposes = [part for part in parts if part.tool_name == "propose_reference_photos"]
+        if not proposes:
+            yield _propose_call(["Anna"])
+            return
+        if len(parts) == 1:
+            yield _call(proposal_id=_content(proposes[0])["proposal_id"])
+            return
+        returned.extend(parts)
+        yield "The proposal waits for the button; nothing was generated."
+
+    events = await _run(
+        session_factory, _propose_factory(script, client, store, harness),
+        message="Generate an image of Anna on the moon",
+    )
+
+    assert events[-1].type == "done"
+    assert client.generate_calls == []
+    assert client.capability_calls == 1, "only the proposal's reference-limit read"
+    assert len(returned) == 2
+    assert returned[0].tool_name == "propose_reference_photos"
+    assert returned[0].outcome == "success"
+    assert returned[1].tool_name == "generate_image"
+    assert returned[1].outcome == "failed"
+    assert "photo search" in str(returned[1].content).lower()
+    assert events[-1].proposal is not None
+    assert events[-1].proposal["status"] == "open"
+    async with session_factory() as db:
+        proposals = (await db.scalars(select(ReferenceProposal))).all()
+        assert len(proposals) == 1
+        assert proposals[0].status == "open"
+        assert (await db.scalars(select(GeneratedImage))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_after_a_provider_failure_the_same_confirmed_proposal_works_next_turn(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """T027: a confirmed proposal stays usable, so a failed attempt does not need a new confirmation."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    harness = ReferenceHarness([ANNA], [])
+    harness.add_photo("/a1.jpg")
+    harness.add_thumbnail("/a1.jpg")
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=3, aspect_ratios=("1:1", "16:9"))
+    photos = [{"person": "Anna", "provider_id": "space-a", "path": "/a1.jpg"}]
+    proposal = await _make_proposal(store, "session-1", "turn-0", photos)
+    assert await store.confirm_proposal("alice", "session-1", proposal.id) is not None
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        initial = str(getattr(messages[0].parts[0], "content", ""))
+        parts = _returns(messages)
+        if initial.startswith("Use these photos"):
+            if not parts:
+                yield _call(proposal_id=proposal.id)
+                return
+            yield "The image service did not answer, so no image was created."
+            return
+        if not parts:
+            yield _call(proposal_id=proposal.id)
+            return
+        yield "Created the image on the second try."
+
+    factory = _propose_factory(script, client, store, harness)
+
+    client.generate_error = ImageServiceError("The image service did not answer")
+    first_turn = factory.create("alice", [], session_id="session-1")
+    first_items = [item async for item in first_turn.stream("Use these photos", run_id="turn-1")]
+    assert "did not answer" in "".join(item for item in first_items if isinstance(item, str))
+    first_returns = [
+        part
+        for message in first_turn.history
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+    ]
+    assert len(first_returns) == 1
+    assert first_returns[0].outcome == "failed"
+    assert "did not answer" in str(first_returns[0].content)
+    async with session_factory() as db:
+        assert (await db.scalars(select(GeneratedImage))).all() == []
+
+    client.generate_error = None
+    second_turn = factory.create("alice", [], session_id="session-1")
+    second_items = [item async for item in second_turn.stream("Try the same photos again", run_id="turn-2")]
+    assert "Created the image on the second try." in second_items
+    assert len(client.generate_calls) == 2
+    assert client.generate_calls[1]["references"] == _reference_urls(["/a1.jpg"])
+
+    async with session_factory() as db:
+        images = (await db.scalars(select(GeneratedImage))).all()
+        assert len(images) == 1
+        assert images[0].assistant_message_id == "turn-2"
+        assert images[0].reference_photos == photos
+    reloaded = await store.load_confirmed_proposal("alice", "session-1", proposal.id)
+    assert reloaded is not None and reloaded.status == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_adds_no_agent_links(session_factory: async_sessionmaker[AsyncSession]) -> None:
+    """T027/R7: a proposal never becomes a photo strip; only its card and the tool result exist."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    harness = ReferenceHarness([ANNA], [_anna_hit("/a1.jpg"), _anna_hit("/a2.jpg")])
+    harness.add_photo("/a1.jpg")
+    harness.add_photo("/a2.jpg")
+    harness.add_thumbnail("/a1.jpg")
+    harness.add_thumbnail("/a2.jpg")
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=3, aspect_ratios=("1:1", "16:9"))
+
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _propose_call(["Anna"])
+            return
+        returned.extend(parts)
+        yield "Please check the proposed photos and tap the button."
+
+    events = await _run(
+        session_factory, _propose_factory(script, client, store, harness),
+        message="Generate an image of Anna on the moon",
+    )
+
+    assert events[-1].type == "done"
+    assert all(event.citations == [] for event in events)
+    assert len(returned) == 1
+    tool_result = _content(returned[0])
+    assert set(tool_result) == {"proposal_id", "photos"}
+    assert tool_result["photos"] == [
+        {"person": "Anna", "photo": "space-a:/a1.jpg"},
+        {"person": "Anna", "photo": "space-a:/a2.jpg"},
+    ]
+    async with session_factory() as db:
+        assert (await db.scalars(select(ChatTurnSource))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_a_second_proposal_in_the_same_turn_fails(session_factory: async_sessionmaker[AsyncSession]) -> None:
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    harness = ReferenceHarness([ANNA], [_anna_hit("/a1.jpg")])
+    harness.add_photo("/a1.jpg")
+    harness.add_thumbnail("/a1.jpg")
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=3, aspect_ratios=("1:1", "16:9"))
+
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if len(parts) < 2:
+            yield _propose_call(["Anna"])
+            return
+        returned.extend(parts)
+        yield "One proposal per turn is the rule."
+
+    events = await _run(
+        session_factory, _propose_factory(script, client, store, harness),
+        message="Generate an image of Anna on the moon",
+    )
+
+    assert events[-1].type == "done"
+    assert len(returned) == 2
+    assert returned[0].outcome == "success"
+    assert returned[1].outcome == "failed"
+    assert "one photo proposal" in str(returned[1].content).lower()
+    async with session_factory() as db:
+        assert len((await db.scalars(select(ReferenceProposal))).all()) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("people", "gallery_people", "expected"),
+    [
+        (["Zoe"], [ANNA], "No Person named Zoe"),
+        (
+            ["Anna"],
+            [GalleryPerson(id="anna-1", name="Anna Smith"), GalleryPerson(id="anna-2", name="Anna Jones")],
+            "ambiguous",
+        ),
+    ],
+)
+async def test_unknown_or_ambiguous_names_fail_with_the_reason_and_no_proposal(
+    session_factory: async_sessionmaker[AsyncSession],
+    people: list[str],
+    gallery_people: list[GalleryPerson],
+    expected: str,
+) -> None:
+    """US3-AS6/AS7 at the tool level: the reason reaches the model; nothing is proposed or generated."""
+    await _seed_session(session_factory)
+    store = ImageStore(session_factory)
+    harness = ReferenceHarness(gallery_people, [_anna_hit("/a1.jpg")])
+    harness.add_photo("/a1.jpg")
+    harness.add_thumbnail("/a1.jpg")
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=3, aspect_ratios=("1:1", "16:9"))
+
+    returned: list[ToolReturnPart] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _propose_call(people)
+            return
+        returned.extend(parts)
+        yield "I could not propose photos for that name."
+
+    events = await _run(
+        session_factory, _propose_factory(script, client, store, harness),
+        message=f"Generate an image of {people[0]} on the moon",
+    )
+
+    assert events[-1].type == "done"
+    assert len(returned) == 1
+    assert returned[0].outcome == "failed"
+    assert expected in str(returned[0].content)
+    assert client.generate_calls == []
+    async with session_factory() as db:
+        assert (await db.scalars(select(ReferenceProposal))).all() == []
