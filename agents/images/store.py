@@ -63,11 +63,15 @@ class ImageStore:
     ) -> ReferenceProposal:
         """Store a new open proposal and decline only older open proposals in the same chat.
 
-        The update and insert share one transaction. In particular, a failed insert rolls back the
-        declines, and confirmed or declined rows are never made open again.
+        The parent chat row is locked first, serializing creators within one chat so the next
+        transaction's update sees the preceding committed proposal. The update and insert share that
+        transaction. A failed insert rolls back the declines, and final states are never made open again.
         """
         async with self._session_factory() as db:
             try:
+                # A missing parent locks no row, preserving the subsequent FK failure. SQLite compiles
+                # this as a plain SELECT, while Postgres takes the parent row lock.
+                await db.execute(select(ChatSession.id).where(ChatSession.id == session_id).with_for_update())
                 await db.execute(
                     update(ReferenceProposal)
                     .where(

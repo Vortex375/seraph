@@ -256,6 +256,29 @@ async def test_a_newer_proposal_declines_only_older_open_rows_in_its_session(
 
 
 @pytest.mark.asyncio
+async def test_duplicate_assistant_message_id_rolls_back_the_whole_create(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await _seed_session(session_factory, "session-1", "alice")
+    store = ImageStore(session_factory)
+    original = await _create_proposal(store, assistant_message_id="message-1")
+
+    with pytest.raises(IntegrityError):
+        await _create_proposal(
+            store,
+            assistant_message_id="message-1",
+            photos=[{"person": "Ben", "provider_id": "photos", "path": "/2026/ben.jpg"}],
+        )
+
+    assert await _proposal_status(session_factory, original.id) == "open"
+    async with session_factory() as db:
+        rows = (await db.scalars(select(ReferenceProposal))).all()
+    assert len(rows) == 1
+    assert rows[0].id == original.id
+    assert rows[0].photos == REFERENCE_PHOTOS
+
+
+@pytest.mark.asyncio
 async def test_confirmed_and_declined_proposals_are_final_and_confirmed_load_is_owner_scoped(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
@@ -391,5 +414,51 @@ async def test_postgres_simultaneous_confirmations_are_atomic() -> None:
         async with session_factory() as db:
             await db.execute(delete(ReferenceProposal).where(ReferenceProposal.session_id == session_id))
             await db.execute(delete(ChatSession).where(ChatSession.id == session_id))
+            await db.commit()
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_concurrent_creation_leaves_one_open_and_one_declined() -> None:
+    if not _can_connect_db():
+        pytest.skip("Postgres not available for concurrent reference proposal creation test")
+
+    session_ids = [str(uuid4()) for _ in range(12)]
+    async_engine = create_async_engine(_build_async_db_url(db_url))
+    session_factory = async_sessionmaker(async_engine, expire_on_commit=False)
+    try:
+        async with async_engine.begin() as conn:
+            await conn.run_sync(cast(Table, ChatSession.__table__).create, checkfirst=True)
+            await conn.run_sync(cast(Table, ReferenceProposal.__table__).create, checkfirst=True)
+        for session_id in session_ids:
+            await _seed_session(session_factory, session_id, "concurrent-create-owner")
+        store = ImageStore(session_factory)
+        invalid_pairs: list[tuple[str, list[str]]] = []
+
+        for session_id in session_ids:
+            await asyncio.gather(
+                store.create_proposal(
+                    session_id=session_id,
+                    assistant_message_id=f"{session_id}-a",
+                    photos=REFERENCE_PHOTOS,
+                ),
+                store.create_proposal(
+                    session_id=session_id,
+                    assistant_message_id=f"{session_id}-b",
+                    photos=REFERENCE_PHOTOS,
+                ),
+            )
+            async with session_factory() as db:
+                statuses = (
+                    await db.scalars(select(ReferenceProposal.status).where(ReferenceProposal.session_id == session_id))
+                ).all()
+            if sorted(statuses) != ["declined", "open"]:
+                invalid_pairs.append((session_id, list(statuses)))
+
+        assert invalid_pairs == [], "each concurrent pair must have one open winner and one declined loser"
+    finally:
+        async with session_factory() as db:
+            await db.execute(delete(ReferenceProposal).where(ReferenceProposal.session_id.in_(session_ids)))
+            await db.execute(delete(ChatSession).where(ChatSession.id.in_(session_ids)))
             await db.commit()
         await async_engine.dispose()
