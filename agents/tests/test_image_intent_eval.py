@@ -158,6 +158,53 @@ def test_direct_generation_does_not_satisfy_a_library_person_case() -> None:
     ]
 
 
+def test_library_person_case_reports_propose_then_generate_attempt() -> None:
+    # The tool guard blocks a generate_image that follows a proposal in the same turn (its return is
+    # 'failed' and the provider is never called), so the case still earns SC-002 via the proposal.
+    # The instrument must still report the contract violation at the case level (minor R1-F1 follow-up).
+    cases = {case["id"]: case for case in load_cases()}
+    images = FakeImageClient()
+    messages: list[ModelMessage] = [
+        ModelResponse(
+            parts=[
+                ToolCallPart(tool_name="propose_reference_photos", args={"people": ["Anna"]}),
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(
+                    tool_name="propose_reference_photos",
+                    content={"proposal_id": "proposal-1", "photos": []},
+                    outcome="success",
+                ),
+            ]
+        ),
+        ModelResponse(
+            parts=[
+                ToolCallPart(tool_name="generate_image", args={"prompt": "Anna as an astronaut"}),
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(
+                    tool_name="generate_image",
+                    content="A photo search or proposal already ran in this turn",
+                    outcome="failed",
+                ),
+            ]
+        ),
+    ]
+
+    outcome = evaluate(cases["generation-06"], messages, "Photos proposed.", images)
+
+    assert outcome.sc002 is True
+    assert outcome.intent is False
+    assert outcome.problems == [
+        "proposed Reference Photos and also attempted generate_image in the same turn "
+        "(blocked by the tool guard)"
+    ]
+
+
 @pytest.mark.asyncio
 async def test_offline_eval_fails_when_a_library_person_bypasses_the_proposal(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

@@ -479,6 +479,13 @@ def evaluate(
             else:
                 allowed = "propose_reference_photos" if person_case else "generate_image"
                 outcome.problems.append(f"no successful {allowed} result")
+        elif person_case and generate_attempted:
+            # The proposal succeeded (SC-002 credit) but the model also tried to generate in the same
+            # turn; the tool guard blocks it, yet the contract violation deserves a case-level report.
+            outcome.problems.append(
+                "proposed Reference Photos and also attempted generate_image in the same turn "
+                "(blocked by the tool guard)"
+            )
         if "search_photos" in called:
             outcome.problems.append("generation request used search_photos")
     elif category == "unclear":
