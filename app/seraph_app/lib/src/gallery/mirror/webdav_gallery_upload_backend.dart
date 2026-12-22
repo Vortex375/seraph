@@ -21,9 +21,9 @@ import 'package:seraph_app/src/gallery/mirror/gallery_upload_backend.dart';
 /// only the UI wiring (`initial_binding.dart`) instantiates THIS class.
 ///
 /// Every WebDAV operation is wrapped in [withTokenRecovery]: a 401/403 from
-/// the gateway (the auth middleware's response to an expired access token -
-/// see [tokenRecoveryStatuses]'s own doc for why that is the SAME status a
-/// genuinely read-only Space produces) triggers one forced refresh via
+/// the gateway (the auth middleware's response to an expired access token;
+/// a read-only Space answers 405 instead, classified permanently by
+/// [translateWebDavError] without a refresh) triggers one forced refresh via
 /// [LoginController.refreshTokenIfNeeded] and a single retry. [FileService]
 /// reads the bearer from [LoginController.currentUser] before every
 /// request (`getRequestHeaders` → `setHeaders`), so the retry automatically

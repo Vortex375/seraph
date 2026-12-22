@@ -31,6 +31,7 @@ class FakeSaveBackend implements GalleryCreateOnlyBackend {
   int? verificationSize;
   bool gatePut = false;
   void Function(String path)? onCreateOnly;
+  void Function(String path)? onStat;
   final allowPut = Completer<void>();
 
   static String key(String spaceProviderId, String path) =>
@@ -47,6 +48,7 @@ class FakeSaveBackend implements GalleryCreateOnlyBackend {
   Future<int?> statSize(String spaceProviderId, String path) async {
     final callKey = key(spaceProviderId, path);
     statCalls.add(callKey);
+    onStat?.call(path);
     final reportedSize = verificationSize;
     if (reportedSize != null && putCalls.contains(callKey)) {
       return reportedSize;
@@ -202,8 +204,8 @@ void main() {
       expect(backend.putCalls, hasLength(3));
     });
 
-    test('size mismatch removes the unverified copy and reports no success',
-        () async {
+    test('size mismatch reports a verification failure and never deletes the '
+        'current path', () async {
       final backend = FakeSaveBackend();
       backend.verificationSize = bytes.length - 1;
 
@@ -218,8 +220,39 @@ void main() {
       const path = '/Photos/generated-20261221-180411-12345678.png';
       expect(backend.putCalls, hasLength(1));
       expect(backend.statCalls, hasLength(1));
-      expect(backend.removeCalls, [FakeSaveBackend.key('space-a', path)]);
-      expect(backend.contentAt('space-a', path), isNull);
+      // D010: the mismatch is a verification failure, not a partial file.
+      // The path is left in place so a concurrent writer's replacement can
+      // never be deleted by cleanup.
+      expect(backend.removeCalls, isEmpty);
+      expect(backend.contentAt('space-a', path), bytes);
+    });
+
+    test('a competitor replacing the path before verification is preserved',
+        () async {
+      final backend = FakeSaveBackend();
+      backend.verificationSize = bytes.length - 1;
+      const path = '/Photos/generated-20261221-180411-12345678.png';
+      final competitor = Uint8List.fromList([9, 9, 9, 9, 9]);
+      // Between the create-only PUT and statSize another writer replaces the
+      // path; saveChatImage must report the mismatch and leave it untouched.
+      backend.onStat = (statPath) {
+        if (statPath == path && backend.contentAt('space-a', path) != null) {
+          backend.onStat = null;
+          backend.seed('space-a', path, competitor);
+        }
+      };
+
+      await expectLater(
+        save(backend),
+        throwsA(isA<GalleryUploadException>().having(
+          (error) => error.message,
+          'message',
+          contains('could not be verified'),
+        )),
+      );
+      expect(backend.contentAt('space-a', path), competitor);
+      expect(backend.removeCalls, isEmpty);
+      expect(backend.unconditionalPutCalls, isEmpty);
     });
 
     test('a read-only PUT shows its reason and leaves no partial file',

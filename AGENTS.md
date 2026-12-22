@@ -463,6 +463,23 @@ Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root. See `docs
   value prevents the emulator's Qt startup) and `CHROME_EXECUTABLE=/usr/bin/chromium`. For an
   emulator reaching a host-loopback test server over the app's allowed cleartext loopback, use
   `adb -s <device> reverse tcp:<port> tcp:<port>` and connect to `127.0.0.1` on the device.
+- Flutter integration tests use the standard `test_driver/integration_test.dart`. On web, start
+  `chromedriver --port=4444` and run `flutter drive` with `--driver=test_driver/integration_test.dart`,
+  `--target=integration_test/<name>_test.dart`, `-d web-server`, `--driver-port=4444` and
+  `--chrome-binary=/usr/bin/chromium`; do not substitute `flutter test -d chrome`. Keep shared helpers under
+  `integration_test/`: web target compilation cannot import a relative helper from `test/`.
+- `flutter test` VM tests CANNOT reach a real service: flutter_test installs `_MockHttpOverrides`, which
+  answers every real HTTP client with an empty `400` and never touches the network. A check that must cross
+  a real service boundary (gateway, WebDAV Space, agents API) therefore has to be an `integration_test`
+  target run on a real device (`flutter test -d <device>` / `flutter drive -d web-server`); a widget test
+  against the production classes only proves the app side. Related traps: `tester.runAsync` converts a
+  thrown error into a `null` result (catch inside the callback instead of `expectLater(..., throwsA)`), and
+  dio's web XHR sends `withCredentials`, so a CORS harness proxy must echo the request Origin and send
+  `Access-Control-Allow-Credentials: true` - a wildcard `Access-Control-Allow-Origin: *` is rejected.
+- The real api-gateway answers a write into a read-only Space with **405 Method Not Allowed**, not 403:
+  the atomic PUT stages the upload next to the target and `x/net/webdav`'s handlePut maps the read-only
+  Write failure to 405 (documented in `api-gateway/webdav/atomic_put.go`). App code that classifies
+  read-only failures by status (`translateWebDavError`) must treat 405 as the read-only signal too.
 - Kotlin in `app/seraph_app/android`: this Flutter version's embedding has NO
   `io.flutter.plugin.common.Task` and NO `io.flutter.plugin.common.PlatformException`.
   `MethodChannel.invokeMethod(String, Object)` returns `void`; the Result-shaped
