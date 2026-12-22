@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -58,6 +59,41 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsOneWidget);
       expect(systemUiCalls.last.arguments.toString(), contains('edgeToEdge'));
+    });
+
+    testWidgets('pinch zooms and a drag pans the image transformation', (tester) async {
+      await tester.pumpWidget(GetMaterialApp(home: preview()));
+      await tester.pumpAndSettle();
+
+      InteractiveViewer viewer() =>
+          tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
+      final controller = viewer().transformationController!;
+      expect(controller.value.getMaxScaleOnAxis(), 1);
+
+      final first = TestPointer(1, PointerDeviceKind.touch);
+      final second = TestPointer(2, PointerDeviceKind.touch);
+      await tester.sendEventToBinding(first.down(const Offset(350, 300)));
+      await tester.sendEventToBinding(second.down(const Offset(450, 300)));
+      await tester.sendEventToBinding(first.move(const Offset(300, 300)));
+      await tester.sendEventToBinding(second.move(const Offset(500, 300)));
+      await tester.pump();
+      await tester.sendEventToBinding(first.up());
+      await tester.sendEventToBinding(second.up());
+      await tester.pumpAndSettle();
+
+      final zoomed = controller.value.clone();
+      expect(zoomed.getMaxScaleOnAxis(), greaterThan(1));
+      expect(viewer().panEnabled, isTrue);
+
+      await tester.drag(
+          find.byKey(const Key('chat-image-preview')), const Offset(80, 40));
+      await tester.pumpAndSettle();
+
+      final panned = controller.value;
+      expect(panned.getMaxScaleOnAxis(),
+          closeTo(zoomed.getMaxScaleOnAxis(), 0.001));
+      final translationDelta = panned.getTranslation() - zoomed.getTranslation();
+      expect(translationDelta.length, greaterThan(1));
     });
 
     testWidgets('closing while hidden restores edge-to-edge system bars', (tester) async {

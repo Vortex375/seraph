@@ -14,12 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app import main as main_module
 from app.settings import Settings
 from chat.agent_factory import AgentFactory
+from chat.gallery_client import GalleryAiUnavailable, GalleryHit
 from chat.image_tools import generate_image
 from chat.turns import TurnEvent, run_turn
 from documents.models import ChatSession, GeneratedImage
 from images.client import ImageCapabilities, ImageResult, ImageServiceError
 from images.store import ImageStore
-from tests.support import StubRetrieval, StubSpaces
+from tests.support import FakeGalleryClient, StubRetrieval, StubSpaces
 
 PROMPT = "A lighthouse in a storm, as a watercolour"
 IMAGE_BYTES = b"\x89PNG\r\n\x1a\n\x00binary\xffpayload"
@@ -61,11 +62,18 @@ class FakeImageClient:
         return ImageResult(media_type="image/png", data=IMAGE_BYTES)
 
 
-def _factory(stream_function: Any, client: FakeImageClient | None, store: ImageStore) -> AgentFactory:
+def _factory(
+    stream_function: Any,
+    client: FakeImageClient | None,
+    store: ImageStore,
+    *,
+    gallery: FakeGalleryClient | None = None,
+) -> AgentFactory:
     return AgentFactory(
         model=FunctionModel(stream_function=stream_function),
         retrieval_service=StubRetrieval(),
         spaces_client=StubSpaces(),
+        gallery=gallery,
         images=client,
         image_store=store,
     )
@@ -215,6 +223,72 @@ async def test_parallel_calls_in_the_same_turn_still_make_only_one_provider_requ
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("search_result", ["hits", "no_hits", "error"])
+async def test_photo_search_blocks_generation_for_that_turn_only(
+    session_factory: async_sessionmaker[AsyncSession], search_result: str
+) -> None:
+    """T021: hits, an empty result and a search error all consume only the current turn's permission."""
+    await _seed_session(session_factory)
+    client = FakeImageClient()
+    store = ImageStore(session_factory)
+    gallery = FakeGalleryClient(
+        hits=[GalleryHit(provider_id="space-a", path="/Photos/beach.jpg")] if search_result == "hits" else [],
+        error=GalleryAiUnavailable("gallery AI is unavailable") if search_result == "error" else None,
+    )
+
+    async def script_for_both_turns(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        initial_prompt = str(getattr(messages[0].parts[0], "content", ""))
+        parts = _returns(messages)
+        if initial_prompt.startswith("Show me"):
+            if not parts:
+                yield {0: DeltaToolCall(name="search_photos", json_args='{"text": "beach"}')}
+                return
+            if len(parts) == 1:
+                yield _call()
+                return
+            yield "The search and the refused generation have both finished."
+            return
+        if not parts:
+            yield _call(prompt="A lighthouse in a storm")
+            return
+        yield "Created the image in the new turn."
+
+    # Production run_turn reuses one AgentFactory and calls create for every turn; do the same here.
+    factory = _factory(script_for_both_turns, client, store, gallery=gallery)
+    first_turn = factory.create("alice", [], session_id="session-1")
+    first_items = [item async for item in first_turn.stream("Show me beach photos", run_id="turn-search")]
+
+    first_returns = [
+        part
+        for message in first_turn.history
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+    ]
+    assert len(first_returns) == 2
+    assert first_returns[0].tool_name == "search_photos"
+    assert first_returns[0].outcome == ("failed" if search_result == "error" else "success")
+    assert first_returns[1].tool_name == "generate_image"
+    assert first_returns[1].outcome == "failed"
+    assert "photo search" in str(first_returns[1].content).lower()
+    assert first_turn.deps.photo_search_used is True
+    assert client.capability_calls == 0
+    assert client.generate_calls == []
+    assert not any(isinstance(item, str) and "Created the image" in item for item in first_items)
+
+    second_turn = factory.create("alice", [], session_id="session-1")
+    assert second_turn.deps.photo_search_used is False
+    second_items = [item async for item in second_turn.stream("Generate a lighthouse", run_id="turn-generate")]
+
+    assert "Created the image in the new turn." in second_items
+    assert second_turn.deps.photo_search_used is False
+    assert client.capability_calls == 1
+    assert client.generate_calls == [
+        {"prompt": "A lighthouse in a storm", "aspect_ratio": "16:9", "references": []}
+    ]
+
+
+@pytest.mark.asyncio
 async def test_an_unsupported_ratio_is_omitted_and_reported(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
@@ -319,8 +393,12 @@ async def test_with_a_model_the_tool_and_feature_specific_instructions_are_regis
     tool = next(tool for tool in info.function_tools if tool.name == "generate_image")
     assert tool.description is not None and "Use " in tool.description and "Do not use" in tool.description
     assert info.instructions is not None
-    assert "only when the user's own message asks" in info.instructions.lower()
-    assert "image generation is not set up" not in info.instructions.lower()
+    instructions = info.instructions.lower()
+    assert "only when the user's own message asks" in instructions
+    assert "create, generate, draw or change an image" in instructions
+    assert "call neither" in instructions
+    assert "tool results" in instructions and "never a request" in instructions
+    assert "image generation is not set up" not in instructions
 
 
 @pytest.mark.asyncio

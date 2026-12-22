@@ -85,12 +85,12 @@ calls the paid image API.
 
 ### Tests for User Story 2
 
-- [ ] T021 [P] [US2] Extend `agents/tests/test_image_tools.py`: after `search_photos` ran in a turn, with or without hits or with an error, `generate_image` is refused and the image client is never called; in the next turn it works again
+- [x] T021 [P] [US2] Extend `agents/tests/test_image_tools.py`: after `search_photos` ran in a turn, with or without hits or with an error, `generate_image` is refused and the image client is never called; in the next turn it works again
 - [ ] T022 [P] [US2] Write `agents/scripts/eval_image_intent.py` and `agents/scripts/image_intent_eval.json`, modelled on `scripts/eval_photo_query.py`: 20 search prompts (at least 5 without matches), 20 generation prompts (some naming a Person), 5 unclear ones and 3 with a tool result that asks for an image. Run them against the real chat model with fake search, file and image clients. Report SC-001 and SC-002, and fail when one is missed
 
 ### Implementation for User Story 2
 
-- [ ] T023 [US2] Set `photo_search_used` at the start of `search_photos` in `agents/chat/tools.py` and check it in `generate_image` in `agents/chat/image_tools.py`. Makes T021 pass
+- [x] T023 [US2] Set `photo_search_used` at the start of `search_photos` in `agents/chat/tools.py` and check it in `generate_image` in `agents/chat/image_tools.py`. Makes T021 pass
 - [ ] T024 [US2] Complete the rules on explicit requests, unclear requests and text in tool results in `agents/chat/prompts.py` per contracts/agent-tools.md "Prompt rules". Run the eval (T022) and adjust the wording until SC-001 and SC-002 are met; record the result in `specs/007-agent-image-generation/quickstart-run.md`
 
 **Checkpoint**: MVP complete (US1 + US2).
