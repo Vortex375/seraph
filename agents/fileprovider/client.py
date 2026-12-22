@@ -151,8 +151,9 @@ class FileProviderClient:
             self._log.error("rename failed", extra={"uid": request["uid"], "req": request["request"], "error": err})
             raise err
 
-    async def stat(self, name: str) -> FileInfo:
-        cached = self._cache.get(name)
+    async def stat(self, name: str, *, use_cache: bool = True) -> FileInfo:
+        """Return file info; ``use_cache=False`` requires current provider state."""
+        cached = self._cache.get(name) if use_cache else None
         if cached is not None:
             return cached
 
