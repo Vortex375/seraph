@@ -1,5 +1,44 @@
 # Quickstart run
 
+## WP05 (attempt 1)
+
+Date: 2026-12-22
+
+### D009 scope: real refinement and likeness validation postponed, not passed
+
+No real chat-model or image-provider request was made, by the user's postponement and decision D009. Quickstart
+§6 (Refine, US5) was therefore **not run**: "make it night-time" against a real model, the no-new-confirmation
+run on a real Anna image, the "add Ben next to her" real-chat-model behaviour, and the five-change likeness
+check (R9) are **POSTPONED / OPEN**, not passed. No likeness acceptance is claimed; no person was produced, so
+none was recognised or lost. If a future approved run finds the person no longer recognisable after five
+changes, the R9 fallback is to send the original photos again (FR-013 allows it) and update research.md R9.
+
+### Implementation and automated evidence (deterministic fakes)
+
+- `agents/chat/image_tools.py` `generate_image` gained `based_on` (contracts/agent-tools.md, research.md R9):
+  the earlier Generated Image is sent first as the reference; its row is only read and kept; its Reference
+  Photos are carried into the new row's `reference_photos` (deduplicated by coordinates) but never sent again;
+  a newly confirmed proposal's photos are appended after the earlier image; the earlier image counts as one
+  reference towards the model's `input_references_max`; an id that is unknown or from another session is
+  refused before the provider is asked (contract check 4); a text-only model (`input_references_max: 0`)
+  fails a change with "takes no input images, so it cannot change a Generated Image"; and a change needs no
+  new confirmation — FR-013's version chain covers it, and only a new proposal adds photos.
+- `agents/chat/prompts.py` carries the change rule: `based_on` with the earlier image's id, no new
+  confirmation unless the change adds another Person (then propose and wait for the button), and `based_on`
+  never for a library photo. `contracts/agent-tools.md` prompt rules list the same.
+- `agents/tests/test_image_tools.py` (T039) proves with FunctionModel and fake image/gallery/NATS/provider
+  clients: the earlier image goes first and both rows stay (US5-AS1); foreign and unknown `based_on` ids are
+  refused without a provider call and the chat stays usable (FR-025); the earlier image's Reference Photos are
+  carried forward without being resent and no new confirmation or proposal is needed (US5-AS2, FR-013/FR-016);
+  a new confirmed proposal appends its photos after the earlier image with corrected reference numbering
+  (US5-AS3 at tool level); a repeated photo is listed once; the earlier image counts towards the limit; and a
+  text-only model fails with an explanation and stores nothing.
+- Agents gates: `uv run ruff check .` and `uv run mypy .` (98 files) clean; full `uv run pytest tests/` with
+  the dev services: **311 passed, 8 skipped, 1 failed**. The one failure,
+  `test_fileprovider_client_integration.py::test_basic_operations` (Avro `EOFError`), was re-verified to fail
+  on the base commit with this change stashed; it is the pre-existing baseline failure recorded under WP04 and
+  is unrelated to WP05. Skips are key-gated or service-gated as before and are not passes.
+
 ## WP04 (attempt 1)
 
 Date: 2026-12-22
