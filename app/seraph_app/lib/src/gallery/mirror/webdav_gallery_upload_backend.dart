@@ -30,7 +30,7 @@ import 'package:seraph_app/src/gallery/mirror/gallery_upload_backend.dart';
 /// uses the just-refreshed access token - this is the reactive safety net
 /// the proactive (cold start / resume) refresh triggers alone cannot
 /// guarantee covers the access token's short lifetime.
-class WebDavGalleryUploadBackend implements GalleryUploadBackend {
+class WebDavGalleryUploadBackend implements GalleryCreateOnlyBackend {
   WebDavGalleryUploadBackend(this.fileService);
 
   final FileService fileService;
@@ -106,6 +106,21 @@ class WebDavGalleryUploadBackend implements GalleryUploadBackend {
       // all - the same "not connected" case [statSize] recognises via a null
       // [FileService.stat] result. [withTokenRecovery] only catches
       // [DioException], so this propagates straight through to here.
+      throw GalleryUploadException(e.message);
+    }
+  }
+
+  @override
+  Future<bool> putIfAbsent(
+      String spaceProviderId, String path, Uint8List bytes) async {
+    try {
+      return await withTokenRecovery<bool>(
+        op: () => fileService.writeBytesIfAbsent(
+            _webDavPath(spaceProviderId, path), bytes),
+        refreshToken: _refreshToken,
+        translate: translateWebDavError,
+      );
+    } on StateError catch (e) {
       throw GalleryUploadException(e.message);
     }
   }

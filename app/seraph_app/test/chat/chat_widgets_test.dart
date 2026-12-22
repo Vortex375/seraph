@@ -272,6 +272,10 @@ void main() {
       expect(Get.currentRoute, startsWith(ChatImageView.routeName));
       expect(Get.parameters['session'], 'session-1');
       expect(Get.parameters['image'], 'image-1');
+      final openedImage = Get.arguments as ChatImage;
+      expect(openedImage.id, 'image-1');
+      expect(openedImage.mediaType, 'image/png');
+      expect(openedImage.createdAt, DateTime.parse('2026-04-12T00:00:01Z'));
       Get.reset();
     });
   });

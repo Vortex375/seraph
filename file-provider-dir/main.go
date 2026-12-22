@@ -23,7 +23,6 @@ import (
 
 	"github.com/spf13/viper"
 	"go.uber.org/fx"
-	"golang.org/x/net/webdav"
 	"umbasa.net/seraph/config"
 	"umbasa.net/seraph/file-provider/fileprovider"
 	"umbasa.net/seraph/logging"
@@ -59,7 +58,7 @@ func main() {
 				return errors.New("missing fileprovider.dir argument")
 			}
 
-			fs := webdav.Dir(dir)
+			fs := fileprovider.NewLocalDir(dir)
 			server, err := fileprovider.NewFileProviderServer(params, id, fs, readOnly)
 			if err != nil {
 				return err

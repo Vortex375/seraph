@@ -117,6 +117,16 @@ abstract class GalleryUploadBackend {
   Future<void> remove(String spaceProviderId, String path);
 }
 
+/// A backend that can atomically publish a new file without replacing an
+/// existing one. This is separate from [GalleryUploadBackend.put], whose
+/// ordinary semantics remain unchanged for existing gallery uploads.
+abstract class GalleryCreateOnlyBackend implements GalleryUploadBackend {
+  /// Publishes [bytes] at ([spaceProviderId], [path]) only if that path is
+  /// absent. Returns false, without writing, when another file won the race
+  /// for the name. Other failures throw [GalleryUploadException].
+  Future<bool> putIfAbsent(String spaceProviderId, String path, Uint8List bytes);
+}
+
 /// The production [GalleryUploadBackend] lives in
 /// `webdav_gallery_upload_backend.dart` - split out so the engine's import
 /// graph (which imports THIS file for the interface, the exception and the

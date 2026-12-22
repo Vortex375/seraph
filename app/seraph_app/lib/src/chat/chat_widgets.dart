@@ -757,6 +757,7 @@ class _ChatGeneratedImageCardState extends State<ChatGeneratedImageCard> {
       '${ChatImageView.routeName}'
       '?session=${Uri.encodeQueryComponent(_sessionId)}'
       '&image=${Uri.encodeQueryComponent(widget.image.id)}',
+      arguments: widget.image,
     );
   }
 

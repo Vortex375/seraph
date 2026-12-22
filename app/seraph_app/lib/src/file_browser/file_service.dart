@@ -169,6 +169,39 @@ class FileService {
     });
   }
 
+  /// Atomically creates [path] with [data], without replacing an existing
+  /// file. Returns false when the server reports a name collision (412) or
+  /// WebDAV lock (423); other failures propagate for the backend to translate.
+  /// The gateway creates missing parent collections for this atomic PUT.
+  Future<bool> writeBytesIfAbsent(String path, Uint8List data) async {
+    Client? c = client;
+    if (c == null) {
+      throw StateError('Not connected to a server');
+    }
+    return _withTokenRecovery(() async {
+      try {
+        final response = await dio.put<void>(
+          getFileUrl(path),
+          data: data,
+          options: Options(headers: {
+            ...await getRequestHeaders(),
+            'If-None-Match': '*',
+            'Content-Type': 'application/octet-stream',
+          }),
+        );
+        final status = response.statusCode;
+        if (status != 201 && status != 204) {
+          throw StateError('Unexpected create-only PUT response: $status');
+        }
+        return true;
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 412 || status == 423) return false;
+        rethrow;
+      }
+    });
+  }
+
   /// Deletes the file (or collection) at [path].
   ///
   /// Throws (a [Client] is required - see [stat]'s null-client case) when no

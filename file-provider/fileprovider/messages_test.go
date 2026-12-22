@@ -70,6 +70,15 @@ func TestMessages(t *testing.T) {
 			},
 		})
 	})
+	t.Run("RenameNoReplaceRequest", func(t *testing.T) {
+		doTestFileProviderRequest(t, api, FileProviderRequest{
+			Uid: uuid.NewString(),
+			Request: RenameNoReplaceRequest{
+				OldName: "oldName",
+				NewName: "newName",
+			},
+		})
+	})
 	t.Run("StatRequest", func(t *testing.T) {
 		doTestFileProviderRequest(t, api, FileProviderRequest{
 			Uid: uuid.NewString(),
@@ -110,6 +119,14 @@ func TestMessages(t *testing.T) {
 		doTestFileProviderResponse(t, api, FileProviderResponse{
 			Uid: uuid.NewString(),
 			Response: RenameResponse{
+				Error: IoError{Error: "err"},
+			},
+		})
+	})
+	t.Run("RenameNoReplaceResponse", func(t *testing.T) {
+		doTestFileProviderResponse(t, api, FileProviderResponse{
+			Uid: uuid.NewString(),
+			Response: RenameNoReplaceResponse{
 				Error: IoError{Error: "err"},
 			},
 		})

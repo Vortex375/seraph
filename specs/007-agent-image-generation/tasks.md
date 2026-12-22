@@ -132,11 +132,11 @@ calls the paid image API.
 
 ### Tests for User Story 4
 
-- [ ] T036 [P] [US4] Write `app/seraph_app/test/chat/chat_image_save_test.dart` with a fake `GalleryUploadBackend`: the name per contracts/app.md for each media type; a taken name gets ` (1)`, also when the existing file has the same size, and is never written to; success only when `statSize` equals the byte count; a read-only Space shows the reason; cancelling the folder dialog does nothing; the button is disabled while saving
+- [x] T036 [P] [US4] Write `app/seraph_app/test/chat/chat_image_save_test.dart` with a fake `GalleryUploadBackend`: the name per contracts/app.md for each media type; a taken name gets ` (1)`, also when the existing file has the same size, and is never written to; success only when `statSize` equals the byte count; a read-only Space shows the reason; cancelling the folder dialog does nothing; the button is disabled while saving
 
 ### Implementation for User Story 4
 
-- [ ] T037 [US4] Create `app/seraph_app/lib/src/chat/chat_image_save.dart` with the save steps of contracts/app.md, taking a `GalleryUploadBackend`. Add the Save button to `app/seraph_app/lib/src/chat/chat_image_view.dart`, using `FolderPickerDialog` and a `WebDavGalleryUploadBackend` over the registered `FileService`. Makes T036 pass
+- [x] T037 [US4] Create `app/seraph_app/lib/src/chat/chat_image_save.dart` with the save steps of contracts/app.md, taking a `GalleryUploadBackend`. Add the Save button to `app/seraph_app/lib/src/chat/chat_image_view.dart`, using `FolderPickerDialog` and a `WebDavGalleryUploadBackend` over the registered `FileService`. Makes T036 pass
 - [ ] T038 [US4] Add the rule for "save it" to `agents/chat/prompts.py`, and run quickstart §5 on Android and web
 
 **Checkpoint**: images can be kept independently of their chat.

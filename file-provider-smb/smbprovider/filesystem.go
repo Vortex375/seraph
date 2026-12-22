@@ -110,6 +110,12 @@ func (smbfs *SmbFileSystem) Rename(ctx context.Context, oldName string, newName 
 	})
 }
 
+// RenameNoReplace uses SMB's native ReplaceIfExists=false rename. Unlike
+// LocalDir, SMB already refuses to replace the destination atomically.
+func (smbfs *SmbFileSystem) RenameNoReplace(ctx context.Context, oldName, newName string) error {
+	return smbfs.Rename(ctx, oldName, newName)
+}
+
 func (smbfs *SmbFileSystem) Stat(ctx context.Context, name string) (fs.FileInfo, error) {
 	name = smbfs.getPath(name)
 

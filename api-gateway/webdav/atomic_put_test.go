@@ -34,6 +34,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/webdav"
+	"umbasa.net/seraph/file-provider/fileprovider"
 )
 
 func testLogger() *slog.Logger {
@@ -42,7 +43,7 @@ func testLogger() *slog.Logger {
 
 func newTestFs(dir string) *atomicPutFs {
 	return &atomicPutFs{
-		FileSystem: webdav.Dir(dir),
+		FileSystem: fileprovider.NewLocalDir(dir),
 		log:        testLogger(),
 		sweeper:    newStagingSweeper(testLogger()),
 	}
@@ -58,8 +59,15 @@ func newTestHandler(dir string) http.Handler {
 // put performs a PUT of body, announcing contentLength bytes regardless of what
 // body actually delivers.
 func put(handler http.Handler, path string, contentLength int64, body io.Reader) *httptest.ResponseRecorder {
+	return putWithIfNoneMatch(handler, path, contentLength, body, "")
+}
+
+func putWithIfNoneMatch(handler http.Handler, path string, contentLength int64, body io.Reader, ifNoneMatch string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPut, path, body)
 	req.ContentLength = contentLength
+	if ifNoneMatch != "" {
+		req.Header.Set("If-None-Match", ifNoneMatch)
+	}
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return rec
@@ -112,6 +120,34 @@ func TestAtomicPut(t *testing.T) {
 		content, err := os.ReadFile(filepath.Join(dir, "new.txt"))
 		require.NoError(t, err)
 		assert.Equal(t, "hello", string(content))
+		assert.Empty(t, stagingFiles(t, dir))
+	})
+
+	t.Run("create-only PUT creates a missing file", func(t *testing.T) {
+		dir := t.TempDir()
+		handler := newTestHandler(dir)
+
+		res := putWithIfNoneMatch(handler, "/new.txt", 5, strings.NewReader("hello"), "*")
+
+		assert.Equal(t, http.StatusCreated, res.Code)
+		content, err := os.ReadFile(filepath.Join(dir, "new.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "hello", string(content))
+		assert.Empty(t, stagingFiles(t, dir))
+	})
+
+	t.Run("create-only PUT preserves an existing file", func(t *testing.T) {
+		dir := t.TempDir()
+		target := filepath.Join(dir, "existing.txt")
+		require.NoError(t, os.WriteFile(target, []byte("old content"), 0666))
+		handler := newTestHandler(dir)
+
+		res := putWithIfNoneMatch(handler, "/existing.txt", 3, strings.NewReader("new"), "*")
+
+		assert.Equal(t, http.StatusPreconditionFailed, res.Code)
+		content, err := os.ReadFile(target)
+		require.NoError(t, err)
+		assert.Equal(t, "old content", string(content))
 		assert.Empty(t, stagingFiles(t, dir))
 	})
 

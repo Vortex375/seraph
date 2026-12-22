@@ -145,12 +145,12 @@ the chat doesn't stop them. When a chat is opened while its last message is stil
 `HdrPhotoPage` on Android, with `InteractiveViewer` elsewhere. Both take a function that fetches bytes, so they work
 without a file. No change under `android/`.
 
-Save: `FolderPickerDialog`, then the gallery's `WebDavGalleryUploadBackend`: find a free name, `put`, then `statSize` must equal
-the byte count before success is shown. A taken name is always skipped, also at equal size. This uses the user's own
-rights, so the agents service stays without write access.
-
-**Known limit**: checking for a free name and writing are two steps, as in the gallery upload. Names contain date, time and
-part of the image id, so a clash is not a practical concern.
+Save: `FolderPickerDialog`, then the gallery's `WebDavGalleryUploadBackend`: conditionally create the candidate with
+`If-None-Match: *`, then `statSize` must equal the byte count before success is shown. The gateway stages the upload and
+uses the provider's atomic no-replace operation to publish it. A collision (412, or the gateway's same-path lock response
+423) advances to the next suffix, also when the existing file has equal size. Providers without atomic no-replace support
+fail the save rather than risking replacement. This uses the user's own rights, so the agents service stays without write
+access.
 
 ## R12: Price, watermark, privacy
 
