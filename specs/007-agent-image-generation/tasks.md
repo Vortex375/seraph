@@ -162,9 +162,9 @@ calls the paid image API.
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T042 [P] Update the "Agents app" section of `AGENTS.md`: the setting and its need for OpenRouter, `images/`, `chat/image_tools.py`, where images are stored, the confirmation rule, and the eval script
-- [ ] T043 Rerun `agents/scripts/eval_image_intent.py` with all tools registered, and run quickstart §7 (off, text-only model, invalid model)
-- [ ] T044 Run all gates of quickstart §1 and record them in `specs/007-agent-image-generation/quickstart-run.md`, with skipped tests listed as skipped. Check that no file under `android/` and no Go file changed
+- [x] T042 [P] Update the "Agents app" section of `AGENTS.md`: the setting and its need for OpenRouter, `images/`, `chat/image_tools.py`, where images are stored, the confirmation rule, and the eval script
+- [x] T043 Rerun `agents/scripts/eval_image_intent.py` with all tools registered, and run quickstart §7 (off, text-only model, invalid model)
+- [x] T044 Run all gates of quickstart §1 and record them in `specs/007-agent-image-generation/quickstart-run.md`, with skipped tests listed as skipped. Check that no file under `android/` and no Go file changed
 
 ---
 
