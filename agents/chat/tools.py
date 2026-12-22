@@ -13,7 +13,7 @@ from chat.file_access import AgentFileAccessService
 from chat.gallery_client import GalleryAiUnavailable
 from chat.links import AgentLink, LinkCollector
 from chat.photo_query import PhotoQueryDraft, PhotoQueryResolver, PhotoSearchDirectory
-from documents.models import GeneratedImage
+from documents.models import GeneratedImage, ReferenceProposal
 from images.client import ImageService
 from images.store import ImageStore
 from knowledge.seraph_knowledge import SeraphKnowledgeBase, SeraphKnowledgeDocument
@@ -44,7 +44,7 @@ class ChatDeps:
     photo_search_used: bool = False
     generation_attempted: bool = False
     generated_image: GeneratedImage | None = None
-    proposal: Any | None = None
+    proposal: ReferenceProposal | None = None
     links: LinkCollector = field(default_factory=LinkCollector)
 
     def files(self) -> AgentFileAccessService:

@@ -40,6 +40,17 @@ class GeneratedImage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+class ReferenceProposal(Base):
+    __tablename__ = "reference_proposals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    session_id: Mapped[str] = mapped_column(ForeignKey("chat_sessions.id", ondelete="CASCADE"), index=True)
+    assistant_message_id: Mapped[str] = mapped_column(String(255), unique=True)
+    photos: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class IndexedDocument(Base):
     __tablename__ = "documents"
     __table_args__ = (UniqueConstraint("provider_id", "path", name="uq_documents_provider_path"),)
