@@ -398,6 +398,8 @@ async def test_with_a_model_the_tool_and_feature_specific_instructions_are_regis
     assert "create, generate, draw or change an image" in instructions
     assert "call neither" in instructions
     assert "tool results" in instructions and "never a request" in instructions
+    assert "save button" in instructions and "full-screen preview" in instructions
+    assert "never write, change or delete the file through the agent" in instructions
     assert "image generation is not set up" not in instructions
 
 

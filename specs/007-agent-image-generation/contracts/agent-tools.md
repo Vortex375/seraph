@@ -52,5 +52,6 @@ Unchanged for the model. It also sets `photo_search_used`.
 - For someone from the user's life, use `propose_reference_photos`. For "me", ask which Person that is. Famous people and
   fictional characters are described in the prompt.
 - Do not retry or reword after a refusal.
-- For "save it": point to the Save button in the full-screen preview.
+- For "save it" or another verbal request to save a Generated Image: point to the Save button in the full-screen
+  preview and let the user pick the folder there. Never write the file through the agent or claim to have saved it.
 - The existing sentence that the agent cannot create anything is changed to files, folders and playlists.
