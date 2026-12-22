@@ -14,15 +14,22 @@ import 'package:seraph_app/src/gallery/mirror/gallery_upload_backend.dart';
 import 'package:webdav_client/webdav_client.dart' show File;
 
 import '../gallery/gallery_test_support.dart'
-    show FakeLoginController, FakeSettingsController, onePixelPng;
+    show
+        FakeGalleryUploadBackend,
+        FakeLoginController,
+        FakeSettingsController,
+        onePixelPng;
 
-class FakeSaveBackend implements GalleryUploadBackend {
+class FakeSaveBackend implements GalleryCreateOnlyBackend {
   final Map<String, Uint8List> files = {};
   final List<String> statCalls = [];
   final List<String> putCalls = [];
+  final List<String> createOnlyAttempts = [];
+  final List<String> unconditionalPutCalls = [];
   GalleryUploadException? putError;
   int? verificationSize;
   bool gatePut = false;
+  void Function(String path)? onCreateOnly;
   final allowPut = Completer<void>();
 
   static String key(String spaceProviderId, String path) =>
@@ -50,15 +57,28 @@ class FakeSaveBackend implements GalleryUploadBackend {
   Future<void> put(
       String spaceProviderId, String path, Uint8List bytes) async {
     final callKey = key(spaceProviderId, path);
-    putCalls.add(callKey);
-    if (files.containsKey(callKey)) {
-      throw StateError('An existing file must never be overwritten');
-    }
+    unconditionalPutCalls.add(callKey);
     if (gatePut) await allowPut.future;
     final error = putError;
     if (error != null) throw error;
-    // The real backend's server-side atomic PUT publishes all bytes at once.
+    // Ordinary PUT retains the production backend's replacement semantics.
     files[callKey] = Uint8List.fromList(bytes);
+  }
+
+  @override
+  Future<bool> putIfAbsent(
+      String spaceProviderId, String path, Uint8List bytes) async {
+    final callKey = key(spaceProviderId, path);
+    createOnlyAttempts.add(callKey);
+    onCreateOnly?.call(path);
+    if (gatePut) await allowPut.future;
+    final error = putError;
+    if (error != null) throw error;
+    if (files.containsKey(callKey)) return false;
+    // The existence check and publication are one atomic fake operation.
+    files[callKey] = Uint8List.fromList(bytes);
+    putCalls.add(callKey);
+    return true;
   }
 
   @override
@@ -113,10 +133,9 @@ void main() {
         expect(backend.putCalls, [
           FakeSaveBackend.key('space-a', '/Photos/$stem.${media.value}'),
         ]);
-        // The second stat is independent evidence after the PUT, not the
-        // pre-write existence check or the PUT response itself.
+        // This stat is independent evidence after the conditional PUT, not
+        // the PUT response itself.
         expect(backend.statCalls, [
-          FakeSaveBackend.key('space-a', '/Photos/$stem.${media.value}'),
           FakeSaveBackend.key('space-a', '/Photos/$stem.${media.value}'),
         ]);
       });
@@ -136,6 +155,30 @@ void main() {
         FakeSaveBackend.key(
             'space-a', '/Photos/generated-20261221-180411-12345678 (1).png'),
       ]);
+    });
+
+    test('a collision before conditional PUT advances without replacing',
+        () async {
+      final backend = FakeSaveBackend();
+      const basePath = '/Photos/generated-20261221-180411-12345678.png';
+      final competitor = Uint8List.fromList([8, 8, 8, 8, 8]);
+      backend.onCreateOnly = (path) {
+        if (path == basePath &&
+            backend.contentAt('space-a', basePath) == null) {
+          backend.seed('space-a', basePath, competitor);
+        }
+      };
+
+      final result = await save(backend);
+
+      expect(result.name, 'generated-20261221-180411-12345678 (1).png');
+      expect(backend.contentAt('space-a', basePath), competitor);
+      expect(backend.createOnlyAttempts, [
+        FakeSaveBackend.key('space-a', basePath),
+        FakeSaveBackend.key(
+            'space-a', '/Photos/generated-20261221-180411-12345678 (1).png'),
+      ]);
+      expect(backend.unconditionalPutCalls, isEmpty);
     });
 
     test('the next free suffix is used and repeated saves keep both copies',
@@ -170,7 +213,7 @@ void main() {
         )),
       );
       expect(backend.putCalls, hasLength(1));
-      expect(backend.statCalls, hasLength(2));
+      expect(backend.statCalls, hasLength(1));
     });
 
     test('a read-only PUT shows its reason and leaves no partial file',
@@ -197,6 +240,27 @@ void main() {
         ),
         isNull,
       );
+    });
+
+    test('a backend without atomic create-only support is rejected',
+        () async {
+      final backend = FakeGalleryUploadBackend();
+
+      await expectLater(
+        saveChatImage(
+          image: image('image/png'),
+          bytes: Uint8List.fromList(bytes),
+          folder: folder,
+          backend: backend,
+        ),
+        throwsA(isA<GalleryUploadException>().having(
+          (error) => error.message,
+          'message',
+          contains('cannot guarantee'),
+        )),
+      );
+      expect(backend.statCalls, isEmpty);
+      expect(backend.putCalls, isEmpty);
     });
 
     test('an unsupported media type is not written', () async {
@@ -324,7 +388,7 @@ void main() {
       await tester.tap(saveButton());
       await tester.pump();
       await tester.pump();
-      final putCalled = backend.putCalls.isNotEmpty;
+      final putCalled = backend.createOnlyAttempts.isNotEmpty;
       final disabled = tester.widget<IconButton>(saveButton()).onPressed == null;
       // Always release the fake before asserting, so a failed expectation
       // cannot leave its progress indicator animating forever.

@@ -65,10 +65,12 @@ String _targetPath(PickedFolder folder, String name) {
 
 /// Saves a complete copy without replacing an existing file.
 ///
-/// Every occupied name is skipped regardless of its size. The server-side
-/// atomic PUT leaves the candidate absent or complete; success is returned
-/// only after a separate [GalleryUploadBackend.statSize] call confirms the
-/// exact uploaded byte count. Failures propagate to the caller for display.
+/// Every occupied name is skipped regardless of its size. Conditional
+/// create-only publication makes that check atomic with the write, so a
+/// collision cannot replace a file created concurrently.
+/// Success is returned only after a separate [GalleryUploadBackend.statSize]
+/// call confirms the exact uploaded byte count. Failures propagate to the
+/// caller for display.
 Future<ChatImageSaveResult> saveChatImage({
   required ChatImage image,
   required Uint8List bytes,
@@ -78,14 +80,19 @@ Future<ChatImageSaveResult> saveChatImage({
   if (bytes.isEmpty) {
     throw const GalleryUploadException('An empty image cannot be saved.');
   }
+  if (backend is! GalleryCreateOnlyBackend) {
+    throw const GalleryUploadException(
+      'This upload backend cannot guarantee non-overwriting saves.',
+    );
+  }
 
   for (var attempt = 0; ; attempt++) {
     final name = generatedImageFileName(image, attempt);
     final path = _targetPath(folder, name);
-    final existingSize = await backend.statSize(folder.spaceProviderId, path);
-    if (existingSize != null) continue;
+    final created = await backend.putIfAbsent(
+        folder.spaceProviderId, path, bytes);
+    if (!created) continue;
 
-    await backend.put(folder.spaceProviderId, path, bytes);
     final storedSize = await backend.statSize(folder.spaceProviderId, path);
     if (storedSize != bytes.length) {
       throw GalleryUploadException(

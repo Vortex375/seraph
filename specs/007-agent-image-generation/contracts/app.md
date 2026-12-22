@@ -26,8 +26,8 @@ Back returns to the chat at the same position. Opened directly by its link, back
 
 1. `FolderPickerDialog`; cancel does nothing.
 2. Name: `generated-<yyyyMMdd-HHmmss>-<first 8 characters of the id>.<png|jpg|webp>`, from the image's creation time.
-3. Name taken → ` (1)`, ` (2)` and so on, whatever the size of the existing file.
-4. `put`, then `statSize` must equal the number of bytes.
+3. Name taken, including a conditional-PUT collision → ` (1)`, ` (2)` and so on, whatever the size of the existing file.
+4. Atomically create with `If-None-Match: *` (never an unconditional `put`), then `statSize` must equal the number of bytes.
 5. Message "Saved to <Space>/<folder>/<name>", or the reason it failed, for example a read-only Space.
 
 The button is disabled while saving. Saving again makes a second copy.
