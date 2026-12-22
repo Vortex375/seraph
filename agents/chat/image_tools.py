@@ -17,8 +17,9 @@ async def generate_image(
 ) -> dict[str, Any]:
     """Create one Generated Image from an explicit text description, with no library photos.
 
-    Use only when the user's own message asks to create, generate or draw an image, and only once per turn.
-    Do not use to find existing photos (use search_photos), for an unclear request, or to retry a failed request.
+    Use only when the user's own message asks to create, generate, draw or change an image, and only once per turn.
+    Do not use to find existing photos (use search_photos), after a photo search in this turn, for an unclear request,
+    or to retry a failed request.
 
     Args:
         prompt: Full description of the image to create.
@@ -28,6 +29,8 @@ async def generate_image(
     # cannot both pass the guard, and a failed first attempt still consumes the turn's single attempt.
     if ctx.deps.generation_attempted:
         raise ToolFailed("Only one image may be generated in a turn; do not retry the first request.")
+    if ctx.deps.photo_search_used:
+        raise ToolFailed("A photo search already ran in this turn; do not generate an image in the same turn.")
     ctx.deps.generation_attempted = True
 
     try:

@@ -288,6 +288,9 @@ async def search_photos(
         captured_to: Last capture day, YYYY-MM-DD, inclusive.
         tag: One content tag.
     """
+    # Set this before validation or the first await: every search attempt, including an empty or failed one,
+    # blocks image generation for the rest of this turn. ChatDeps is fresh for the next turn.
+    ctx.deps.photo_search_used = True
     if not any([text, people, place, captured_from, captured_to, tag]):
         raise ModelRetry("give at least one of text, people, place, captured_from, captured_to or tag")
     try:
