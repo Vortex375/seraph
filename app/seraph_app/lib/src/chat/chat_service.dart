@@ -10,6 +10,19 @@ import 'package:seraph_app/src/settings/settings_controller.dart';
 typedef ChatImageFetcher = Future<Uint8List> Function(
     String sessionId, String imageId);
 
+/// An HTTP failure opening a chat reply stream. The status is retained so
+/// the controller can handle a stale proposal confirmation (409) specially.
+class ChatRequestException implements Exception {
+  ChatRequestException(this.statusCode, [String? message])
+      : message = message ?? 'Chat request failed ($statusCode)';
+
+  final int statusCode;
+  final String message;
+
+  @override
+  String toString() => 'ChatRequestException($statusCode): $message';
+}
+
 class ChatService {
   ChatService(this.settingsController, this.loginController, {Dio? dio, http.Client? httpClient})
       : dio = dio ?? Dio(BaseOptions(baseUrl: settingsController.serverUrl.value)),
@@ -101,7 +114,11 @@ class ChatService {
     }
   }
 
-  Stream<Map<String, dynamic>> sendMessageAndStreamReply(String sessionId, String message) async* {
+  Stream<Map<String, dynamic>> sendMessageAndStreamReply(
+    String sessionId,
+    String message, {
+    String? confirmProposalId,
+  }) async* {
     final request = http.Request(
       'POST',
       Uri.parse('${settingsController.serverUrl.value}/api/v1/chat/sessions/$sessionId/messages/stream'),
@@ -111,11 +128,17 @@ class ChatService {
       'Accept': 'text/event-stream',
       ...await _getRequestHeaders(),
     });
-    request.body = jsonEncode({'message': message});
+    request.body = jsonEncode({
+      'message': message,
+      if (confirmProposalId != null) 'confirm_proposal_id': confirmProposalId,
+    });
 
     final response = await httpClient.send(request);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw StateError('Failed to open assistant reply stream (${response.statusCode})');
+      throw ChatRequestException(
+        response.statusCode,
+        'Failed to open assistant reply stream (${response.statusCode})',
+      );
     }
 
     final stream = response.stream

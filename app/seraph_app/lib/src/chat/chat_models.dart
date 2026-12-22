@@ -179,6 +179,52 @@ class ChatReferencePhoto {
   }
 }
 
+enum ChatReferenceProposalStatus { open, confirmed, declined }
+
+/// The exact set of Reference Photos an answer asks the user to confirm.
+/// Confirmation is deliberately separate from the language model: only the
+/// app's confirmation button supplies this proposal's id to the chat API.
+class ChatReferenceProposal {
+  const ChatReferenceProposal({
+    required this.id,
+    required this.status,
+    required this.photos,
+  });
+
+  final String id;
+  final ChatReferenceProposalStatus status;
+  final List<ChatReferencePhoto> photos;
+
+  bool get isOpen => status == ChatReferenceProposalStatus.open;
+
+  static ChatReferenceProposalStatus _parseStatus(String? value) {
+    switch (value) {
+      case 'open':
+        return ChatReferenceProposalStatus.open;
+      case 'confirmed':
+        return ChatReferenceProposalStatus.confirmed;
+      case 'declined':
+        return ChatReferenceProposalStatus.declined;
+      default:
+        throw FormatException('Unknown reference proposal status: $value');
+    }
+  }
+
+  factory ChatReferenceProposal.fromJson(dynamic json) {
+    if (json is! Map) {
+      throw FormatException('Unknown reference proposal payload: $json');
+    }
+    final parsed = json.cast<String, dynamic>();
+    return ChatReferenceProposal(
+      id: parsed['id'] as String,
+      status: _parseStatus(parsed['status'] as String?),
+      photos: ((parsed['photos'] as List?) ?? const [])
+          .map(ChatReferencePhoto.fromJson)
+          .toList(),
+    );
+  }
+}
+
 /// A Generated Image belongs to a chat answer, not to a Gallery Item. The
 /// app deliberately keeps only its id and metadata here; pixels are fetched
 /// through the authenticated chat endpoint when they are displayed.
@@ -283,6 +329,7 @@ class ChatMessage {
     this.error,
     this.images = const [],
     this.activity,
+    this.proposal,
   });
 
   final String id;
@@ -293,6 +340,7 @@ class ChatMessage {
   final ChatMessageStatus status;
   final String? error;
   final List<ChatImage> images;
+  final ChatReferenceProposal? proposal;
 
   /// The current stream activity, if any. `generating_image` is the US1
   /// progress state; the next non-status event clears it.
@@ -310,6 +358,7 @@ class ChatMessage {
     String? error,
     List<ChatImage>? images,
     Object? activity = _unset,
+    Object? proposal = _unset,
   }) {
     return ChatMessage(
       id: id ?? this.id,
@@ -321,6 +370,9 @@ class ChatMessage {
       error: error ?? this.error,
       images: images ?? this.images,
       activity: identical(activity, _unset) ? this.activity : activity as String?,
+      proposal: identical(proposal, _unset)
+          ? this.proposal
+          : proposal as ChatReferenceProposal?,
     );
   }
 
@@ -357,6 +409,9 @@ class ChatMessage {
           .map((image) => ChatImage.fromJson(image, sessionId: sessionId))
           .toList(),
       activity: parsed['activity'] as String?,
+      proposal: parsed['proposal'] == null
+          ? null
+          : ChatReferenceProposal.fromJson(parsed['proposal']),
     );
   }
 }
