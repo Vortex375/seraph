@@ -1249,6 +1249,42 @@ void main() {
       await tester.pump();
       expect(nextUp.single.id, 'a1');
     });
+
+    testWidgets('a tapped track keeps its position after rows are rebuilt', (
+      tester,
+    ) async {
+      final played = <int>[];
+      final client = _FakeSubsonicClient((method, params) => _ok({
+            'directory': {
+              'id': 'root',
+              'name': 'Music',
+              'child': [
+                {'id': 'sub', 'title': 'Subfolder', 'isDir': true},
+                for (var i = 0; i < 40; i++)
+                  {'id': 't$i', 'title': 'Track $i', 'isDir': false},
+              ],
+            },
+          }));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FolderDetailView(
+            directoryId: 'root',
+            client: client,
+            onPlay: (tracks, index) => played.add(index),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // scrolling away and back builds the same rows a second time
+      await tester.drag(find.byType(ListView), const Offset(0, -2000));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView), const Offset(0, 2000));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Track 2'));
+
+      expect(played, [2]);
+    });
   });
 
   group('error handling', () {

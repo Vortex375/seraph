@@ -968,8 +968,7 @@ class _FolderDetailViewState extends State<FolderDetailView> {
     if (current.children.isEmpty) {
       return const Center(child: Text('Empty folder'));
     }
-    // Audio position only counts non-dir children, matching _audioTracks.
-    var audioIndex = 0;
+    final tracks = _audioTracks;
     return FastScroll(
       label: FastScroll.letter([
 // folders and files are listed by file name, not by tag title
@@ -984,7 +983,8 @@ class _FolderDetailViewState extends State<FolderDetailView> {
           if (child.isDir) {
             return _dirTile(context, child);
           }
-          return _audioTile(context, child, audioIndex++);
+          // looked up, not counted: rows are built again on every rebuild
+          return _audioTile(context, child, tracks.indexOf(child));
         },
       ),
     );
