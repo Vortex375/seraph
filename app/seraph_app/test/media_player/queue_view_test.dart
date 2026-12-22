@@ -151,7 +151,7 @@ class _FakePlayer extends GetxController implements AudioPlayerController {
   }
 
   @override
-  void ensureTags(MediaItem item) {}
+  Future<void> ensureTags(MediaItem item) async {}
 
   @override
   Future<void> skipTo(int index) async {}

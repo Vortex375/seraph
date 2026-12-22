@@ -80,7 +80,9 @@ func TestAudioTags(t *testing.T) {
 		req := audiometadata.TagsRequest{}
 		require.NoError(t, req.Unmarshal(msg.Data))
 		tagRequests = append(tagRequests, req)
-		resp := audiometadata.TagsResponse{Title: "The Title", Artist: "The Artist", TrackNumber: 3}
+		gain := 0.0
+		resp := audiometadata.TagsResponse{Title: "The Title", Artist: "The Artist", TrackNumber: 3,
+			BitRateKbps: 320, ReplayGainDb: &gain}
 		if req.Path == "/space/other.flac" {
 			resp = audiometadata.TagsResponse{ErrorClass: audiometadata.ErrorClassUnsupported}
 		}
@@ -116,7 +118,7 @@ func TestAudioTags(t *testing.T) {
 		assert.Equal(t, []audiometadata.TagsRequest{{ProviderID: "resolved", Path: "/space/file.mp3"}}, tagRequests)
 
 		// Empty fields are omitted.
-		assert.JSONEq(t, `{"title":"The Title","artist":"The Artist","trackNumber":3}`, rec.Body.String())
+		assert.JSONEq(t, `{"title":"The Title","artist":"The Artist","trackNumber":3,"bitRateKbps":320,"replayGainDb":0}`, rec.Body.String())
 	})
 
 	t.Run("share path", func(t *testing.T) {

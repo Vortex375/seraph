@@ -143,6 +143,7 @@ func (r *Reader) Tags(ctx context.Context, providerId string, path string) audio
 			MusicBrainzTrackID:  tags.MusicBrainzTrackID,
 			MusicBrainzAlbumID:  tags.MusicBrainzAlbumID,
 			MusicBrainzArtistID: tags.MusicBrainzArtistID,
+			ReplayGainDb:        tags.ReplayGainDB,
 		}
 		return nil
 	})

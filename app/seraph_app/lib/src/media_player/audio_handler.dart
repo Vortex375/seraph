@@ -148,7 +148,33 @@ class MyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     await seek(Duration(milliseconds: entry.positionMs));
   }
 
+  final BehaviorSubject<MediaItem?> _nextItem = BehaviorSubject.seeded(null);
+
+  /// The queue entry the player will play after the current one, following
+  /// shuffle and repeat; null at the end of the queue or without a player.
+  ValueStream<MediaItem?> get nextItem => _nextItem;
+
+  bool _replayGain = true;
+
+  /// The user's ReplayGain setting; a change is audible right away.
+  set replayGainEnabled(bool enabled) {
+    _replayGain = enabled;
+    final item = mediaItem.value;
+    if (item != null) {
+      _applyVolume(item);
+    }
+  }
+
+  void _applyVolume(MediaItem item) {
+    unawaited(_player?.setVolume(_replayGain ? replayGainVolume(item) : 1.0));
+  }
+
   void _setMediaItem(MediaItem? item) {
+    // until a track's tags arrive the previous track's volume stays, which is
+    // closer than jumping to full volume and back
+    if (item != null && item.extras?[taggedExtra] == true) {
+      _applyVolume(item);
+    }
     final headers = artHeaders;
     if (item == null || item.artUri == null || headers == null) {
       mediaItem.add(item);
@@ -218,6 +244,13 @@ class MyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
           _saveProgress();
         }
       }),
+      // emits on every change to the order: track, shuffle, repeat, queue edits
+      player.sequenceStateStream.listen((_) {
+        final next = player.nextIndex;
+        _nextItem.add(next != null && next < queue.value.length
+            ? queue.value[next]
+            : null);
+      }),
       player.durationStream.listen((duration) {
         _setMediaItem(mediaItem.value?.copyWith(duration: duration));
       }),
@@ -270,6 +303,7 @@ class MyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _player = null;
     await player?.dispose();
 
+    _nextItem.add(null);
     mediaItem.add(null);
     // repeat and shuffle are the user's choice, so they outlive the player
     playbackState.add(PlaybackState(

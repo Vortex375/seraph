@@ -31,7 +31,8 @@
       { "name": "compilation", "type": "boolean", "default": false },
       { "name": "musicBrainzTrackId", "type": "string", "default": "" },
       { "name": "musicBrainzAlbumId", "type": "string", "default": "" },
-      { "name": "musicBrainzArtistId", "type": "string", "default": "" }
+      { "name": "musicBrainzArtistId", "type": "string", "default": "" },
+      { "name": "replayGainDb", "type": ["null", "double"], "default": null }
     ]
   },
   {

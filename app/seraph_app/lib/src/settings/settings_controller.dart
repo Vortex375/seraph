@@ -31,6 +31,9 @@ class SettingsController extends GetxController {
   static const _keyOidcClientId = 'oidcClientId';
   late Rx<String?> _oidcClientId;
 
+  static const _keyReplayGain = 'replayGain';
+  late Rx<bool> _replayGain;
+
   // Ticket 24: the three constraints spec user story 54 asks for - "choose
   // whether uploads run only on unmetered networks, only while charging, and
   // above a battery threshold". Read fresh by a plain `SettingsController()`
@@ -66,6 +69,7 @@ class SettingsController extends GetxController {
   Rx<String> get fileBrowserViewMode => _fileBrowserViewMode;
   Rx<String?> get oidcIssuer => _oidcIssuer;
   Rx<String?> get oidcClientId => _oidcClientId;
+  Rx<bool> get replayGain => _replayGain;
   Rx<bool> get backupRequireUnmeteredNetwork => _backupRequireUnmeteredNetwork;
   Rx<bool> get backupRequireCharging => _backupRequireCharging;
   Rx<bool> get backupRequireBatteryNotLow => _backupRequireBatteryNotLow;
@@ -76,6 +80,7 @@ class SettingsController extends GetxController {
 
     _themeMode = ThemeMode.values.byName(_box.read(_keyThemeMode) ?? ThemeMode.system.name).obs;
     _fileBrowserViewMode = Rx<String>(_box.read(_keyFileBrowserViewMode) ?? 'list');
+    _replayGain = Rx<bool>(_box.read(_keyReplayGain) ?? true);
     _backupRequireUnmeteredNetwork =
         Rx<bool>(_box.read(_keyBackupRequireUnmeteredNetwork) ?? true);
     _backupRequireCharging =
@@ -137,6 +142,11 @@ class SettingsController extends GetxController {
     _oidcIssuer.value = issuer;
     _box.write(_keyOidcIssuer, issuer);
     _box.write(_keyOidcClientId, clientId);
+  }
+
+  void setReplayGain(bool value) {
+    _replayGain.value = value;
+    _box.write(_keyReplayGain, value);
   }
 
   void setBackupRequireUnmeteredNetwork(bool value) {

@@ -31,28 +31,29 @@ func (o *TagsRequest) Marshal() ([]byte, error) {
 
 // TagsResponse is a generated struct.
 type TagsResponse struct {
-	Error               string `avro:"error"`
-	ErrorClass          string `avro:"errorClass"`
-	Title               string `avro:"title"`
-	Artist              string `avro:"artist"`
-	Album               string `avro:"album"`
-	AlbumArtist         string `avro:"albumArtist"`
-	Genre               string `avro:"genre"`
-	Year                int    `avro:"year"`
-	TrackNumber         int    `avro:"trackNumber"`
-	DiscNumber          int    `avro:"discNumber"`
-	DurationMs          int64  `avro:"durationMs"`
-	HasPicture          bool   `avro:"hasPicture"`
-	BitRateKbps         int    `avro:"bitRateKbps"`
-	SampleRateHz        int    `avro:"sampleRateHz"`
-	Channels            int    `avro:"channels"`
-	Compilation         bool   `avro:"compilation"`
-	MusicBrainzTrackID  string `avro:"musicBrainzTrackId"`
-	MusicBrainzAlbumID  string `avro:"musicBrainzAlbumId"`
-	MusicBrainzArtistID string `avro:"musicBrainzArtistId"`
+	Error               string   `avro:"error"`
+	ErrorClass          string   `avro:"errorClass"`
+	Title               string   `avro:"title"`
+	Artist              string   `avro:"artist"`
+	Album               string   `avro:"album"`
+	AlbumArtist         string   `avro:"albumArtist"`
+	Genre               string   `avro:"genre"`
+	Year                int      `avro:"year"`
+	TrackNumber         int      `avro:"trackNumber"`
+	DiscNumber          int      `avro:"discNumber"`
+	DurationMs          int64    `avro:"durationMs"`
+	HasPicture          bool     `avro:"hasPicture"`
+	BitRateKbps         int      `avro:"bitRateKbps"`
+	SampleRateHz        int      `avro:"sampleRateHz"`
+	Channels            int      `avro:"channels"`
+	Compilation         bool     `avro:"compilation"`
+	MusicBrainzTrackID  string   `avro:"musicBrainzTrackId"`
+	MusicBrainzAlbumID  string   `avro:"musicBrainzAlbumId"`
+	MusicBrainzArtistID string   `avro:"musicBrainzArtistId"`
+	ReplayGainDb        *float64 `avro:"replayGainDb"`
 }
 
-var schemaTagsResponse = avro.MustParse(`{"name":"seraph.audiometadata.TagsResponse","type":"record","fields":[{"name":"error","type":"string"},{"name":"errorClass","type":"string"},{"name":"title","type":"string"},{"name":"artist","type":"string"},{"name":"album","type":"string"},{"name":"albumArtist","type":"string"},{"name":"genre","type":"string"},{"name":"year","type":"int"},{"name":"trackNumber","type":"int"},{"name":"discNumber","type":"int"},{"name":"durationMs","type":"long"},{"name":"hasPicture","type":"boolean"},{"name":"bitRateKbps","type":"int"},{"name":"sampleRateHz","type":"int"},{"name":"channels","type":"int"},{"name":"compilation","type":"boolean"},{"name":"musicBrainzTrackId","type":"string"},{"name":"musicBrainzAlbumId","type":"string"},{"name":"musicBrainzArtistId","type":"string"}]}`)
+var schemaTagsResponse = avro.MustParse(`{"name":"seraph.audiometadata.TagsResponse","type":"record","fields":[{"name":"error","type":"string"},{"name":"errorClass","type":"string"},{"name":"title","type":"string"},{"name":"artist","type":"string"},{"name":"album","type":"string"},{"name":"albumArtist","type":"string"},{"name":"genre","type":"string"},{"name":"year","type":"int"},{"name":"trackNumber","type":"int"},{"name":"discNumber","type":"int"},{"name":"durationMs","type":"long"},{"name":"hasPicture","type":"boolean"},{"name":"bitRateKbps","type":"int"},{"name":"sampleRateHz","type":"int"},{"name":"channels","type":"int"},{"name":"compilation","type":"boolean"},{"name":"musicBrainzTrackId","type":"string"},{"name":"musicBrainzAlbumId","type":"string"},{"name":"musicBrainzArtistId","type":"string"},{"name":"replayGainDb","type":["null","double"]}]}`)
 
 // Schema returns the schema for TagsResponse.
 func (o *TagsResponse) Schema() avro.Schema {

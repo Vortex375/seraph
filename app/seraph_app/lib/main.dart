@@ -43,6 +43,11 @@ void main() async {
     return controller;
   }, permanent: true);
 
+  final audioHandler = Get.find<MyAudioHandler>();
+  audioHandler.replayGainEnabled = settingsController.replayGain.value;
+  ever(settingsController.replayGain,
+      (bool enabled) => audioHandler.replayGainEnabled = enabled);
+
   final shareController = Get.put(ShareController());
   await shareController.init();
 

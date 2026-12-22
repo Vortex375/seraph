@@ -19,6 +19,7 @@
 package taglib
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -26,19 +27,22 @@ import (
 // Tags are an audio file's basic tags, audio properties and length. Empty
 // strings and zeros mean "not set".
 type Tags struct {
-	Title               string
-	Artist              string
-	Album               string
-	AlbumArtist         string
-	Genre               string
-	Year                int
-	TrackNumber         int
-	DiscNumber          int
-	DurationMs          int64
-	BitRateKbps         int
-	SampleRateHz        int
-	Channels            int
-	Compilation         bool
+	Title        string
+	Artist       string
+	Album        string
+	AlbumArtist  string
+	Genre        string
+	Year         int
+	TrackNumber  int
+	DiscNumber   int
+	DurationMs   int64
+	BitRateKbps  int
+	SampleRateHz int
+	Channels     int
+	Compilation  bool
+	// ReplayGainDB is the track's ReplayGain (the album's when it has no track
+	// gain); nil when the file carries neither.
+	ReplayGainDB        *float64
 	MusicBrainzTrackID  string
 	MusicBrainzAlbumID  string
 	MusicBrainzArtistID string
@@ -66,6 +70,8 @@ func ReadTags(ref FileRef) Tags {
 	tags.MusicBrainzTrackID = firstProperty(props, "MUSICBRAINZ_TRACKID", "MUSICBRAINZ_RELEASETRACKID")
 	tags.MusicBrainzAlbumID = firstProperty(props, "MUSICBRAINZ_ALBUMID", "MUSICBRAINZ_RELEASEID")
 	tags.MusicBrainzArtistID = firstProperty(props, "MUSICBRAINZ_ARTISTID", "MUSICBRAINZ_RELEASEARTISTID")
+
+	tags.ReplayGainDB = replayGain(func(key string) string { return property(props, key) })
 
 	// owned by the file; null for a file type without audio properties
 	if audio := ref.AudioProperties(); audio.Swigcptr() != 0 {
@@ -118,6 +124,25 @@ func isCompilation(s string) bool {
 	default:
 		return false
 	}
+}
+
+// replayGain reads the gain in dB from the ReplayGain tags ("-7.20 dB"), or
+// from Opus's R128 tags: Q7.8 integers against -23 LUFS, which is 5 dB below
+// ReplayGain's reference level.
+func replayGain(property func(key string) string) *float64 {
+	for _, key := range []string{"REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_ALBUM_GAIN"} {
+		v := strings.TrimSpace(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(property(key))), "db"))
+		if db, err := strconv.ParseFloat(v, 64); err == nil && !math.IsNaN(db) && !math.IsInf(db, 0) {
+			return &db
+		}
+	}
+	for _, key := range []string{"R128_TRACK_GAIN", "R128_ALBUM_GAIN"} {
+		if q, err := strconv.Atoi(strings.TrimSpace(property(key))); err == nil {
+			db := float64(q)/256 + 5
+			return &db
+		}
+	}
+	return nil
 }
 
 // leadingNumber parses "2" and "2/3" (disc 2 of 3) alike; 0 when not numeric.

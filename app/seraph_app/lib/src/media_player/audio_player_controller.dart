@@ -63,6 +63,13 @@ class AudioPlayerController extends GetxController {
       }
     }));
 
+    // the next track's ReplayGain must be known before it starts
+    subscriptions.add(audioHandler.nextItem.listen((item) {
+      if (item != null) {
+        ensureTags(item);
+      }
+    }));
+
     // the handler only publishes position on playback events; tick the
     // (second-resolution) UI from audio_service's extrapolation, in Dart only
     subscriptions.add(AudioService.createPositionStream(
@@ -89,7 +96,7 @@ class AudioPlayerController extends GetxController {
   /// once per file. Safe to call from a build method: an item that already
   /// carries its tags is left alone (applying updates the queue, which
   /// rebuilds the rows that call this).
-  void ensureTags(MediaItem item) {
+  Future<void> ensureTags(MediaItem item) async {
     final path = mediaItemPath(item);
     if (path == null || item.extras?[taggedExtra] == true) {
       return;
@@ -97,11 +104,10 @@ class AudioPlayerController extends GetxController {
     final FileService fileService = Get.find();
     final MyAudioHandler audioHandler = Get.find();
     // a cached result is re-applied: the file may have been queued again
-    (_tags[item.id] ??= fileService.getAudioTags(path)).then((tags) {
-      if (tags != null) {
-        audioHandler.applyTags(item.id, tags);
-      }
-    });
+    final tags = await (_tags[item.id] ??= fileService.getAudioTags(path));
+    if (tags != null) {
+      audioHandler.applyTags(item.id, tags);
+    }
   }
 
   Future<void> closePlayer() async {
@@ -111,9 +117,16 @@ class AudioPlayerController extends GetxController {
 
   Future<void> setPlaylist(List<String> files, int position) async {
     final MyAudioHandler audioHandler = Get.find();
-    await audioHandler.updateQueue(files.map(audioHandler.mediaItemFor).toList());
+    final items = files.map(audioHandler.mediaItemFor).toList();
+    await audioHandler.updateQueue(items);
 
     await audioHandler.skipToQueueItem(position);
+    // so the first track starts at its ReplayGain volume; a slow server only
+    // delays playback this long
+    if (position >= 0 && position < items.length) {
+      await ensureTags(items[position])
+          .timeout(const Duration(seconds: 1), onTimeout: () {});
+    }
   }
 
   Future<void> play() async {

@@ -152,3 +152,24 @@ func TestChunkIsCapped(t *testing.T) {
 	assert.Len(t, chunk(data, 0, len(data)), audiometadata.MaxPictureChunk)
 	assert.Empty(t, chunk(data, -1, 10))
 }
+
+// The replaygain.* fixtures are 0.2s of silence written by ffmpeg with
+// -metadata "REPLAYGAIN_TRACK_GAIN=-7.20 dB" (opus: R128_TRACK_GAIN=-3123);
+// the m4a tag is an iTunes freeform atom, as taggers write it (via mutagen).
+func TestReplayGainTags(t *testing.T) {
+	for file, want := range map[string]float64{
+		"replaygain.mp3":  -7.2,
+		"replaygain.flac": -7.2,
+		"replaygain.m4a":  -7.2,
+		"replaygain.opus": -3123.0/256 + 5,
+	} {
+		tags := localReader().Tags(context.Background(), "p", file)
+
+		assert.Empty(t, tags.Error, file)
+		if assert.NotNil(t, tags.ReplayGainDb, file) {
+			assert.InDelta(t, want, *tags.ReplayGainDb, 0.001, file)
+		}
+	}
+
+	assert.Nil(t, localReader().Tags(context.Background(), "p", "tagged.mp3").ReplayGainDb)
+}

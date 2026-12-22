@@ -82,6 +82,9 @@ type tagsResponse struct {
 	DiscNumber  int    `json:"discNumber,omitempty"`
 	DurationMs  int64  `json:"durationMs,omitempty"`
 	HasPicture  bool   `json:"hasPicture,omitempty"`
+	BitRateKbps int    `json:"bitRateKbps,omitempty"`
+	// a pointer: 0 dB is a gain, not a missing tag
+	ReplayGainDb *float64 `json:"replayGainDb,omitempty"`
 }
 
 func (h *audioHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicApiGroup *gin.RouterGroup) {
@@ -125,16 +128,18 @@ func (h *audioHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicA
 		}
 
 		ctx.JSON(http.StatusOK, tagsResponse{
-			Title:       resp.Title,
-			Artist:      resp.Artist,
-			Album:       resp.Album,
-			AlbumArtist: resp.AlbumArtist,
-			Genre:       resp.Genre,
-			Year:        resp.Year,
-			TrackNumber: resp.TrackNumber,
-			DiscNumber:  resp.DiscNumber,
-			DurationMs:  resp.DurationMs,
-			HasPicture:  resp.HasPicture,
+			Title:        resp.Title,
+			Artist:       resp.Artist,
+			Album:        resp.Album,
+			AlbumArtist:  resp.AlbumArtist,
+			Genre:        resp.Genre,
+			Year:         resp.Year,
+			TrackNumber:  resp.TrackNumber,
+			DiscNumber:   resp.DiscNumber,
+			DurationMs:   resp.DurationMs,
+			HasPicture:   resp.HasPicture,
+			BitRateKbps:  resp.BitRateKbps,
+			ReplayGainDb: resp.ReplayGainDb,
 		})
 	})
 }

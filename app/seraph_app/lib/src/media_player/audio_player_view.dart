@@ -114,6 +114,7 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                   final textTheme = Theme.of(context).textTheme;
                   final subtitle = [item?.artist, item?.album].whereType<String>().join(' · ');
                   final details = item == null ? '' : trackDetails(item);
+                  final technical = item == null ? '' : technicalDetails(item);
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: Column(
@@ -137,6 +138,13 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                         if (details.isNotEmpty)
                           Text(details,
                               style: textTheme.bodySmall,
+                              textAlign: TextAlign.center),
+                        if (technical.isNotEmpty)
+                          Text(technical,
+                              style: textTheme.bodySmall?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant),
                               textAlign: TextAlign.center),
                         const SizedBox(height: 8),
                       ],

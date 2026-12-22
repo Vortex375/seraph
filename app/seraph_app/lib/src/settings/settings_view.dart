@@ -24,7 +24,7 @@ class SettingsView extends StatelessWidget {
     return Scaffold(
       appBar: seraphAppBar(context,
           name: 'Settings', routeName: routeName, actions: []),
-      body: Padding(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -59,6 +59,27 @@ class SettingsView extends StatelessWidget {
                         )
                       ],
                     ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(8.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Music',
+                        style: Theme.of(context).textTheme.titleLarge),
+                    const SizedBox(height: 8),
+                    Obx(() => SwitchListTile(
+                          title: const Text('ReplayGain'),
+                          subtitle: const Text(
+                              'Turn loud tracks down to an even volume'),
+                          value: settings.replayGain.value,
+                          onChanged: settings.setReplayGain,
+                        )),
                   ],
                 ),
               ),
