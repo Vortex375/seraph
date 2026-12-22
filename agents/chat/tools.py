@@ -15,6 +15,7 @@ from chat.links import AgentLink, LinkCollector
 from chat.photo_query import PhotoQueryDraft, PhotoQueryResolver, PhotoSearchDirectory
 from documents.models import GeneratedImage, ReferenceProposal
 from images.client import ImageService
+from images.references import ReferencePhotoPipeline
 from images.store import ImageStore
 from knowledge.seraph_knowledge import SeraphKnowledgeBase, SeraphKnowledgeDocument
 from music.client import MusicClient
@@ -41,8 +42,14 @@ class ChatDeps:
     utc_offset: int = 0
     images: ImageService | None = None
     image_store: ImageStore | None = None
+    # The turn's Reference Photo pipeline (pick and safe Thumbnail load); None when photo search
+    # or file access is not configured, which makes the image tools fail with an explicit reason.
+    references: ReferencePhotoPipeline | None = None
     photo_search_used: bool = False
     generation_attempted: bool = False
+    # Set before the first await of `propose_reference_photos`, so parallel calls in one turn
+    # cannot both pass the guard (the same pattern as `generation_attempted`).
+    proposal_attempted: bool = False
     generated_image: GeneratedImage | None = None
     proposal: ReferenceProposal | None = None
     links: LinkCollector = field(default_factory=LinkCollector)

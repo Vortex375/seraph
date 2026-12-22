@@ -34,6 +34,7 @@ from chat.prompts import (
 )
 from chat.tools import BASE_TOOLS, FILE_TOOLS, ChatDeps
 from images.client import ImageService
+from images.references import ReferencePhotoPipeline
 from images.store import ImageStore
 from knowledge.seraph_knowledge import Retriever, ScopeProvider, SeraphKnowledgeBase
 from music.client import MusicClient
@@ -118,6 +119,7 @@ class AgentFactory:
         music: MusicClient | None = None,
         images: ImageService | None = None,
         image_store: ImageStore | None = None,
+        references_factory: Callable[[AgentFileAccessService], ReferencePhotoPipeline] | None = None,
     ) -> None:
         self._model = model
         self._retrieval_service = retrieval_service
@@ -129,6 +131,9 @@ class AgentFactory:
         self._music = music
         self._images = images
         self._image_store = image_store
+        # Called once per turn with the turn's file access: the Reference Photo pipeline's
+        # Space-resolution cache must live exactly one turn, like the file access service's.
+        self._references_factory = references_factory
         self._title_agent = Agent(model, name="seraph-titles", instructions=TITLE_PROMPT)
         # Built once, like the title agent; None when no gallery client is configured.
         self._photo_query_parser: PhotoQueryParser | None = None
@@ -172,6 +177,11 @@ class AgentFactory:
         # Appended to history when it changes, so the time stays current without invalidating the cached prefix.
         agent.instructions(name="current_datetime", on_change="append")(current_datetime)
         knowledge = SeraphKnowledgeBase(self._retrieval_service, self._spaces_client, user_id)
+        references = (
+            self._references_factory(file_access)
+            if self._references_factory is not None and file_access is not None
+            else None
+        )
         deps = ChatDeps(
             user_id=user_id,
             session_id=session_id,
@@ -181,6 +191,7 @@ class AgentFactory:
             music=self._music,
             images=self._images,
             image_store=self._image_store,
+            references=references,
             utc_offset=_server_utc_offset(),
         )
         return ChatAgent(agent=agent, deps=deps, history=history)
