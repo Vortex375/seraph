@@ -398,6 +398,10 @@ Pydantic AI patterns:
 # Agent Notes
 
 - A repo-wide `go.work` exists at `go.work` listing the Go modules; use it for multi-module work.
+- WebDAV create-only uploads use `If-None-Match: *` and
+  `fileprovider.RenameNoReplace`; local providers use `NewLocalDir`. Never fall
+  back to a replacing `Rename`. Deploy the api-gateway and file providers before
+  app clients that rely on conditional PUT.
 - Mongo pipeline updates in migration JSON (golang-migrate): reading an array element with the
   field-path syntax `$items.0.field` silently evaluated to an empty array on mongo:8 (observed in the
   shares `000002` down migration, 2026-12). Use `{"$arrayElemAt": ["$items.field", 0]}` instead.

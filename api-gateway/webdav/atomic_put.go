@@ -75,6 +75,8 @@ type putRequest struct {
 	contentLength int64 // -1 when unknown, i.e. chunked transfer encoding
 	body          *trackingBody
 	staged        bool // whether a staging file was already opened for this request
+	createOnly    bool // If-None-Match: * requires atomic no-replace publication
+	collision     bool // the create-only commit lost a race for the destination
 }
 
 func putRequestFrom(ctx context.Context) *putRequest {
@@ -118,13 +120,47 @@ func withAtomicPut(next http.Handler) http.Handler {
 		}
 
 		body := &trackingBody{ReadCloser: r.Body}
-		put := &putRequest{contentLength: r.ContentLength, body: body}
+		put := &putRequest{
+			contentLength: r.ContentLength,
+			body:          body,
+			createOnly:    strings.TrimSpace(r.Header.Get("If-None-Match")) == "*",
+		}
 
 		r = r.WithContext(context.WithValue(r.Context(), putContextKey{}, put))
 		r.Body = body
 
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(&putResponseWriter{ResponseWriter: w, put: put}, r)
 	})
+}
+
+// putResponseWriter turns the WebDAV package's generic close-error status into
+// the conditional-PUT collision response after stagedFile.Close reports one.
+type putResponseWriter struct {
+	http.ResponseWriter
+	put         *putRequest
+	wroteHeader bool
+}
+
+func (w *putResponseWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	if w.put.collision && status == http.StatusMethodNotAllowed {
+		status = http.StatusPreconditionFailed
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *putResponseWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *putResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 // atomicPutFs makes WebDAV PUT atomic.
@@ -136,9 +172,10 @@ func withAtomicPut(next http.Handler) http.Handler {
 // without any rollback.
 //
 // This decorator redirects such an open to a staging file next to the
-// destination and renames it over the destination only once the request body
-// has been received in full. Anything else deletes the staging file, so the
-// destination either still holds its previous content or does not exist.
+// destination and publishes it only once the request body has been received in
+// full. Ordinary PUTs rename over the destination; If-None-Match: * uses an
+// atomic no-replace operation instead. Anything else deletes the staging file,
+// so the destination either still holds its previous content or does not exist.
 type atomicPutFs struct {
 	webdav.FileSystem
 
@@ -308,7 +345,7 @@ func (f *stagedFile) Close() error {
 }
 
 // aborted reports why the upload must not be published, or nil if the
-// destination may be replaced.
+// destination may be published.
 func (f *stagedFile) aborted(closeErr error) error {
 	switch {
 	case closeErr != nil:
@@ -323,12 +360,20 @@ func (f *stagedFile) aborted(closeErr error) error {
 	return nil
 }
 
-// commit moves the completed staging file to its destination. A plain rename
-// replaces an existing destination on a local filesystem, but SMB refuses to
-// (go-smb2 sends FileRenameInformation with ReplaceIfExists unset), so on
-// failure the previous file is moved aside and only removed once the new one is
-// in place.
+// commit publishes the completed staging file. Conditional PUTs use atomic
+// no-replace publication. For ordinary PUTs, a plain rename replaces an
+// existing destination on a local filesystem, but SMB refuses to (go-smb2 sends
+// FileRenameInformation with ReplaceIfExists unset), so on failure the previous
+// file is moved aside and only removed once the new one is in place.
 func (f *stagedFile) commit(ctx context.Context) error {
+	if f.put.createOnly {
+		err := fileprovider.RenameNoReplace(ctx, f.fs, f.staging, f.target)
+		if errors.Is(err, fs.ErrExist) {
+			f.put.collision = true
+		}
+		return err
+	}
+
 	renameErr := f.fs.Rename(ctx, f.staging, f.target)
 	if renameErr == nil {
 		return nil

@@ -147,7 +147,7 @@ func newIntegrationFixture(t *testing.T) *integrationFixture {
 		Tracing: tracing.NewNoopTracing(),
 		Nc:      nc,
 		Js:      nil,
-	}, providerId, webdav.Dir(dir), false)
+	}, providerId, fileprovider.NewLocalDir(dir), false)
 	require.NoError(t, err)
 	require.NoError(t, fpServer.Start())
 
@@ -206,6 +206,24 @@ func (f *integrationFixture) put(t *testing.T, name string, contentLength int64,
 	return res
 }
 
+// gatedReader holds a request after its staging file has been opened, allowing
+// two conditional PUTs to reach the commit point together.
+type gatedReader struct {
+	reader  io.Reader
+	ready   chan<- struct{}
+	release <-chan struct{}
+	started bool
+}
+
+func (r *gatedReader) Read(p []byte) (int, error) {
+	if !r.started {
+		r.started = true
+		r.ready <- struct{}{}
+		<-r.release
+	}
+	return r.reader.Read(p)
+}
+
 // putThenDrop sends the request line, headers and prefix of the body over a
 // raw TCP connection and then closes it without sending the rest, simulating
 // a client that disappears mid-upload.
@@ -257,6 +275,93 @@ func TestAtomicPutIntegration(t *testing.T) {
 		wantMaxWrites := (int64(len(payload)) + fileprovider.MaxPayload - 1) / fileprovider.MaxPayload
 		assert.LessOrEqual(t, f.writeCount.writes(), wantMaxWrites,
 			"expected at most %d writes (size/MaxPayload) to reach the file provider, got %d", wantMaxWrites, f.writeCount.writes())
+	})
+
+	t.Run("conditional PUTs racing for one name have exactly one winner", func(t *testing.T) {
+		f := newIntegrationFixture(t)
+
+		// Use independent gateway lock systems over the same real provider.
+		// A single gateway's temporary WebDAV locks would otherwise hide the
+		// storage race by rejecting one request before its staging file opens.
+		otherStaged := &atomicPutFs{
+			FileSystem: f.client,
+			log:        testLogger(),
+			sweeper:    newStagingSweeper(testLogger()),
+		}
+		otherLimited := &fileprovider.LimitedFs{FileSystem: otherStaged, ReadOnly: false}
+		otherGateway := httptest.NewServer(withAtomicPut(&webdav.Handler{
+			FileSystem: otherLimited,
+			LockSystem: webdav.NewMemLS(),
+		}))
+		defer otherGateway.Close()
+		gatewayURLs := []string{f.handler.URL, otherGateway.URL}
+
+		payloads := [][]byte{[]byte("first"), []byte("second")}
+		ready := make(chan struct{}, len(payloads))
+		release := make(chan struct{})
+		type result struct {
+			index  int
+			status int
+			err    error
+		}
+		results := make(chan result, len(payloads))
+
+		for i, payload := range payloads {
+			body := &gatedReader{reader: bytes.NewReader(payload), ready: ready, release: release}
+			req, err := http.NewRequest(http.MethodPut, gatewayURLs[i]+"/race.bin", body)
+			require.NoError(t, err)
+			req.ContentLength = int64(len(payload))
+			req.Header.Set("If-None-Match", "*")
+			go func(index int, request *http.Request) {
+				res, err := http.DefaultClient.Do(request)
+				if err != nil {
+					results <- result{index: index, err: err}
+					return
+				}
+				res.Body.Close()
+				results <- result{index: index, status: res.StatusCode}
+			}(i, req)
+		}
+
+		for range payloads {
+			select {
+			case <-ready:
+			case <-time.After(5 * time.Second):
+				t.Fatal("conditional PUT did not reach its staging file")
+			}
+		}
+		close(release)
+
+		statuses := make([]int, len(payloads))
+		for range payloads {
+			select {
+			case result := <-results:
+				require.NoError(t, result.err)
+				statuses[result.index] = result.status
+			case <-time.After(5 * time.Second):
+				t.Fatal("conditional PUT did not finish")
+			}
+		}
+
+		created := 0
+		winner := -1
+		collisions := 0
+		for i, status := range statuses {
+			switch status {
+			case http.StatusCreated:
+				created++
+				winner = i
+			case http.StatusPreconditionFailed:
+				collisions++
+			}
+		}
+		require.Equal(t, 1, created, "exactly one conditional PUT may create the file: %v", statuses)
+		require.Equal(t, 1, collisions, "the losing conditional PUT must report a collision: %v", statuses)
+
+		content, err := f.diskContent("race.bin")
+		require.NoError(t, err)
+		assert.Equal(t, payloads[winner], content, "the losing upload must not replace the winner")
+		assert.Empty(t, f.diskStagingFiles())
 	})
 
 	t.Run("replaces an existing file only once the upload is complete", func(t *testing.T) {

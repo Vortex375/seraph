@@ -283,6 +283,29 @@ func (c *client) Rename(ctx context.Context, oldName string, newName string) err
 	return nil
 }
 
+func (c *client) RenameNoReplace(ctx context.Context, oldName string, newName string) error {
+	request := FileProviderRequest{
+		Uid: uuid.NewString(),
+		Request: RenameNoReplaceRequest{
+			OldName: oldName,
+			NewName: newName,
+		},
+	}
+
+	response, err := exchange(ctx, c.nc, c.msgApi, c.providerId, &request)
+	if err != nil {
+		c.log.Error("create-only rename failed", "uid", request.Uid, "req", request.Request, "error", err)
+		return err
+	}
+
+	err = ioError(response.Response.(RenameNoReplaceResponse).Error)
+	if err != nil {
+		c.log.Error("create-only rename failed", "uid", request.Uid, "req", request.Request, "error", err)
+		return err
+	}
+	return nil
+}
+
 func (c *client) Stat(ctx context.Context, name string) (os.FileInfo, error) {
 	fromCache, found := c.fileInfoCache.Get(name)
 	if found {
