@@ -236,20 +236,27 @@ async def test_photo_search_blocks_generation_for_that_turn_only(
         error=GalleryAiUnavailable("gallery AI is unavailable") if search_result == "error" else None,
     )
 
-    async def search_then_generate(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+    async def script_for_both_turns(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
         del info
+        initial_prompt = str(getattr(messages[0].parts[0], "content", ""))
         parts = _returns(messages)
+        if initial_prompt.startswith("Show me"):
+            if not parts:
+                yield {0: DeltaToolCall(name="search_photos", json_args='{"text": "beach"}')}
+                return
+            if len(parts) == 1:
+                yield _call()
+                return
+            yield "The search and the refused generation have both finished."
+            return
         if not parts:
-            yield {0: DeltaToolCall(name="search_photos", json_args='{"text": "beach"}')}
+            yield _call(prompt="A lighthouse in a storm")
             return
-        if len(parts) == 1:
-            yield _call()
-            return
-        yield "The search and the refused generation have both finished."
+        yield "Created the image in the new turn."
 
-    first_turn = _factory(search_then_generate, client, store, gallery=gallery).create(
-        "alice", [], session_id="session-1"
-    )
+    # Production run_turn reuses one AgentFactory and calls create for every turn; do the same here.
+    factory = _factory(script_for_both_turns, client, store, gallery=gallery)
+    first_turn = factory.create("alice", [], session_id="session-1")
     first_items = [item async for item in first_turn.stream("Show me beach photos", run_id="turn-search")]
 
     first_returns = [
@@ -269,14 +276,7 @@ async def test_photo_search_blocks_generation_for_that_turn_only(
     assert client.generate_calls == []
     assert not any(isinstance(item, str) and "Created the image" in item for item in first_items)
 
-    async def generate_in_next_turn(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
-        del info
-        if not _returns(messages):
-            yield _call(prompt="A lighthouse in a storm")
-            return
-        yield "Created the image in the new turn."
-
-    second_turn = _factory(generate_in_next_turn, client, store).create("alice", [], session_id="session-1")
+    second_turn = factory.create("alice", [], session_id="session-1")
     assert second_turn.deps.photo_search_used is False
     second_items = [item async for item in second_turn.stream("Generate a lighthouse", run_id="turn-generate")]
 
