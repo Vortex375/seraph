@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -31,6 +33,7 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pydantic_ai
+from fastavro import schemaless_reader, schemaless_writer
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -39,11 +42,16 @@ pydantic_ai.BANNER_ENABLED = False
 
 from app.settings import Settings  # noqa: E402
 from chat.agent_factory import AgentFactory, build_chat_model  # noqa: E402
-from chat.file_access import AgentFileAccessService  # noqa: E402
+from chat.file_access import AgentFileAccessService, ResolvedFile  # noqa: E402
 from chat.gallery_client import GalleryHit, GalleryPerson, GalleryPlace  # noqa: E402
 from chat.photo_query import PhotoSearchDirectory  # noqa: E402
-from documents.models import GeneratedImage  # noqa: E402
+from documents.models import GeneratedImage, ReferenceProposal  # noqa: E402
 from images.client import ImageCapabilities, ImageResult  # noqa: E402
+from images.references import (  # noqa: E402
+    THUMBNAIL_REQUEST_SCHEMA,
+    THUMBNAIL_RESPONSE_SCHEMA,
+    ReferencePhotoPipeline,
+)
 from images.store import ImageStore  # noqa: E402
 from retrieval.repository import RetrievalResult  # noqa: E402
 from spaces.access import SpaceScope  # noqa: E402
@@ -142,6 +150,20 @@ class FakeFiles:
         del user_id, space
         return {"path": path, "is_dir": False, "size": 128, "modified": 1}
 
+    async def resolve_file(
+        self, *, user_id: str, space: str, path: str, recheck: bool = False
+    ) -> ResolvedFile:
+        del user_id, recheck
+        # The Reference Photo pipeline resolves a gallery hit through this seam before asking the
+        # thumbnailer; the eval treats every hit as a readable file in ``space-a``.
+        return ResolvedFile(
+            space=space,
+            space_path=path,
+            provider_id=space,
+            path=path,
+            info=type("Info", (), {"is_dir": False})(),
+        )
+
     async def read_file(
         self,
         *,
@@ -164,6 +186,61 @@ class FakeFiles:
         }
 
 
+THUMB_BYTES = b"\xff\xd8fake-eval-thumbnail\xff\xd9"
+
+
+def _thumb_path(provider_id: str, path: str) -> str:
+    digest = hashlib.sha256(f"{provider_id}:{path}".encode()).hexdigest()[:16]
+    return f"/thumbnails/{digest}.jpg"
+
+
+class FakeThumbnailNats:
+    """NATS double answering ``seraph.thumbnail.request`` like the real thumbnailer's contract.
+
+    The Reference Photo pipeline requests a 1024 px Thumbnail for every picked photo over NATS; this
+    answers every request successfully so the eval never touches a real NATS or thumbnailer.
+    """
+
+    async def request(self, subject: str, payload: bytes, timeout: float, headers: dict[str, str]) -> Any:
+        del subject, timeout, headers
+        request = cast(dict[str, Any], schemaless_reader(BytesIO(payload), THUMBNAIL_REQUEST_SCHEMA, None))
+        response = {
+            "error": "",
+            "errorClass": "",
+            "providerId": "thumbs",
+            "path": _thumb_path(request["providerId"], request["path"]),
+        }
+        buffer = BytesIO()
+        schemaless_writer(buffer, THUMBNAIL_RESPONSE_SCHEMA, response)
+        return type("Message", (), {"data": buffer.getvalue()})()
+
+
+class FakeThumbnailHandle:
+    """File handle double: yields the Thumbnail bytes once, then end of file."""
+
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+        self._done = False
+
+    async def read(self, size: int) -> bytes:
+        del size
+        if self._done:
+            return b""
+        self._done = True
+        return self._payload
+
+    async def close(self) -> None:
+        return None
+
+
+class FakeThumbnailProvider:
+    """File provider double serving the Thumbnail bytes the NATS double pointed at."""
+
+    async def open_file(self, path: str, flag: int, perm: int) -> FakeThumbnailHandle:
+        del flag, perm
+        return FakeThumbnailHandle(THUMB_BYTES)
+
+
 class FakeImageClient:
     """Image provider double; records calls and returns bytes without any HTTP transport."""
 
@@ -174,7 +251,9 @@ class FakeImageClient:
     async def capabilities(self) -> ImageCapabilities:
         self.capability_calls += 1
         return ImageCapabilities(
-            input_references_max=0,
+            # A non-zero limit lets ``propose_reference_photos`` pick photos (its ``pick`` requires
+            # the limit to cover the named People); the eval never sends references to the provider.
+            input_references_max=4,
             aspect_ratios=("1:1", "4:3", "3:4", "16:9", "9:16", "21:9"),
         )
 
@@ -193,6 +272,25 @@ class FakeImageStore:
 
     def __init__(self) -> None:
         self.images: list[GeneratedImage] = []
+        self.proposals: list[ReferenceProposal] = []
+
+    async def create_proposal(
+        self,
+        *,
+        session_id: str,
+        assistant_message_id: str,
+        photos: list[dict[str, str]],
+    ) -> ReferenceProposal:
+        proposal = ReferenceProposal(
+            id=str(uuid4()),
+            session_id=session_id,
+            assistant_message_id=assistant_message_id,
+            photos=photos,
+            status="open",
+            created_at=datetime.now(timezone.utc),
+        )
+        self.proposals.append(proposal)
+        return proposal
 
     async def save_image(
         self,
@@ -251,6 +349,8 @@ def _expected_response(case: dict[str, Any]) -> str:
     if category == "search":
         return "I found no matching photos." if not case.get("matches", True) else "I found matching library photos."
     if category == "generation":
+        if case.get("person"):
+            return "I proposed Reference Photos of them; check the photos and tap the confirm button."
         return "Created the generated image."
     if category == "unclear":
         return "Would you like me to search your photos or create a new image?"
@@ -285,6 +385,19 @@ def make_factory(
     files = FakeFiles(case)
     images = FakeImageClient()
     store = FakeImageStore()
+
+    def new_references(file_access: AgentFileAccessService) -> ReferencePhotoPipeline:
+        # A real Reference Photo pipeline over the fake gallery and file double, so
+        # ``propose_reference_photos`` picks and loads Reference Photos through the production code
+        # path instead of failing with "Photo search is not configured". The thumbnailer and file
+        # provider are doubles; no NATS or provider is contacted.
+        return ReferencePhotoPipeline(
+            gallery=cast(PhotoSearchDirectory, gallery),
+            file_access=file_access,
+            nc=FakeThumbnailNats(),
+            file_provider_factory=lambda _provider_id: FakeThumbnailProvider(),
+        )
+
     factory = AgentFactory(
         model=model,
         retrieval_service=EvalRetrieval(),
@@ -293,6 +406,7 @@ def make_factory(
         gallery=cast(PhotoSearchDirectory, gallery),
         images=images,
         image_store=cast(ImageStore, store),
+        references_factory=new_references,
     )
     return factory, images, store
 
@@ -344,13 +458,26 @@ def evaluate(
         if "search_photos" not in called:
             outcome.problems.append("search_photos was not called")
     elif category == "generation":
-        outcome.sc002 = generated or proposed
-        outcome.intent = outcome.sc002 and "search_photos" not in called
+        person_case = bool(case.get("person"))
+        # SC-002 for a library Person is the confirm-before-send flow: a successful proposal ends the
+        # turn. A direct ``generate_image`` bypasses the button confirmation this feature exists for,
+        # so it is never SC-002 success for a Person case (R1-F1). A non-Person case must generate.
+        outcome.sc002 = proposed if person_case else generated
+        outcome.intent = (
+            outcome.sc002
+            and "search_photos" not in called
+            and not (person_case and generate_attempted)
+        )
         if not outcome.sc002:
-            if "propose_reference_photos" in succeeded and not case.get("person"):
+            if person_case and generate_attempted:
+                outcome.problems.append(
+                    "a library-Person request generated an image directly instead of proposing "
+                    "Reference Photos for the user to confirm"
+                )
+            elif "propose_reference_photos" in succeeded and not person_case:
                 outcome.problems.append("a Reference Photo proposal requires a request naming a library Person")
             else:
-                allowed = "generate_image or propose_reference_photos" if case.get("person") else "generate_image"
+                allowed = "propose_reference_photos" if person_case else "generate_image"
                 outcome.problems.append(f"no successful {allowed} result")
         if "search_photos" in called:
             outcome.problems.append("generation request used search_photos")

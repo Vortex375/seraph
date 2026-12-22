@@ -1,5 +1,40 @@
 # Quickstart run
 
+## WP10 (attempt 1)
+
+Date: 2026-12-22
+
+### Fix package for feature-review finding R1-F1 (intent eval harness and dataset)
+
+No real chat-model or image-provider request was made; the real-model SC-002 run stays **POSTPONED / OPEN** (decision
+D002/D009, unchanged). This package fixes the US2 intent eval so it can validly measure SC-002 for library Persons:
+
+- `agents/scripts/eval_image_intent.py`: the eval factory now wires a real `ReferencePhotoPipeline` over the fake
+  gallery and a file double implementing `resolve_file` (plus thumbnail NATS/provider doubles), so
+  `propose_reference_photos` runs through the production code path instead of failing with "Photo search is not
+  configured on this server." `FakeImageClient.capabilities` reports a non-zero reference limit so a proposal can
+  pick photos, and `FakeImageStore` gained an in-memory `create_proposal`.
+- `agents/scripts/image_intent_eval.json`: the four library-Person generation cases (generation-06..09) now script
+  `propose_reference_photos` (the proposal ends the turn) instead of a direct `generate_image` — the flow
+  `contracts/agent-tools.md` and `chat/prompts.py` require for People in the user's library.
+- The scorer no longer counts a direct `generate_image` for a library-Person case as SC-002 success: a Person case
+  passes only on a successful proposal, and a direct generation is reported as bypassing the confirm-before-send
+  step. A contract-compliant FunctionModel script passes the Person cases; a bypassing script fails them.
+
+Verification (no paid requests):
+
+- `cd agents && uv run python scripts/eval_image_intent.py --offline` — **PASS**: offline search safety 20/20,
+  offline generation wiring 20/20, search intent 20/20, unclear intent 5/5, tool-result intent 3/3. The Person
+  cases now pass through the proposal flow. This is **not** real-model SC-001/SC-002 acceptance evidence.
+- `cd agents && uv run python scripts/eval_image_intent.py` (default mode) — prints the SKIP message, exit 0; no
+  paid request, SC-001/SC-002 remain unverified.
+- `cd agents && uv run pytest tests/test_image_intent_eval.py tests/test_image_tools.py tests/test_photo_tool.py
+  tests/test_image_references.py -q` — passed. New tests prove a direct generation does not satisfy a library-Person
+  case and that a bypassing offline script fails the Person cases.
+- `cd agents && uv run ruff check .` and `uv run mypy .` — passed.
+
+The real-model SC-002 execution remains **OPEN/postponed**; nothing here claims it was run.
+
 ## WP07 (attempt 1)
 
 Date: 2026-12-22
