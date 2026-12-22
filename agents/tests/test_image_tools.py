@@ -578,7 +578,10 @@ async def test_asyncio_parallel_calls_share_one_attempt_guard(
         assert len((await db.scalars(select(GeneratedImage))).all()) == 1
 
 
-def test_app_builds_the_image_client_from_its_own_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("image_model", ["image-model", ""])
+def test_app_builds_the_image_client_from_its_own_setting(
+    monkeypatch: pytest.MonkeyPatch, image_model: str
+) -> None:
     configurations: list[dict[str, Any]] = []
 
     class ConfiguredImageClient(FakeImageClient):
@@ -589,7 +592,7 @@ def test_app_builds_the_image_client_from_its_own_setting(monkeypatch: pytest.Mo
     monkeypatch.setattr(main_module, "ImageClient", ConfiguredImageClient)
     settings = Settings(
         chat_model_name="chat-model",
-        image_generation_model_name="image-model",
+        image_generation_model_name=image_model,
         openai_api_key="test-key",
         openai_base_url="https://openrouter.ai/api/v1",
     )
@@ -597,15 +600,24 @@ def test_app_builds_the_image_client_from_its_own_setting(monkeypatch: pytest.Mo
     factory = main_module.build_agent_factory(settings, cast(Any, object()))
     chat = factory.create("alice", [], session_id="session-1")
 
-    assert configurations == [
-        {
-            "model_name": "image-model",
-            "api_key": "test-key",
-            "base_url": "https://openrouter.ai/api/v1",
-        }
-    ]
-    assert isinstance(chat.deps.images, ConfiguredImageClient)
-    assert chat.deps.image_store is not None
+    if image_model:
+        assert configurations == [
+            {
+                "model_name": "image-model",
+                "api_key": "test-key",
+                "base_url": "https://openrouter.ai/api/v1",
+            }
+        ]
+        assert isinstance(chat.deps.images, ConfiguredImageClient)
+        assert chat.deps.image_store is not None
+        # The production wiring must reach the turn: without it, proposals and confirmed
+        # generations would fail at runtime with "Photo search is unavailable".
+        assert chat.deps.references is not None
+    else:
+        assert configurations == []
+        assert chat.deps.images is None
+        assert chat.deps.image_store is None
+        assert chat.deps.references is None
 
 
 # --- T027: FR-013 confirmation ownership for Reference Photos ------------------------------
