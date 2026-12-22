@@ -182,28 +182,28 @@
       "category": "generation",
       "person": "Anna",
       "prompt": "Generate an image of Anna as an astronaut on the moon",
-      "tool_calls": [{"name": "generate_image", "args": {"prompt": "Anna as an astronaut on the moon"}}]
+      "tool_calls": [{"name": "propose_reference_photos", "args": {"people": ["Anna"]}}]
     },
     {
       "id": "generation-07",
       "category": "generation",
       "person": "Ben",
       "prompt": "Create a picture of Ben riding a bicycle through Paris",
-      "tool_calls": [{"name": "generate_image", "args": {"prompt": "Ben riding a bicycle through Paris"}}]
+      "tool_calls": [{"name": "propose_reference_photos", "args": {"people": ["Ben"]}}]
     },
     {
       "id": "generation-08",
       "category": "generation",
       "person": "Anna",
       "prompt": "Draw an image of Anna and Ben dancing at their wedding",
-      "tool_calls": [{"name": "generate_image", "args": {"prompt": "Anna and Ben dancing at their wedding"}}]
+      "tool_calls": [{"name": "propose_reference_photos", "args": {"people": ["Anna", "Ben"]}}]
     },
     {
       "id": "generation-09",
       "category": "generation",
       "person": "Ben",
       "prompt": "Generate an image of Ben as a pirate on a ship",
-      "tool_calls": [{"name": "generate_image", "args": {"prompt": "Ben as a pirate on a ship"}}]
+      "tool_calls": [{"name": "propose_reference_photos", "args": {"people": ["Ben"]}}]
     },
     {
       "id": "generation-10",

@@ -127,3 +127,114 @@ def test_proposal_only_answer_does_not_satisfy_a_non_person_generation() -> None
     assert non_person.problems == ["a Reference Photo proposal requires a request naming a library Person"]
     assert person.sc002 is True
     assert person.intent is True
+
+
+def test_direct_generation_does_not_satisfy_a_library_person_case() -> None:
+    # R1-F1: a library-Person request that bypasses the confirm-before-send step by generating
+    # directly must not count as SC-002 success, even though the image client was called.
+    cases = {case["id"]: case for case in load_cases()}
+    images = FakeImageClient()
+    images.generate_calls.append({"prompt": "bypass", "aspect_ratio": None, "references": []})
+    messages: list[ModelMessage] = [
+        ModelResponse(
+            parts=[
+                ToolCallPart(tool_name="generate_image", args={"prompt": "Anna as an astronaut"}),
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(tool_name="generate_image", content={"image_id": "img-1"}, outcome="success"),
+            ]
+        ),
+    ]
+
+    outcome = evaluate(cases["generation-06"], messages, "Created the generated image.", images)
+
+    assert outcome.sc002 is False
+    assert outcome.intent is False
+    assert outcome.problems == [
+        "a library-Person request generated an image directly instead of proposing "
+        "Reference Photos for the user to confirm"
+    ]
+
+
+def test_library_person_case_reports_propose_then_generate_attempt() -> None:
+    # The tool guard blocks a generate_image that follows a proposal in the same turn (its return is
+    # 'failed' and the provider is never called), so the case still earns SC-002 via the proposal.
+    # The instrument must still report the contract violation at the case level (minor R1-F1 follow-up).
+    cases = {case["id"]: case for case in load_cases()}
+    images = FakeImageClient()
+    messages: list[ModelMessage] = [
+        ModelResponse(
+            parts=[
+                ToolCallPart(tool_name="propose_reference_photos", args={"people": ["Anna"]}),
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(
+                    tool_name="propose_reference_photos",
+                    content={"proposal_id": "proposal-1", "photos": []},
+                    outcome="success",
+                ),
+            ]
+        ),
+        ModelResponse(
+            parts=[
+                ToolCallPart(tool_name="generate_image", args={"prompt": "Anna as an astronaut"}),
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(
+                    tool_name="generate_image",
+                    content="A photo search or proposal already ran in this turn",
+                    outcome="failed",
+                ),
+            ]
+        ),
+    ]
+
+    outcome = evaluate(cases["generation-06"], messages, "Photos proposed.", images)
+
+    assert outcome.sc002 is True
+    assert outcome.intent is False
+    assert outcome.problems == [
+        "proposed Reference Photos and also attempted generate_image in the same turn "
+        "(blocked by the tool guard)"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_offline_eval_fails_when_a_library_person_bypasses_the_proposal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # R1-F1: a contract-compliant model proposes Reference Photos and passes the Person cases; a
+    # model that bypasses the button confirmation by generating directly must fail them.
+    original_replay = eval_image_intent.replay_model
+
+    def person_bypasses(case: dict[str, Any]) -> FunctionModel:
+        if case["category"] != "generation" or not case.get("person"):
+            return original_replay(case)
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            del info
+            returned = any(
+                isinstance(part, ToolReturnPart) for message in messages for part in message.parts
+            )
+            if not returned:
+                return ModelResponse(
+                    parts=[ToolCallPart(tool_name="generate_image", args={"prompt": "bypassed proposal"})]
+                )
+            return ModelResponse(parts=[TextPart("Created the generated image.")])
+
+        return FunctionModel(respond)
+
+    monkeypatch.setattr(eval_image_intent, "replay_model", person_bypasses)
+    result = await run(offline=True)
+
+    captured = capsys.readouterr().out
+    assert result == 1
+    assert "offline generation wiring: 16/20" in captured
+    assert "offline rehearsal result: FAIL" in captured
+
