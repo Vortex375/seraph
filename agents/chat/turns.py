@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from chat.agent_factory import AgentFactory, ChatAgent, ImageGenerationStarted, dump_history, load_history
 from chat.links import LinkCollector
-from chat.session_service import PLACEHOLDER_TITLES, image_metadata
+from chat.session_service import PLACEHOLDER_TITLES, image_metadata, proposal_metadata
 from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,7 @@ class TurnEvent:
     citations: list[dict[str, Any]] = field(default_factory=list)
     activity: str | None = None
     images: list[dict[str, Any]] = field(default_factory=list)
+    proposal: dict[str, Any] | None = None
 
     def sse(self) -> str:
         payload: dict[str, object] = {"id": self.id, "role": "assistant", "type": self.type}
@@ -43,6 +44,7 @@ class TurnEvent:
             payload["activity"] = self.activity
         if self.type != "status":
             payload["images"] = self.images
+            payload["proposal"] = self.proposal
         return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
@@ -67,6 +69,7 @@ async def run_turn(
     finished = False
     agent: ChatAgent | None = None
     images: list[dict[str, Any]] = []
+    proposal: dict[str, Any] | None = None
     try:
         turn = ChatTurnState(session_id=session_id, user_id=user_id, assistant_message_id=turn_id, content="")
         db.add(turn)
@@ -76,6 +79,7 @@ async def run_turn(
         agent = factory.create(user_id, history, session_id)
         async for item in agent.stream(message, run_id=turn_id):
             images = _current_images(agent, images)
+            proposal = _current_proposal(agent, proposal)
             if isinstance(item, ImageGenerationStarted):
                 yield TurnEvent(
                     "status",
@@ -88,16 +92,19 @@ async def run_turn(
             turn.content = content
             _persist_new_links(db, session_id, turn_id, citations, agent.deps.links)
             await db.commit()
-            yield TurnEvent("delta", turn_id, item, list(citations), images=list(images))
+            yield TurnEvent(
+                "delta", turn_id, item, list(citations), images=list(images), proposal=proposal
+            )
 
         images = _current_images(agent, images)
+        proposal = _current_proposal(agent, proposal)
         _persist_new_links(db, session_id, turn_id, citations, agent.deps.links)
         turn.status = "finished"
         chat_session.agent_state = dump_history(agent.history)
         _touch(chat_session)
         await db.commit()
         finished = True
-        yield TurnEvent("done", turn_id, citations=list(citations), images=list(images))
+        yield TurnEvent("done", turn_id, citations=list(citations), images=list(images), proposal=proposal)
     except asyncio.CancelledError:
         await _record_failure(db, session_id, user_id, turn_id, content, error="turn cancelled")
         raise
@@ -105,11 +112,19 @@ async def run_turn(
         error = MISSING_CREDENTIALS_MESSAGE if isinstance(exc, ModelAuthenticationError) else str(exc)
         if agent is not None:
             images = _current_images(agent, images)
+            proposal = _current_proposal(agent, proposal)
         await _record_failure(db, session_id, user_id, turn_id, content, error=error, cause=str(exc))
-        yield TurnEvent("error", turn_id, error, list(citations), images=list(images))
+        yield TurnEvent("error", turn_id, error, list(citations), images=list(images), proposal=proposal)
 
     if finished and not history:
         await _title_new_session(db, factory, chat_session, message)
+
+
+def _current_proposal(agent: ChatAgent, current: dict[str, Any] | None) -> dict[str, Any] | None:
+    proposal = agent.deps.proposal
+    if proposal is None or current is not None:
+        return current
+    return proposal_metadata(proposal)
 
 
 def _current_images(agent: ChatAgent, current: list[dict[str, Any]]) -> list[dict[str, Any]]:
