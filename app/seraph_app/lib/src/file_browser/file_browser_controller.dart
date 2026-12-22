@@ -13,6 +13,12 @@ import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webdav_client/webdav_client.dart';
 
+/// Name order as shown to the user: case does not matter.
+int compareNames(String a, String b) {
+  final folded = a.toLowerCase().compareTo(b.toLowerCase());
+  return folded != 0 ? folded : a.compareTo(b);
+}
+
 class FileBrowserController extends GetxController {
   final Rx<List<File>> _files = Rx([]);
   final Rx<RxStatus> _status = RxStatus.empty().obs;
@@ -113,7 +119,7 @@ class FileBrowserController extends GetxController {
         } else if (bIsDir && !aIsDir) {
           return 1;
         } else {
-          return aName.compareTo(bName);
+          return compareNames(aName, bName);
         }
       });
       _files.value = files;
@@ -181,7 +187,7 @@ class FileBrowserController extends GetxController {
         try {
           final children = await fileService.readDir(path);
           final audio = children.where(fileService.isAudioFile).toList()
-            ..sort((a, b) => (a.name ?? '').compareTo(b.name ?? ''));
+            ..sort((a, b) => compareNames(a.name ?? '', b.name ?? ''));
           paths.addAll(audio
               .map((f) => f.path)
               .whereType<String>()

@@ -113,7 +113,7 @@ void main() {
         client
             .callParamsOf('getAlbumList2')
             .singleWhere((p) => p?['type'] == 'alphabeticalByName'),
-        {'type': 'alphabeticalByName', 'size': 50, 'offset': 0},
+        {'type': 'alphabeticalByName', 'size': 500, 'offset': 0},
       );
 
       await tester.tap(find.text('Years'));
@@ -712,7 +712,7 @@ void main() {
         case 'getAlbumList2':
           final offset = params?['offset'] as int? ?? 0;
           final size = params?['size'] as int;
-          final all = params?['type'] == 'byGenre' ? 1 : 60;
+          const all = 60;
           return _ok({
             'albumList2': {
               'album': [
@@ -734,16 +734,18 @@ void main() {
       }
     }
 
-    testWidgets('Albums load incrementally while scrolling', (tester) async {
+    testWidgets('A genre\'s albums load incrementally while scrolling', (tester) async {
       final client = _FakeSubsonicClient(respond);
       await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Albums'));
+      await tester.tap(find.text('Genres'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rock'));
       await tester.pumpAndSettle();
 
       int pages() => client
           .callParamsOf('getAlbumList2')
-          .where((p) => p?['type'] == 'alphabeticalByName')
+          .where((p) => p?['type'] == 'byGenre')
           .length;
       expect(pages(), 1);
       await tester.drag(find.byType(ListView).last, const Offset(0, -3000));
@@ -751,11 +753,41 @@ void main() {
 
       final calls = client
           .callParamsOf('getAlbumList2')
-          .where((p) => p?['type'] == 'alphabeticalByName')
+          .where((p) => p?['type'] == 'byGenre')
           .toList();
       expect(calls, hasLength(2));
       expect(calls.last?['offset'], 50);
       expect(calls.last?['size'], 50);
+    });
+
+    testWidgets('Albums are read to the end without scrolling', (tester) async {
+      final client = _FakeSubsonicClient((method, params) {
+        if (method == 'getAlbumList2' &&
+            params?['type'] == 'alphabeticalByName') {
+          final offset = params?['offset'] as int;
+          return _ok({
+            'albumList2': {
+              'album': [
+                for (var i = offset; i < 501 && i < offset + 500; i++)
+                  {'id': 'al-$i', 'name': 'Album $i'},
+              ],
+            },
+          });
+        }
+        return respond(method, params);
+      });
+      await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Albums'));
+      await tester.pumpAndSettle();
+
+      expect(
+        client
+            .callParamsOf('getAlbumList2')
+            .where((p) => p?['type'] == 'alphabeticalByName')
+            .map((p) => p?['offset']),
+        [0, 500],
+      );
     });
 
     testWidgets('Years sends explicit bounds and groups albums by year', (
@@ -796,7 +828,7 @@ void main() {
       var failing = false;
       final client = _FakeSubsonicClient((method, params) {
         if (method == 'getAlbumList2' &&
-            params?['type'] == 'alphabeticalByName') {
+            params?['type'] == 'byGenre') {
           if (failing && params?['offset'] == 50) {
             throw const SubsonicException(70, 'boom');
           }
@@ -805,7 +837,9 @@ void main() {
       });
       await tester.pumpWidget(MaterialApp(home: MusicView(client: client)));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Albums'));
+      await tester.tap(find.text('Genres'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rock'));
       await tester.pumpAndSettle();
 
       failing = true;

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:path/path.dart' as p;
 import 'package:seraph_app/src/search/search_controller.dart';
+import 'package:seraph_app/src/widgets/fast_scroll.dart';
 
 class SearchView extends StatelessWidget {
   
@@ -43,7 +44,9 @@ class SearchView extends StatelessWidget {
                 ],
               ),
             )
-          : ListView.builder(
+          : FastScroll(
+            builder: (context, scroll) => ListView.builder(
+              controller: scroll,
               itemCount: controller.fileResults.length,
               itemBuilder: (BuildContext context, int index) {
                 final item = controller.fileResults[index];
@@ -77,6 +80,7 @@ class SearchView extends StatelessWidget {
                 );
               },
             ),
+          ),
     ));
   }
 

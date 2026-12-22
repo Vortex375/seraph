@@ -655,3 +655,28 @@ func TestBrowseNestedFolderDoesNotListTrackTwice(t *testing.T) {
 	}
 	require.Len(t, songs, len(tracks), "each visible track appears once despite the nested-folder overlap")
 }
+
+// Folder browsing lists tracks by file name, ignoring case, regardless of the
+// order they were indexed in.
+func TestBrowseDirectoryTracksSortedByFileName(t *testing.T) {
+	requireIntegration(t)
+
+	const userId = "browse-sort-user"
+
+	folders := []browseFolder{{userId: userId, spaceProviderId: "sp-br-sort", path: "/Albums"}}
+	nc, db := browseStartProvider(t, map[string][]string{userId: {"sp-br-sort"}}, folders)
+
+	for _, name := range []string{"c.mp3", "B.mp3", "a.mp3"} {
+		browseSeedTrack(t, db, folders[0], browseTrackSeed{
+			relPath: "/" + name, title: name, artist: "Sort Artist", album: "Sort Album",
+		})
+	}
+
+	out := browseCall(t, nc, userId, "getMusicDirectory", browseParams("id", folders[0].dirID(t, "")))
+	require.NotNil(t, out.Directory)
+	var titles []string
+	for _, child := range out.Directory.Children {
+		titles = append(titles, child.Title)
+	}
+	require.Equal(t, []string{"a.mp3", "B.mp3", "c.mp3"}, titles)
+}

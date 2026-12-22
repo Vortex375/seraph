@@ -7,6 +7,7 @@ import 'package:seraph_app/src/gallery/gallery_models.dart';
 import 'package:seraph_app/src/gallery/gallery_search_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_tile.dart';
 import 'package:seraph_app/src/gallery/gallery_view.dart';
+import 'package:seraph_app/src/widgets/fast_scroll.dart';
 
 /// The square region (in pixels) of an [imageWidth] x [imageHeight] photo to
 /// draw as a face avatar: centred on [box] (normalised 0..1), [margin] of the
@@ -53,16 +54,20 @@ class _GalleryPeopleViewState extends State<GalleryPeopleView> {
       body: Obx(() {
         final people = search.people.toList();
         if (people.isEmpty) return const Center(child: Text('No people yet'));
-        return GridView.builder(
-          padding: const EdgeInsets.all(12),
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 160,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
-            childAspectRatio: 0.78,
+        return FastScroll(
+          label: FastScroll.letter([for (final p in people) p.name]),
+          builder: (context, scroll) => GridView.builder(
+            controller: scroll,
+            padding: const EdgeInsets.all(12),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 160,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 0.78,
+            ),
+            itemCount: people.length,
+            itemBuilder: (context, i) => _tile(context, people[i]),
           ),
-          itemCount: people.length,
-          itemBuilder: (context, i) => _tile(context, people[i]),
         );
       }),
     );

@@ -17,6 +17,7 @@ import 'package:seraph_app/src/music/music_models.dart';
 import 'package:seraph_app/src/music/music_playback.dart';
 import 'package:seraph_app/src/music/music_playlists_view.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
+import 'package:seraph_app/src/widgets/fast_scroll.dart';
 
 /// Route name of the Music page.
 const kMusicViewRouteName = '/music';
@@ -498,24 +499,27 @@ class _StarredTab extends StatelessWidget {
           data.starred.songs.isEmpty &&
           data.recent.isEmpty,
       builder: (context, data) {
-        return ListView(
-          children: [
-            if (data.starred.albums.isNotEmpty) ...[
-              const _SearchSection('Starred albums'),
-              for (final album in data.starred.albums)
-                _albumTile(context, actions, album),
+        return FastScroll(
+          builder: (context, scroll) => ListView(
+            controller: scroll,
+            children: [
+              if (data.starred.albums.isNotEmpty) ...[
+                const _SearchSection('Starred albums'),
+                for (final album in data.starred.albums)
+                  _albumTile(context, actions, album),
+              ],
+              if (data.starred.songs.isNotEmpty) ...[
+                const _SearchSection('Starred tracks'),
+                for (final track in data.starred.songs)
+                  _trackTile(context, actions, track),
+              ],
+              if (data.recent.isNotEmpty) ...[
+                const _SearchSection('Recently played'),
+                for (final album in data.recent)
+                  _albumTile(context, actions, album),
+              ],
             ],
-            if (data.starred.songs.isNotEmpty) ...[
-              const _SearchSection('Starred tracks'),
-              for (final track in data.starred.songs)
-                _trackTile(context, actions, track),
-            ],
-            if (data.recent.isNotEmpty) ...[
-              const _SearchSection('Recently played'),
-              for (final album in data.recent)
-                _albumTile(context, actions, album),
-            ],
-          ],
+          ),
         );
       },
     );
@@ -540,28 +544,34 @@ class _ArtistsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _LazyTabView<List<Artist>>(
+    return _LazyTabView<List<(String, Artist)>>(
       load: () async {
         final result = await actions.client.call('getArtists');
         final artists = SubsonicEnvelope.fromJson(result).artists;
-        return artists?.indexes.expand((index) => index.artists).toList() ??
-            const <Artist>[];
+        return [
+          for (final index in artists?.indexes ?? const <MusicIndex>[])
+            for (final artist in index.artists) (index.name, artist),
+        ];
       },
-      builder: (context, artists) => ListView.builder(
-        itemCount: artists.length,
-        itemBuilder: (context, index) {
-          final artist = artists[index];
-          return ListTile(
-            leading: const Icon(Icons.person),
-            title: Text(artist.name),
-            subtitle: artist.albumCount > 0
-                ? Text('${artist.albumCount} albums')
-                : null,
-            onTap: artist.id == null
-                ? null
-                : () => _openArtist(context, actions, artist.id!),
-          );
-        },
+      builder: (context, artists) => FastScroll(
+        label: FastScroll.letter([for (final a in artists) a.$1]),
+        builder: (context, scroll) => ListView.builder(
+          controller: scroll,
+          itemCount: artists.length,
+          itemBuilder: (context, index) {
+            final artist = artists[index].$2;
+            return ListTile(
+              leading: const Icon(Icons.person),
+              title: Text(artist.name),
+              subtitle: artist.albumCount > 0
+                  ? Text('${artist.albumCount} albums')
+                  : null,
+              onTap: artist.id == null
+                  ? null
+                  : () => _openArtist(context, actions, artist.id!),
+            );
+          },
+        ),
       ),
     );
   }
@@ -588,6 +598,12 @@ class _PagedAlbumListState extends State<_PagedAlbumList>
     with AutomaticKeepAliveClientMixin {
   static const _pageSize = 50;
 
+  /// Name and year lists are read to the end right away, so the scroll handle
+  /// reaches every letter; 500 is the server's largest page.
+  late final bool _readAll =
+      widget.type == 'alphabeticalByName' || widget.type == 'byYear';
+  late final int _size = _readAll ? 500 : _pageSize;
+
   final List<Album> _albums = [];
   bool _loading = false;
   bool _exhausted = false;
@@ -613,7 +629,7 @@ class _PagedAlbumListState extends State<_PagedAlbumList>
         'getAlbumList2',
         params: {
           'type': widget.type,
-          'size': _pageSize,
+          'size': _size,
           'offset': _albums.length,
           ...widget.extra,
         },
@@ -622,9 +638,10 @@ class _PagedAlbumListState extends State<_PagedAlbumList>
       if (!mounted) return;
       setState(() {
         _albums.addAll(page);
-        _exhausted = page.length < _pageSize;
+        _exhausted = page.length < _size;
         _loading = false;
       });
+      if (_readAll) unawaited(_loadMore());
     } on Exception catch (e) {
       if (!mounted) return;
       setState(() {
@@ -654,34 +671,43 @@ class _PagedAlbumListState extends State<_PagedAlbumList>
         }
         return false;
       },
-      child: ListView.builder(
-        itemCount: _albums.length + (_loading || _error != null ? 1 : 0),
-        itemBuilder: (context, index) {
-          if (index == _albums.length) {
-            return _error != null
-                ? ListTile(
-                    title: Text(_error!),
-                    trailing: TextButton(
-                      onPressed: _loadMore,
-                      child: const Text('Retry'),
-                    ),
-                  )
-                : const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-          }
-          final album = _albums[index];
-          final showYear = widget.type == 'byYear' &&
-              album.year != null &&
-              (index == 0 || _albums[index - 1].year != album.year);
-          final tile = _albumTile(context, actions, album);
-          if (!showYear) return tile;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [_SearchSection('${album.year}'), tile],
-          );
+      child: FastScroll(
+        label: switch (widget.type) {
+          'alphabeticalByName' =>
+            FastScroll.letter([for (final a in _albums) a.name]),
+          'byYear' => (f) => FastScroll.at(_albums, f).year?.toString(),
+          _ => null,
         },
+        builder: (context, scroll) => ListView.builder(
+          controller: scroll,
+          itemCount: _albums.length + (_loading || _error != null ? 1 : 0),
+          itemBuilder: (context, index) {
+            if (index == _albums.length) {
+              return _error != null
+                  ? ListTile(
+                      title: Text(_error!),
+                      trailing: TextButton(
+                        onPressed: _loadMore,
+                        child: const Text('Retry'),
+                      ),
+                    )
+                  : const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Center(child: CircularProgressIndicator()),
+                    );
+            }
+            final album = _albums[index];
+            final showYear = widget.type == 'byYear' &&
+                album.year != null &&
+                (index == 0 || _albums[index - 1].year != album.year);
+            final tile = _albumTile(context, actions, album);
+            if (!showYear) return tile;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [_SearchSection('${album.year}'), tile],
+            );
+          },
+        ),
       ),
     );
   }
@@ -700,31 +726,35 @@ class _GenresTab extends StatelessWidget {
         final result = await actions.client.call('getGenres');
         return SubsonicEnvelope.fromJson(result).genres;
       },
-      builder: (context, genres) => ListView.builder(
-        itemCount: genres.length,
-        itemBuilder: (context, index) {
-          final genre = genres[index];
-          return ListTile(
-            leading: const Icon(Icons.category),
-            title: Text(genre.name),
-            subtitle: Text('${genre.songCount} songs'),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => Scaffold(
-                    bottomNavigationBar: const MediaBottomBar(),
-                    appBar: AppBar(title: Text(genre.name)),
-                    body: _PagedAlbumList(
-                      actions: actions,
-                      type: 'byGenre',
-                      extra: {'genre': genre.name},
+      builder: (context, genres) => FastScroll(
+        label: FastScroll.letter([for (final g in genres) g.name]),
+        builder: (context, scroll) => ListView.builder(
+          controller: scroll,
+          itemCount: genres.length,
+          itemBuilder: (context, index) {
+            final genre = genres[index];
+            return ListTile(
+              leading: const Icon(Icons.category),
+              title: Text(genre.name),
+              subtitle: Text('${genre.songCount} songs'),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      bottomNavigationBar: const MediaBottomBar(),
+                      appBar: AppBar(title: Text(genre.name)),
+                      body: _PagedAlbumList(
+                        actions: actions,
+                        type: 'byGenre',
+                        extra: {'genre': genre.name},
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
-          );
-        },
+                );
+              },
+            );
+          },
+        ),
       ),
     );
   }
@@ -745,37 +775,40 @@ class _FoldersTab extends StatelessWidget {
         final result = await actions.client.call('getMusicFolders');
         return _MusicViewState._parseFolders(result);
       },
-      builder: (context, folders) => ListView.builder(
-        itemCount: folders.length,
-        itemBuilder: (context, index) {
-          final folder = folders[index];
-          return ListTile(
-            leading: const Icon(Icons.folder),
-            title: Text(
-              folder.name.isNotEmpty ? folder.name : 'Folder ${folder.id}',
-            ),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => FolderDetailView(
-                    directoryId: folder.id,
-                    client: actions.client,
-                    onPlayAll: actions.playAll,
-                    onPlay: actions.play,
-                    onPlayNext: actions.playNext,
+      builder: (context, folders) => FastScroll(
+        builder: (context, scroll) => ListView.builder(
+          controller: scroll,
+          itemCount: folders.length,
+          itemBuilder: (context, index) {
+            final folder = folders[index];
+            return ListTile(
+              leading: const Icon(Icons.folder),
+              title: Text(
+                folder.name.isNotEmpty ? folder.name : 'Folder ${folder.id}',
+              ),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => FolderDetailView(
+                      directoryId: folder.id,
+                      client: actions.client,
+                      onPlayAll: actions.playAll,
+                      onPlay: actions.play,
+                      onPlayNext: actions.playNext,
+                    ),
                   ),
-                ),
-              );
-            },
-            trailing: IconButton(
-              tooltip: 'Manage Music Folders',
-              icon: const Icon(Icons.settings),
-              onPressed: () {
-                Navigator.of(context).pushNamed(musicFoldersRoute);
+                );
               },
-            ),
-          );
-        },
+              trailing: IconButton(
+                tooltip: 'Manage Music Folders',
+                icon: const Icon(Icons.settings),
+                onPressed: () {
+                  Navigator.of(context).pushNamed(musicFoldersRoute);
+                },
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -846,39 +879,42 @@ class _SearchResultsState extends State<_SearchResults> {
         }
         final results = snapshot.data!;
         final actions = widget.actions;
-        return ListView(
-          children: [
-            if (results.artists.isNotEmpty) ...[
-              const _SearchSection('Artists'),
-              for (final artist in results.artists)
-                ListTile(
-                  leading: const Icon(Icons.person),
-                  title: Text(artist.name),
-                  onTap: artist.id == null
-                      ? null
-                      : () => _openArtist(context, actions, artist.id!),
-                ),
+        return FastScroll(
+          builder: (context, scroll) => ListView(
+            controller: scroll,
+            children: [
+              if (results.artists.isNotEmpty) ...[
+                const _SearchSection('Artists'),
+                for (final artist in results.artists)
+                  ListTile(
+                    leading: const Icon(Icons.person),
+                    title: Text(artist.name),
+                    onTap: artist.id == null
+                        ? null
+                        : () => _openArtist(context, actions, artist.id!),
+                  ),
+              ],
+              if (results.albums.isNotEmpty) ...[
+                const _SearchSection('Albums'),
+                for (final album in results.albums)
+                  _albumTile(context, actions, album),
+              ],
+              if (results.songs.isNotEmpty) ...[
+                const _SearchSection('Songs'),
+                for (final song in results.songs)
+                  _trackTile(
+                    context,
+                    actions,
+                    song,
+                    onTap: () => widget.onPlaySong(song),
+                  ),
+              ],
+              if (results.artists.isEmpty &&
+                  results.albums.isEmpty &&
+                  results.songs.isEmpty)
+                const Center(child: Text('No results.')),
             ],
-            if (results.albums.isNotEmpty) ...[
-              const _SearchSection('Albums'),
-              for (final album in results.albums)
-                _albumTile(context, actions, album),
-            ],
-            if (results.songs.isNotEmpty) ...[
-              const _SearchSection('Songs'),
-              for (final song in results.songs)
-                _trackTile(
-                  context,
-                  actions,
-                  song,
-                  onTap: () => widget.onPlaySong(song),
-                ),
-            ],
-            if (results.artists.isEmpty &&
-                results.albums.isEmpty &&
-                results.songs.isEmpty)
-              const Center(child: Text('No results.')),
-          ],
+          ),
         );
       },
     );

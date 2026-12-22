@@ -24,6 +24,7 @@ import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 import 'package:seraph_app/src/music/music_detail_views.dart';
 import 'package:seraph_app/src/music/music_models.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
+import 'package:seraph_app/src/widgets/fast_scroll.dart';
 
 /// The user's playlists, fetched with `getPlaylists`.
 ///
@@ -168,10 +169,13 @@ class _MusicPlaylistsViewState extends State<MusicPlaylistsView> {
         ],
       );
     }
-    return ListView.builder(
-      itemCount: playlists.length + 1,
-      itemBuilder: (context, i) =>
-          i == 0 ? newPlaylistRow : _playlistTile(playlists[i - 1]),
+    return FastScroll(
+      builder: (context, scroll) => ListView.builder(
+        controller: scroll,
+        itemCount: playlists.length + 1,
+        itemBuilder: (context, i) =>
+            i == 0 ? newPlaylistRow : _playlistTile(playlists[i - 1]),
+      ),
     );
   }
 
@@ -419,11 +423,14 @@ class _MusicPlaylistDetailViewState extends State<MusicPlaylistDetailView> {
     if (entries.isEmpty) {
       return const Center(child: Text('No tracks'));
     }
-    return ReorderableListView.builder(
-      buildDefaultDragHandles: false,
-      itemCount: entries.length,
-      onReorderItem: _reorder,
-      itemBuilder: (context, i) => _entryTile(entries, i),
+    return FastScroll(
+      builder: (context, scroll) => ReorderableListView.builder(
+        scrollController: scroll,
+        buildDefaultDragHandles: false,
+        itemCount: entries.length,
+        onReorderItem: _reorder,
+        itemBuilder: (context, i) => _entryTile(entries, i),
+      ),
     );
   }
 

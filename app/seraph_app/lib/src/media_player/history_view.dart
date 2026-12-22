@@ -9,6 +9,7 @@ import 'package:seraph_app/src/media_player/history_model.dart';
 import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 import 'package:seraph_app/src/music/music_playlists_view.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
+import 'package:seraph_app/src/widgets/fast_scroll.dart';
 
 /// The current playlist and the archive of recent ones. Rows expand to their
 /// tracks (file names): tapping a track plays that playlist from the track's
@@ -80,12 +81,16 @@ class _HistoryViewState extends State<HistoryView> {
           if (state.current == null && state.archive.isEmpty) {
             return const Center(child: Text('No recent playlists'));
           }
-          return ListView(
-            children: [
-              if (state.current != null) _row(state, state.current!, null, now),
-              for (var i = 0; i < state.archive.length; i++)
-                _row(state, state.archive[i], i, now),
-            ],
+          return FastScroll(
+            builder: (context, scroll) => ListView(
+              controller: scroll,
+              children: [
+                if (state.current != null)
+                  _row(state, state.current!, null, now),
+                for (var i = 0; i < state.archive.length; i++)
+                  _row(state, state.archive[i], i, now),
+              ],
+            ),
           );
         },
       ),

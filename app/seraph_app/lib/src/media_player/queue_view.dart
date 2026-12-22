@@ -4,6 +4,7 @@ import 'package:seraph_app/src/media_player/album_art.dart';
 import 'package:seraph_app/src/media_player/audio_player_controller.dart';
 import 'package:seraph_app/src/music/music_playlists_view.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
+import 'package:seraph_app/src/widgets/fast_scroll.dart';
 
 /// The playing queue: tap a row to jump, drag the handle to reorder, swipe a
 /// row away to remove it. Rows show the file name until ticket 04 adds tags.
@@ -81,72 +82,75 @@ class _QueueViewState extends State<QueueView> {
           Expanded(
             child: items.isEmpty
                 ? const Center(child: Text('The queue is empty'))
-                : ReorderableListView.builder(
-                    scrollController: _scrollController,
-                    buildDefaultDragHandles: false,
-                    itemExtent: _rowExtent,
-                    itemCount: items.length,
-                    onReorderItem: (oldIndex, newIndex) {
-                      controller.move(oldIndex, newIndex);
-                    },
-                    itemBuilder: (context, index) {
-                      final item = items[index];
-                      controller.ensureTags(item);
-                      final playing = index == current;
-                      var occurrence = 0;
-                      for (var i = 0; i < index; i++) {
-                        if (items[i].id == item.id) {
-                          occurrence++;
-                        }
-                      }
-                      return Dismissible(
-                        key: ValueKey('queue-${item.id}-$occurrence'),
-                        direction: DismissDirection.endToStart,
-                        background: Container(
-                          color: Theme.of(context).colorScheme.errorContainer,
-                          alignment: Alignment.centerRight,
-                          padding: const EdgeInsets.only(right: 24),
-                          child: const Icon(Icons.delete),
-                        ),
-                        onDismissed: (_) async {
-                          await controller.removeAt(index);
-                          if (mounted && controller.queueItems.isEmpty) {
-                            Navigator.of(this.context).pop();
+                : FastScroll(
+                    controller: _scrollController,
+                    builder: (context, scroll) => ReorderableListView.builder(
+                      scrollController: scroll,
+                      buildDefaultDragHandles: false,
+                      itemExtent: _rowExtent,
+                      itemCount: items.length,
+                      onReorderItem: (oldIndex, newIndex) {
+                        controller.move(oldIndex, newIndex);
+                      },
+                      itemBuilder: (context, index) {
+                        final item = items[index];
+                        controller.ensureTags(item);
+                        final playing = index == current;
+                        var occurrence = 0;
+                        for (var i = 0; i < index; i++) {
+                          if (items[i].id == item.id) {
+                            occurrence++;
                           }
-                        },
-                        child: ListTile(
-                          selected: playing,
-                          selectedTileColor: Theme.of(context)
-                              .colorScheme
-                              .surfaceContainerHighest,
-                          leading: playing
-                              ? const SizedBox(
-                                  width: 40,
-                                  height: 40,
-                                  child: Icon(Icons.volume_up),
-                                )
-                              : AlbumArt(item: item, size: 40),
-                          title: Text(
-                            item.title,
-                            overflow: TextOverflow.ellipsis,
+                        }
+                        return Dismissible(
+                          key: ValueKey('queue-${item.id}-$occurrence'),
+                          direction: DismissDirection.endToStart,
+                          background: Container(
+                            color: Theme.of(context).colorScheme.errorContainer,
+                            alignment: Alignment.centerRight,
+                            padding: const EdgeInsets.only(right: 24),
+                            child: const Icon(Icons.delete),
                           ),
-                          subtitle: item.artist == null
-                              ? null
-                              : Text(
-                                  item.artist!,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                          onTap: () => controller.skipTo(index),
-                          trailing: ReorderableDragStartListener(
-                            index: index,
-                            child: const Padding(
-                              padding: EdgeInsets.all(8),
-                              child: Icon(Icons.drag_handle),
+                          onDismissed: (_) async {
+                            await controller.removeAt(index);
+                            if (mounted && controller.queueItems.isEmpty) {
+                              Navigator.of(this.context).pop();
+                            }
+                          },
+                          child: ListTile(
+                            selected: playing,
+                            selectedTileColor: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHighest,
+                            leading: playing
+                                ? const SizedBox(
+                                    width: 40,
+                                    height: 40,
+                                    child: Icon(Icons.volume_up),
+                                  )
+                                : AlbumArt(item: item, size: 40),
+                            title: Text(
+                              item.title,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: item.artist == null
+                                ? null
+                                : Text(
+                                    item.artist!,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                            onTap: () => controller.skipTo(index),
+                            trailing: ReorderableDragStartListener(
+                              index: index,
+                              child: const Padding(
+                                padding: EdgeInsets.all(8),
+                                child: Icon(Icons.drag_handle),
+                              ),
                             ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
           ),
         ],

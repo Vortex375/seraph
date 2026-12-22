@@ -9,6 +9,7 @@ import 'package:seraph_app/src/share/share_controller.dart';
 import 'package:seraph_app/src/share/share_link_dialog.dart';
 import 'package:seraph_app/src/share/share_service.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:seraph_app/src/widgets/fast_scroll.dart';
 
 /// The row's target label (data-model.md "Target label"): the item's name for
 /// one item, "N items" otherwise. The one-item name goes through
@@ -322,23 +323,26 @@ class _MySharesViewState extends State<MySharesView> {
         ),
       ));
     } else {
-      body = ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: shares.length,
-        itemBuilder: (context, index) {
-          final share = shares[index];
-          // Lazy per visible row (R9): only built rows are checked.
-          _checkRowIfPending(share);
-          return _MySharesRow(
-            share: share,
-            reachable: _reachable[share.shareId],
-            onTap: () => _showResultDialog(share),
-            onCopyLink: () => _copyLink(share),
-            onOpen: () => _open(share),
-            onEdit: () => _edit(share),
-            onRevoke: () => _revoke(share),
-          );
-        },
+      body = FastScroll(
+        builder: (context, scroll) => ListView.builder(
+          controller: scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          itemCount: shares.length,
+          itemBuilder: (context, index) {
+            final share = shares[index];
+            // Lazy per visible row (R9): only built rows are checked.
+            _checkRowIfPending(share);
+            return _MySharesRow(
+              share: share,
+              reachable: _reachable[share.shareId],
+              onTap: () => _showResultDialog(share),
+              onCopyLink: () => _copyLink(share),
+              onOpen: () => _open(share),
+              onEdit: () => _edit(share),
+              onRevoke: () => _revoke(share),
+            );
+          },
+        ),
       );
     }
 

@@ -255,7 +255,7 @@ void main() {
     await tester.pumpWidget(wrap());
     await tester.pumpAndSettle();
 
-    final handle = find.byKey(const Key('gallery-scrubber-handle'));
+    final handle = find.byKey(const Key('fast-scroll-handle'));
     expect(handle, findsOneWidget);
 
     final before = tester.getTopLeft(handle).dy;
@@ -607,14 +607,14 @@ void main() {
 
   testWidgets('the same view renders at a desktop or web window size',
       (tester) async {
-    await setUpGallery(itemCount: 40);
+    await setUpGallery(itemCount: 400);
     await useWindow(tester, const Size(1400, 900));
     await tester.pumpWidget(wrap());
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
     expect(find.byType(GalleryTile), findsWidgets);
-    expect(find.byKey(const Key('gallery-scrubber-handle')), findsOneWidget);
+    expect(find.byKey(const Key('fast-scroll-handle')), findsOneWidget);
     expect(find.byType(FloatingActionButton), findsNothing);
 
     // A wider window means more columns, not bigger tiles.
@@ -1339,7 +1339,6 @@ void main() {
     putSearch();
     await tester.pumpWidget(wrap());
     await tester.pumpAndSettle();
-    const handle = Key('gallery-scrubber-handle');
     expect(find.widgetWithText(ActionChip, 'Newest first'), findsNothing);
 
     await searchFor(tester, 'sunrise');
@@ -1350,7 +1349,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(ActionChip, 'Best match'), findsOneWidget);
     expect(controller.filter.value.ranked, true);
-    expect(find.byKey(handle), findsNothing);
 
     await tester.tap(find.widgetWithText(ActionChip, 'Best match'));
     await tester.pumpAndSettle();
@@ -1365,7 +1363,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ActionChip), findsNothing);
     expect(controller.filter.value.ranked, false);
-    expect(find.byKey(handle), findsOneWidget);
   });
 
   testWidgets('Tag... is not offered without AI', (tester) async {

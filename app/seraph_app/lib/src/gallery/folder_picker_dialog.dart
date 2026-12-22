@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_service.dart';
 import 'package:webdav_client/webdav_client.dart';
+import 'package:seraph_app/src/widgets/fast_scroll.dart';
 
 /// The folder the user picked, in Space terms.
 class PickedFolder {
@@ -47,7 +49,7 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
       // the file browser lists the root as the empty path, so match it exactly
       final files = await fileService.readDir(_path);
       final folders = files.where((f) => f.isDir ?? false).toList();
-      folders.sort((a, b) => (a.name ?? '').compareTo(b.name ?? ''));
+      folders.sort((a, b) => compareNames(a.name ?? '', b.name ?? ''));
       _folders = folders;
     } catch (e) {
       _error = 'Failed to load folders: $e';
@@ -160,17 +162,22 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
       return const Center(child: Text('No folders here'));
     }
 
-    return ListView.builder(
-      itemCount: _folders.length,
-      itemBuilder: (context, index) {
-        final folder = _folders[index];
-        final name = folder.name ?? '';
-        return ListTile(
-          leading: const Icon(Icons.folder),
-          title: Text(name),
-          onTap: () => _enter(name),
-        );
-      },
+    return FastScroll(
+      label: FastScroll.letter([for (final f in _folders) f.name ?? '']),
+      builder: (context, scroll) => ListView.builder(
+        controller: scroll,
+        key: PageStorageKey(_path),
+        itemCount: _folders.length,
+        itemBuilder: (context, index) {
+          final folder = _folders[index];
+          final name = folder.name ?? '';
+          return ListTile(
+            leading: const Icon(Icons.folder),
+            title: Text(name),
+            onTap: () => _enter(name),
+          );
+        },
+      ),
     );
   }
 }

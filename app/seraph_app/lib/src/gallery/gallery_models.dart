@@ -155,7 +155,9 @@ class GalleryPerson {
         .toList();
     people.sort((a, b) {
       if (a.name.isEmpty != b.name.isEmpty) return a.name.isEmpty ? 1 : -1;
-      if (a.name.isNotEmpty) return a.name.compareTo(b.name);
+      if (a.name.isNotEmpty) {
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      }
       return b.photoCount.compareTo(a.photoCount);
     });
     return people;

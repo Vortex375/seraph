@@ -26,6 +26,7 @@ import 'package:seraph_app/src/music/music_models.dart';
 import 'package:seraph_app/src/music/music_playlists_view.dart';
 import 'package:seraph_app/src/music/subsonic_client.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
+import 'package:seraph_app/src/widgets/fast_scroll.dart';
 
 /// Starts playback of [tracks] as a whole queue ("play all").
 ///
@@ -371,9 +372,12 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
     if (artist.albums.isEmpty) {
       return const Center(child: Text('No albums'));
     }
-    return ListView.builder(
-      itemCount: artist.albums.length,
-      itemBuilder: (context, i) => _albumTile(context, artist.albums[i]),
+    return FastScroll(
+      builder: (context, scroll) => ListView.builder(
+        controller: scroll,
+        itemCount: artist.albums.length,
+        itemBuilder: (context, i) => _albumTile(context, artist.albums[i]),
+      ),
     );
   }
 
@@ -722,20 +726,23 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
     // One scrolling list (contracts/music-ui.md § Album page): the header
     // is item 0 and scrolls away with the tracks while the app bar stays;
     // an empty album shows the header, then "No tracks" as item 1.
-    return ListView.builder(
+    return FastScroll(
       controller: _trackScroll,
-      itemCount: songs.isEmpty ? 2 : songs.length + 1,
-      itemBuilder: (context, i) {
-        if (i == 0) return _buildHeader(album, info);
-        if (songs.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(child: Text('No tracks')),
-          );
-        }
-        // Item i + 1 is song i: _trackTile keeps the song index.
-        return _trackTile(context, songs, i - 1);
-      },
+      builder: (context, scroll) => ListView.builder(
+        controller: scroll,
+        itemCount: songs.isEmpty ? 2 : songs.length + 1,
+        itemBuilder: (context, i) {
+          if (i == 0) return _buildHeader(album, info);
+          if (songs.isEmpty) {
+            return const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: Text('No tracks')),
+            );
+          }
+          // Item i + 1 is song i: _trackTile keeps the song index.
+          return _trackTile(context, songs, i - 1);
+        },
+      ),
     );
   }
 
@@ -864,8 +871,7 @@ class FolderDetailView extends StatefulWidget {
 class _FolderDetailViewState extends State<FolderDetailView> {
   late final SubsonicClient _client;
 
-  /// Stack of visited directories; the last entry is the one on screen.
-  final List<MusicDirectory> _history = [];
+  MusicDirectory? _current;
   String? _error;
   bool _loading = false;
 
@@ -875,8 +881,6 @@ class _FolderDetailViewState extends State<FolderDetailView> {
     _client = widget.client ?? Get.find<SubsonicClient>();
     _load(widget.directoryId);
   }
-
-  MusicDirectory? get _current => _history.isEmpty ? null : _history.last;
 
   /// The current folder's playable (non-`dir`) children, in server order.
   List<TrackChild> get _audioTracks {
@@ -898,7 +902,7 @@ class _FolderDetailViewState extends State<FolderDetailView> {
       final envelope = SubsonicEnvelope.fromJson(result);
       if (!mounted) return;
       setState(() {
-        _history.add(envelope.directory ?? MusicDirectory(id: id, name: id));
+        _current = envelope.directory ?? MusicDirectory(id: id, name: id);
         _loading = false;
       });
     } on Exception catch (e) {
@@ -910,9 +914,20 @@ class _FolderDetailViewState extends State<FolderDetailView> {
     }
   }
 
-  void _popLevel() {
-    if (_history.length <= 1) return;
-    setState(() => _history.removeLast());
+  /// Each level is its own route, so going back finds the parent listing
+  /// where it was left.
+  void _openFolder(String id) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => FolderDetailView(
+          directoryId: id,
+          client: widget.client,
+          onPlayAll: widget.onPlayAll,
+          onPlay: widget.onPlay,
+          onPlayNext: widget.onPlayNext,
+        ),
+      ),
+    );
   }
 
   @override
@@ -921,13 +936,6 @@ class _FolderDetailViewState extends State<FolderDetailView> {
     return Scaffold(
       bottomNavigationBar: const MediaBottomBar(),
       appBar: AppBar(
-        leading: _history.length > 1
-            ? IconButton(
-                icon: const Icon(Icons.arrow_back),
-                tooltip: 'Back',
-                onPressed: _popLevel,
-              )
-            : null,
         title: Text(
           current != null && current.name.isNotEmpty ? current.name : 'Folder',
         ),
@@ -962,15 +970,23 @@ class _FolderDetailViewState extends State<FolderDetailView> {
     }
     // Audio position only counts non-dir children, matching _audioTracks.
     var audioIndex = 0;
-    return ListView.builder(
-      itemCount: current.children.length,
-      itemBuilder: (context, i) {
-        final child = current.children[i];
-        if (child.isDir) {
-          return _dirTile(context, child);
-        }
-        return _audioTile(context, child, audioIndex++);
-      },
+    return FastScroll(
+      label: FastScroll.letter([
+// folders and files are listed by file name, not by tag title
+        for (final c in current.children)
+          c.isDir || c.path.isEmpty ? c.title : c.path.split('/').last,
+      ]),
+      builder: (context, scroll) => ListView.builder(
+        controller: scroll,
+        itemCount: current.children.length,
+        itemBuilder: (context, i) {
+          final child = current.children[i];
+          if (child.isDir) {
+            return _dirTile(context, child);
+          }
+          return _audioTile(context, child, audioIndex++);
+        },
+      ),
     );
   }
 
@@ -979,7 +995,7 @@ class _FolderDetailViewState extends State<FolderDetailView> {
     return ListTile(
       leading: const Icon(Icons.folder),
       title: Text(child.title.isEmpty ? '(untitled folder)' : child.title),
-      onTap: id == null ? null : () => _load(id),
+      onTap: id == null ? null : () => _openFolder(id),
     );
   }
 

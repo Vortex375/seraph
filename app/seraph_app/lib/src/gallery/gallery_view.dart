@@ -16,6 +16,7 @@ import 'package:seraph_app/src/gallery/local/local_image_loader.dart';
 import 'package:seraph_app/src/gallery/local/local_source.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_mirror.dart';
 import 'package:seraph_app/src/share/share_sheet.dart';
+import 'package:seraph_app/src/widgets/fast_scroll.dart';
 
 /// Gallery Mode: the user's photos in Seraph, as a grid of thumbnails ordered
 /// by Capture Date, newest first, scrolling back through the whole
@@ -672,74 +673,66 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
       final decodeWidth =
           (tileExtent * MediaQuery.devicePixelRatioOf(context)).round();
 
-      return Stack(
-        children: [
-          Obx(() {
-            // Reading revision is what makes the grid rebuild when a page of
-            // the mirror has been read; the item count deliberately does not
-            // change when that happens.
-            controller.revision.value;
-            // Subscribes the grid to selection changes; the per-tile
-            // check is read lazily in itemBuilder, outside this Obx.
-            controller.selected.length;
-            final total = controller.totalCount.value;
-            return GridView.builder(
-              controller: _scroll,
-              padding: EdgeInsets.zero,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: cross,
-                mainAxisSpacing: _spacing,
-                crossAxisSpacing: _spacing,
-              ),
-              itemCount: total,
-              itemBuilder: (context, index) {
-                final item = controller.itemAt(index);
-                return GestureDetector(
-                  onTap: () => controller.isSelecting
-                      ? (item == null ? null : controller.toggleSelected(item))
-                      : _openPhoto(index),
-                  onLongPress: item == null
-                      ? null
-                      : () => controller.toggleSelected(item),
-                  child: GalleryTile(
-                    item: item,
-                    selected:
-                        item != null && controller.selected.contains(item.id),
-                    loader: loader,
-                    localLoader: localLoader,
-                    decodeWidth: decodeWidth,
-                  ),
-                );
-              },
-            );
-          }),
-          // A ranked (text search) grid is not in date order: no date to show.
-          Obx(() => controller.filter.value.ranked
-              ? const SizedBox.shrink()
-              : Positioned(
-                  top: 8,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: _DateHeading(
-                      controller: controller,
-                      index: _firstVisibleIndex,
+      return FastScroll(
+        controller: _scroll,
+        label: _monthAtFraction,
+        builder: (context, _) => Stack(
+          children: [
+            Obx(() {
+              // Reading revision is what makes the grid rebuild when a page of
+              // the mirror has been read; the item count deliberately does not
+              // change when that happens.
+              controller.revision.value;
+              // Subscribes the grid to selection changes; the per-tile
+              // check is read lazily in itemBuilder, outside this Obx.
+              controller.selected.length;
+              final total = controller.totalCount.value;
+              return GridView.builder(
+                controller: _scroll,
+                padding: EdgeInsets.zero,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: cross,
+                  mainAxisSpacing: _spacing,
+                  crossAxisSpacing: _spacing,
+                ),
+                itemCount: total,
+                itemBuilder: (context, index) {
+                  final item = controller.itemAt(index);
+                  return GestureDetector(
+                    onTap: () => controller.isSelecting
+                        ? (item == null ? null : controller.toggleSelected(item))
+                        : _openPhoto(index),
+                    onLongPress: item == null
+                        ? null
+                        : () => controller.toggleSelected(item),
+                    child: GalleryTile(
+                      item: item,
+                      selected:
+                          item != null && controller.selected.contains(item.id),
+                      loader: loader,
+                      localLoader: localLoader,
+                      decodeWidth: decodeWidth,
                     ),
-                  ),
-                )),
-          Obx(() => controller.filter.value.ranked
-              ? const SizedBox.shrink()
-              : Positioned(
-                  top: 0,
-                  bottom: 0,
-                  right: 0,
-                  child: GalleryDateScrubber(
-                    controller: controller,
-                    scrollController: _scroll,
-                    indexAtFraction: (fraction) => _indexAtFraction(fraction),
-                  ),
-                )),
-        ],
+                  );
+                },
+              );
+            }),
+            // A ranked (text search) grid is not in date order: no date to show.
+            Obx(() => controller.filter.value.ranked
+                ? const SizedBox.shrink()
+                : Positioned(
+                    top: 8,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: _DateHeading(
+                        controller: controller,
+                        index: _firstVisibleIndex,
+                      ),
+                    ),
+                  )),
+          ],
+        ),
       );
     });
   }
@@ -749,18 +742,19 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
     return columns < 2 ? 2 : columns;
   }
 
-  /// Which item a given fraction of the way down the whole grid lands on.
-  /// The scrubber needs this to answer "what date is under my thumb" without
-  /// waiting for the scroll to happen first.
-  int _indexAtFraction(double fraction) {
+  /// The month [fraction] of the way down the whole grid, answered from the
+  /// boundary map without waiting for that page to load. A ranked (text
+  /// search) grid is not in date order, so it has none.
+  String? _monthAtFraction(double fraction) {
     final total = controller.totalCount.value;
-    if (total <= 0) {
-      return 0;
+    if (total <= 0 || controller.filter.value.ranked) {
+      return null;
     }
     final rows = (total / _crossAxisCount).ceil();
     final row = (fraction.clamp(0.0, 1.0) * (rows - 1)).round();
     final index = row * _crossAxisCount;
-    return index >= total ? total - 1 : index;
+    final date = controller.knownDateAt(index >= total ? total - 1 : index);
+    return date == null ? null : galleryMonthLabel(date);
   }
 
   void _openPhoto(int index) {
@@ -803,168 +797,6 @@ class _DateHeading extends StatelessWidget {
         );
       }),
     );
-  }
-}
-
-/// Jump to a point in time.
-///
-/// Dragging the handle moves the grid directly rather than animating to it,
-/// and reports the month under the thumb as it goes, so reaching photos from
-/// three years ago is a gesture rather than three minutes of flicking.
-class GalleryDateScrubber extends StatefulWidget {
-  const GalleryDateScrubber({
-    super.key,
-    required this.controller,
-    required this.scrollController,
-    required this.indexAtFraction,
-  });
-
-  final GalleryGridController controller;
-  final ScrollController scrollController;
-  final int Function(double fraction) indexAtFraction;
-
-  @override
-  State<GalleryDateScrubber> createState() => _GalleryDateScrubberState();
-}
-
-class _GalleryDateScrubberState extends State<GalleryDateScrubber> {
-  static const double _trackWidth = 32;
-  static const double _handleHeight = 44;
-
-  bool _dragging = false;
-  double _fraction = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.scrollController.addListener(_onScroll);
-  }
-
-  @override
-  void dispose() {
-    widget.scrollController.removeListener(_onScroll);
-    super.dispose();
-  }
-
-  void _onScroll() {
-    if (_dragging || !widget.scrollController.hasClients) {
-      return;
-    }
-    final max = widget.scrollController.position.maxScrollExtent;
-    final fraction = max <= 0 ? 0.0 : widget.scrollController.offset / max;
-    setState(() => _fraction = fraction.clamp(0.0, 1.0));
-  }
-
-  void _jumpTo(double fraction, double trackHeight) {
-    final clamped = fraction.clamp(0.0, 1.0);
-    setState(() => _fraction = clamped);
-
-    if (widget.scrollController.hasClients) {
-      final max = widget.scrollController.position.maxScrollExtent;
-      widget.scrollController.jumpTo(clamped * max);
-    }
-    // The month under the thumb is answered synchronously from the boundary
-    // map the controller built on reload - no async lookup, no page load.
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return LayoutBuilder(builder: (context, constraints) {
-      final trackHeight = constraints.maxHeight;
-      final travel = (trackHeight - _handleHeight).clamp(0.0, double.infinity);
-      final top = _fraction * travel;
-
-      return SizedBox(
-        width: _trackWidth,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onVerticalDragStart: (details) {
-            setState(() => _dragging = true);
-            _jumpTo(
-              travel <= 0
-                  ? 0
-                  : (details.localPosition.dy - _handleHeight / 2) / travel,
-              trackHeight,
-            );
-          },
-          onVerticalDragUpdate: (details) {
-            _jumpTo(
-              travel <= 0
-                  ? 0
-                  : (details.localPosition.dy - _handleHeight / 2) / travel,
-              trackHeight,
-            );
-          },
-          onVerticalDragEnd: (_) => setState(() => _dragging = false),
-          onVerticalDragCancel: () => setState(() => _dragging = false),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned(
-                top: top,
-                right: 4,
-                child: Semantics(
-                  label: 'Jump to a point in time',
-                  child: Container(
-                    key: const Key('gallery-scrubber-handle'),
-                    width: 24,
-                    height: _handleHeight,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.secondaryContainer,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      Icons.drag_handle,
-                      size: 18,
-                      color: theme.colorScheme.onSecondaryContainer,
-                    ),
-                  ),
-                ),
-              ),
-              if (_dragging)
-                Positioned(
-                  top: top,
-                  right: 36,
-                  child: _ScrubberBubble(
-                    controller: widget.controller,
-                    index: widget.indexAtFraction(_fraction),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      );
-    });
-  }
-}
-
-class _ScrubberBubble extends StatelessWidget {
-  const _ScrubberBubble({required this.controller, required this.index});
-
-  final GalleryGridController controller;
-  final int index;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Obx(() {
-      controller.revision.value;
-      final date = controller.knownDateAt(index);
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.inverseSurface,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Text(
-          date == null ? '…' : galleryMonthLabel(date),
-          style: theme.textTheme.labelLarge
-              ?.copyWith(color: theme.colorScheme.onInverseSurface),
-        ),
-      );
-    });
   }
 }
 

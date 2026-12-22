@@ -19,9 +19,11 @@
 package music
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -457,6 +459,12 @@ func (m *MusicProvider) childDirectoryNames(ctx context.Context, providerId, phy
 	}
 }
 
+// compareFold orders strings ignoring case, falling back to byte order so the
+// result is stable for names differing only in case.
+func compareFold(a, b string) int {
+	return cmp.Or(strings.Compare(strings.ToLower(a), strings.ToLower(b)), strings.Compare(a, b))
+}
+
 // subsonicGetIndexes answers getIndexes: the top-level directories of the
 // caller's Music Folders (all of them, or the one musicFolderId names),
 // filed under letter indexes. Folder-mode clients browse from here down with
@@ -557,7 +565,7 @@ func (m *MusicProvider) subsonicGetMusicDirectory(ctx context.Context, userId, c
 
 	cur, err := m.db.Collection(tracksCollection).Find(ctx,
 		andFilter(filter, bson.M{"providerId": folder.providerId, "dir": physDir}),
-		options.Find().SetSort(bson.M{"_id": 1}))
+		options.Find())
 	if err != nil {
 		m.log.Error("while listing directory contents", "error", err, "userId", userId)
 		return nil, subsonicInternal()
@@ -567,6 +575,11 @@ func (m *MusicProvider) subsonicGetMusicDirectory(ctx context.Context, userId, c
 		m.log.Error("while decoding directory contents", "error", err, "userId", userId)
 		return nil, subsonicInternal()
 	}
+
+	// Listed by file name, ignoring case. All direct tracks share one dir, so
+	// ordering by path orders by file name.
+	slices.SortFunc(names, compareFold)
+	slices.SortFunc(direct, func(a, b Track) int { return compareFold(a.Path, b.Path) })
 
 	children := make([]*spec.TrackChild, 0, len(names)+len(direct))
 	for _, name := range names {
