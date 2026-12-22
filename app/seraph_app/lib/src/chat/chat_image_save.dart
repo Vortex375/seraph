@@ -95,6 +95,9 @@ Future<ChatImageSaveResult> saveChatImage({
 
     final storedSize = await backend.statSize(folder.spaceProviderId, path);
     if (storedSize != bytes.length) {
+      // This call created the path, so removing it cannot delete a pre-existing
+      // file. Do not leave an unverified or partial copy behind on failure.
+      await backend.remove(folder.spaceProviderId, path);
       throw GalleryUploadException(
         'The saved file could not be verified (expected ${bytes.length} bytes, '
         'found ${storedSize ?? 'no file'}). Please try again.',

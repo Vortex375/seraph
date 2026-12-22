@@ -26,6 +26,7 @@ class FakeSaveBackend implements GalleryCreateOnlyBackend {
   final List<String> putCalls = [];
   final List<String> createOnlyAttempts = [];
   final List<String> unconditionalPutCalls = [];
+  final List<String> removeCalls = [];
   GalleryUploadException? putError;
   int? verificationSize;
   bool gatePut = false;
@@ -83,7 +84,9 @@ class FakeSaveBackend implements GalleryCreateOnlyBackend {
 
   @override
   Future<void> remove(String spaceProviderId, String path) async {
-    files.remove(key(spaceProviderId, path));
+    final callKey = key(spaceProviderId, path);
+    removeCalls.add(callKey);
+    files.remove(callKey);
   }
 }
 
@@ -199,7 +202,7 @@ void main() {
       expect(backend.putCalls, hasLength(3));
     });
 
-    test('success requires statSize to equal the uploaded byte count',
+    test('size mismatch removes the unverified copy and reports no success',
         () async {
       final backend = FakeSaveBackend();
       backend.verificationSize = bytes.length - 1;
@@ -212,8 +215,11 @@ void main() {
           contains('could not be verified'),
         )),
       );
+      const path = '/Photos/generated-20261221-180411-12345678.png';
       expect(backend.putCalls, hasLength(1));
       expect(backend.statCalls, hasLength(1));
+      expect(backend.removeCalls, [FakeSaveBackend.key('space-a', path)]);
+      expect(backend.contentAt('space-a', path), isNull);
     });
 
     test('a read-only PUT shows its reason and leaves no partial file',
@@ -321,6 +327,47 @@ void main() {
       const name = 'generated-20261221-180411-12345678.png';
       expect(find.text('Saved to /space-a/Photos/$name'), findsOneWidget);
       expect(backend.contentAt('space-a', '/Photos/$name'), onePixelPng);
+    });
+
+    testWidgets('the saved copy opens after the chat source is removed',
+        (tester) async {
+      var chatSourceAvailable = true;
+      final chatImage = image('image/png');
+      Future<Uint8List> fetchImage(String sessionId, String imageId) async {
+        if (!chatSourceAvailable) throw StateError('Chat deleted');
+        return onePixelPng;
+      }
+
+      await tester.pumpWidget(GetMaterialApp(
+        home: ChatImageView(
+          sessionId: 'session-1',
+          imageId: chatImage.id,
+          image: chatImage,
+          fetchImage: fetchImage,
+          uploadBackend: backend,
+          pickFolder: (context) async => folder,
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(saveButton());
+      await tester.pumpAndSettle();
+
+      const name = 'generated-20261221-180411-12345678.png';
+      final savedBytes = backend.contentAt('space-a', '/Photos/$name');
+      chatSourceAvailable = false;
+      expect(savedBytes, onePixelPng);
+      await expectLater(
+        fetchImage('session-1', chatImage.id),
+        throwsStateError,
+      );
+
+      await tester.pumpWidget(GetMaterialApp(
+        home: Scaffold(body: Image.memory(savedBytes!)),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Image), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('a read-only Space shows the reason and no success message',

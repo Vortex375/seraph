@@ -459,6 +459,10 @@ Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root. See `docs
 
 - `flutter` is not on `PATH` in agent sessions here; the SDK lives at
   `/home/vortex/Development/flutter/flutter/bin` (add it to `PATH`).
+- Local Android emulator and web validation may need `QT_QPA_PLATFORM=xcb` (an inherited `wayland`
+  value prevents the emulator's Qt startup) and `CHROME_EXECUTABLE=/usr/bin/chromium`. For an
+  emulator reaching a host-loopback test server over the app's allowed cleartext loopback, use
+  `adb -s <device> reverse tcp:<port> tcp:<port>` and connect to `127.0.0.1` on the device.
 - Kotlin in `app/seraph_app/android`: this Flutter version's embedding has NO
   `io.flutter.plugin.common.Task` and NO `io.flutter.plugin.common.PlatformException`.
   `MethodChannel.invokeMethod(String, Object)` returns `void`; the Result-shaped
