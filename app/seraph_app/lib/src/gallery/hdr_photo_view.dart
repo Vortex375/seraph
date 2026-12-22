@@ -20,6 +20,27 @@ bool hdrPhotoNativeForTest = false;
 /// keeps the existing Flutter rendering).
 bool get hdrPhotoNativeAvailable => hdrPhotoNativeForTest || isAndroidDevice;
 
+/// Rebuilds with whether the enclosing route's transition has finished. A
+/// platform view cannot take part in a Hero flight and would sit on top of
+/// it, so the native photo is only mounted while the route is at rest.
+class RouteSettled extends StatelessWidget {
+  const RouteSettled({super.key, required this.builder});
+
+  final Widget Function(BuildContext context, bool settled) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null) {
+      return builder(context, true);
+    }
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) => builder(context, animation.isCompleted),
+    );
+  }
+}
+
 /// Claims the gesture arena for the platform view the moment a second touch
 /// pointer goes down over it.
 ///
@@ -266,9 +287,8 @@ class _HdrPhotoViewState extends State<HdrPhotoView> {
 /// shape, owns the chrome tap while unzoomed, and supplies a
 /// [Uint8List]-producing [fetch]; the [thumbnail] image (already in
 /// Flutter's image cache from the grid or the previous viewing) holds the
-/// frame until the bytes land - never a blank page. There is deliberately
-/// no Hero support: a platform view cannot serve as a Hero child
-/// mid-flight, and the file viewer is dropping its Hero (approved).
+/// frame until the bytes land - never a blank page. A host that wants a Hero
+/// puts it inside [thumbnail]; the platform view waits for the route to settle.
 class HdrPhotoPage extends StatefulWidget {
   const HdrPhotoPage({
     super.key,
@@ -286,7 +306,7 @@ class HdrPhotoPage extends StatefulWidget {
   /// The photo's already-loaded thumbnail - the same provider the grid
   /// (or the previous viewing) warmed, so it serves from Flutter's image
   /// cache and never re-fetches. Shown until the bytes arrive and the
-  /// native view replaces it - no cross-fade.
+  /// native view fades in over it.
   final Widget thumbnail;
 
   /// Tapping the photo toggles the host's full-screen chrome. See
@@ -345,28 +365,32 @@ class _HdrPhotoPageState extends State<HdrPhotoPage> {
     final bytes = _bytes;
     return SizedBox.expand(
       child: Stack(
-        alignment: Alignment.center,
+        // Expand: with loose constraints the thumbnail would shrink to its own
+        // pixel size - a visible jump whenever it is larger than that.
+        fit: StackFit.expand,
         children: [
           // The already-loaded thumbnail holds the frame while the bytes
           // download - the page is never blank.
           widget.thumbnail,
           if (bytes != null)
-            Positioned.fill(
-              child: HdrPhotoView(
-                bytes: bytes,
-                onTap: widget.onToggleUi,
-                onZoomChanged: widget.onZoomChanged,
-                onError: () => setState(() {
-                  // The native view is gone: forget its bytes (they are
-                  // undecodable natively) and fall back to the existing
-                  // error state.
-                  _bytes = null;
-                  _failed = true;
-                  // The native zoom state died with the view; the pager
-                  // must be swiping again for whatever shows next.
-                  widget.onResetZoom();
-                }),
-              ),
+            RouteSettled(
+              builder: (context, settled) => !settled
+                  ? const SizedBox.shrink()
+                  : HdrPhotoView(
+                      bytes: bytes,
+                      onTap: widget.onToggleUi,
+                      onZoomChanged: widget.onZoomChanged,
+                      onError: () => setState(() {
+                        // The native view is gone: forget its bytes (they are
+                        // undecodable natively) and fall back to the existing
+                        // error state.
+                        _bytes = null;
+                        _failed = true;
+                        // The native zoom state died with the view; the pager
+                        // must be swiping again for whatever shows next.
+                        widget.onResetZoom();
+                      }),
+                    ),
             )
           else if (_failed)
             // The failure state: the thumbnail above keeps showing - the

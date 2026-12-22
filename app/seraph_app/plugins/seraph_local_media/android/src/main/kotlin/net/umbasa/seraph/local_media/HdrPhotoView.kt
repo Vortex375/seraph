@@ -121,6 +121,9 @@ class HdrPhotoImageView(
                 } ?: return@execute
                 main.post {
                     imageView.setImageBitmap(bitmap)
+                    // Blend in over the Flutter thumbnail underneath.
+                    imageView.alpha = 0f
+                    imageView.animate().alpha(1f).setDuration(350L)
                     // Used by the pan clamp: see [bitmapAspect].
                     bitmapAspect =
                         bitmap.width.toFloat() / bitmap.height.toFloat()

@@ -52,7 +52,7 @@ class HdrPhotoPageWeb extends StatefulWidget {
   /// The photo's already-loaded thumbnail - the same provider the grid
   /// (or the previous viewing) warmed, so it serves from Flutter's image
   /// cache and never re-fetches. Shown until the bytes arrive and the
-  /// `<img>` replaces it - no cross-fade.
+  /// `<img>` has decoded and fades in over it.
   final Widget thumbnail;
 
   /// Tapping the photo toggles the host's full-screen chrome. Handled by
@@ -134,6 +134,16 @@ class _HdrPhotoPageWebState extends State<HdrPhotoPageWeb> {
       ..style.pointerEvents = 'none';
     img.addEventListener('load', _onImgLoad.toJS);
     img.addEventListener('error', _onImgError.toJS);
+    // Decode before mounting, so the fade never starts on an empty element.
+    try {
+      await img.decode().toDart;
+    } catch (_) {
+      // Undecodable: mount anyway, the error listener reports it.
+    }
+    if (!mounted) {
+      web.URL.revokeObjectURL(url);
+      return;
+    }
     ui_web.platformViewRegistry
         .registerViewFactory(_viewType, (int viewId) => img);
     setState(() {
@@ -141,6 +151,17 @@ class _HdrPhotoPageWebState extends State<HdrPhotoPageWeb> {
       _blobUrl = url;
       _img = img;
     });
+  }
+
+  /// Blends the photo in over the thumbnail.
+  void _fadeIn(int viewId) {
+    _img?.animate(
+      [
+        {'opacity': 0}.jsify(),
+        {'opacity': 1}.jsify(),
+      ].toJS,
+      350.toJS,
+    );
   }
 
   void _onImgLoad(web.Event event) {
@@ -271,31 +292,34 @@ class _HdrPhotoPageWebState extends State<HdrPhotoPageWeb> {
 
   @override
   Widget build(BuildContext context) {
-    if (_blobUrl != null && !_failed) {
-      return SizedBox.expand(
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            // The already-loaded thumbnail holds the frame while the bytes
-            // download; once the element covers it, it stays fully hidden
-            // (same geometry) until a clamped pan can no longer expose it.
-            widget.thumbnail,
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onScaleStart: _onScaleStart,
-                onScaleUpdate: _onScaleUpdate,
-                onScaleEnd: _onScaleEnd,
-                child: HtmlElementView(viewType: _viewType),
-              ),
+    // One tree shape for loading, loaded and failed, so the thumbnail is never
+    // rebuilt or resized underneath the fade.
+    return SizedBox.expand(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // The already-loaded thumbnail holds the frame while the bytes
+          // download, and stays on as the failure state; once the element
+          // covers it, it stays fully hidden (same geometry) until a clamped
+          // pan can no longer expose it.
+          widget.thumbnail,
+          if (_blobUrl != null && !_failed)
+            RouteSettled(
+              builder: (context, settled) => !settled
+                  ? const SizedBox.shrink()
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onScaleStart: _onScaleStart,
+                      onScaleUpdate: _onScaleUpdate,
+                      onScaleEnd: _onScaleEnd,
+                      child: HtmlElementView(
+                        viewType: _viewType,
+                        onPlatformViewCreated: _fadeIn,
+                      ),
+                    ),
             ),
-          ],
-        ),
-      );
-    }
-    // Bytes still downloading, or a fetch/`<img>` failure: the thumbnail
-    // keeps showing - the existing "error leaves the thumbnail" state,
-    // never a blank page.
-    return SizedBox.expand(child: widget.thumbnail);
+        ],
+      ),
+    );
   }
 }

@@ -11,6 +11,10 @@ import 'package:seraph_app/src/gallery/mirror/gallery_mirror_database.dart';
 /// would miss every warmed thumbnail and generate a second set on demand.
 const int galleryThumbnailSize = 512;
 
+/// Shared by a grid tile and its full-screen page, so the photo flies between
+/// them.
+String galleryHeroTag(GalleryItem item) => 'gallery-photo:${item.id}';
+
 /// One tile in the gallery grid.
 ///
 /// [item] is null when its page has not been read from the mirror yet. That
@@ -60,7 +64,7 @@ class GalleryTile extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        _content(context, current),
+        Hero(tag: galleryHeroTag(current), child: _content(context, current)),
         if (selected) ...[
           ColoredBox(
             color:
