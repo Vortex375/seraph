@@ -84,20 +84,29 @@ class ChatService {
 
   /// Creates a chat holding a copy of the image to refine. The prompt is sent
   /// afterwards as an ordinary message.
-  Future<({ChatSession session, ChatImage sourceImage})> createRefinement(
-      Uint8List bytes, String filename) async {
+  Future<({ChatSession session, List<ChatImage> sourceImages})>
+      createRefinement(
+          List<({String filename, Uint8List bytes})> images) async {
+    final form = FormData();
+    // The same field name for every part; their order is the picture order.
+    form.files.addAll([
+      for (final image in images)
+        MapEntry('image',
+            MultipartFile.fromBytes(image.bytes, filename: image.filename)),
+    ]);
     final response = await dio.post<Map<String, dynamic>>(
       '/api/v1/chat/refinements',
-      data: FormData.fromMap({
-        'image': MultipartFile.fromBytes(bytes, filename: filename),
-      }),
+      data: form,
       options: Options(headers: await _getRequestHeaders()),
     );
     final session = ChatSession.fromJson(response.data!['session'] as Map);
     return (
       session: session,
-      sourceImage: ChatImage.fromJson(response.data!['source_image'],
-          sessionId: session.id, isSource: true),
+      sourceImages: [
+        for (final image in (response.data!['source_images'] as List?) ??
+            [response.data!['source_image']])
+          ChatImage.fromJson(image, sessionId: session.id, isSource: true),
+      ],
     );
   }
 

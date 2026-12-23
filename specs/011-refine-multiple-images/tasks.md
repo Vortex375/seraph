@@ -33,12 +33,12 @@ Nothing to set up: no new dependency, module or setting.
 
 ### App
 
-- [ ] T007 [P] [US1] Make `selectedItems()` in `APP/gallery/gallery_grid_controller.dart` return pick order (research R1); test in `APPT/gallery/gallery_grid_controller_test.dart`, including deselecting the second of three
-- [ ] T008 [US1] Replace `selected` with a selection number in `APP/gallery/gallery_tile.dart` and pass it from `APP/gallery/gallery_view.dart`; test in `APPT/gallery/gallery_view_test.dart` that numbers close up on all tiles
-- [ ] T009 [US1] Parse `source_images` in `APP/chat/chat_models.dart`, post several `image` parts with `FormData.files` in `APP/chat/chat_service.dart`, and pass the list through `APP/chat/chat_controller.dart`; update `APPT/chat/chat_service_test.dart` and `chat_controller_test.dart`
-- [ ] T010 [US1] Show the Source Images with their numbers (no number when there is one) in `APP/chat/chat_widgets.dart` and `APP/chat/chat_image_view.dart`; tests in `APPT/chat/chat_widgets_test.dart` (depends on T009)
-- [ ] T011 [US1] Let `APP/chat/refine_image.dart` take an ordered list of sources with optional numbered previews, send all or nothing, and name "Picture n" on read, 413 and 415 errors (contracts/http.md); update the callers in `APP/gallery/gallery_photo_viewer.dart` and `APP/file_viewer/file_viewer_view.dart`; tests in `APPT/chat/refine_image_test.dart` (depends on T009)
-- [ ] T012 [US1] Add the button to the selection bar in `APP/gallery/gallery_view.dart`, loading each photo with `fetchGalleryOriginal`; clear the selection only after success; tests in `APPT/gallery/gallery_view_test.dart` (depends on T007, T008, T011)
+- [X] T007 [P] [US1] Make `selectedItems()` in `APP/gallery/gallery_grid_controller.dart` return pick order (research R1); test in `APPT/gallery/gallery_grid_controller_test.dart`, including deselecting the second of three
+- [X] T008 [US1] Replace `selected` with a selection number in `APP/gallery/gallery_tile.dart` and pass it from `APP/gallery/gallery_view.dart`; test in `APPT/gallery/gallery_view_test.dart` that numbers close up on all tiles
+- [X] T009 [US1] Parse `source_images` in `APP/chat/chat_models.dart`, post several `image` parts with `FormData.files` in `APP/chat/chat_service.dart`, and pass the list through `APP/chat/chat_controller.dart`; update `APPT/chat/chat_service_test.dart` and `chat_controller_test.dart`
+- [X] T010 [US1] Show the Source Images with their numbers (no number when there is one) in `APP/chat/chat_widgets.dart` and `APP/chat/chat_image_view.dart`; tests in `APPT/chat/chat_widgets_test.dart` (depends on T009)
+- [X] T011 [US1] Let `APP/chat/refine_image.dart` take an ordered list of sources with optional numbered previews, send all or nothing, and name "Picture n" on read, 413 and 415 errors (contracts/http.md); update the callers in `APP/gallery/gallery_photo_viewer.dart` and `APP/file_viewer/file_viewer_view.dart`; tests in `APPT/chat/refine_image_test.dart` (depends on T009)
+- [X] T012 [US1] Add the button to the selection bar in `APP/gallery/gallery_view.dart`, loading each photo with `fetchGalleryOriginal`; clear the selection only after success; tests in `APPT/gallery/gallery_view_test.dart` (depends on T007, T008, T011)
 
 **Checkpoint**: the whole flow works from the gallery.
 
@@ -54,8 +54,8 @@ The behaviour comes from T004-T006 and T010; this phase proves it.
 
 ## Phase 5: Polish
 
-- [ ] T014 [P] Update "Source Image" in `CONTEXT.md` (one or several, numbered), the Source Images paragraph in `AGENTS.md`, and `docs/adr/0005-generated-images-live-with-the-chat.md` if it says one
-- [ ] T015 Run the gates: `uv run ruff check .`, `uv run mypy .`, `uv run pytest` with Postgres, NATS and MongoDB up (report skips); `flutter analyze` zero issues, `flutter test`, web release build
+- [X] T014 [P] Update "Source Image" in `CONTEXT.md` (one or several, numbered), the Source Images paragraph in `AGENTS.md`, and `docs/adr/0005-generated-images-live-with-the-chat.md` if it says one
+- [X] T015 Run the gates: `uv run ruff check .`, `uv run mypy .`, `uv run pytest` with Postgres, NATS and MongoDB up (report skips); `flutter analyze` zero issues, `flutter test`, web release build
 - [ ] T016 Walk through `specs/011-refine-multiple-images/quickstart.md` with a real image model (needs the user: costs money)
 
 ## Dependencies

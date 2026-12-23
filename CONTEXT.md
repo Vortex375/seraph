@@ -180,8 +180,9 @@ show a person or be a Gallery Item.
 _Avoid_: reference image, input photo, source photo
 
 **Source Image**:
-The image the user chose to refine from a viewer. Its chat keeps a sanitized copy, the starting point of that
-chat's chain of Generated Images; it may be a device-only photo. Not a Gallery Item and in no Space.
+An image the user chose to refine, from a viewer or the gallery selection. Its chat keeps sanitized copies of one or
+several, numbered in the order they were picked ("picture 1"), the starting point of that chat's chain of Generated
+Images; each may be a device-only photo. Not a Gallery Item and in no Space.
 _Avoid_: original photo, input image
 
 ### Operations

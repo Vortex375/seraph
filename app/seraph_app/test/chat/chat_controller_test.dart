@@ -40,14 +40,14 @@ void main() {
       final source = _sourceImage();
 
       final done = controller.startRefinement(
-          _session(id: 'session-2', title: 'New chat'), source, 'Pink sky');
+          _session(id: 'session-2', title: 'New chat'), [source], 'Pink sky');
       await Future<void>.delayed(Duration.zero);
 
       expect(controller.sessions.first.id, 'session-2');
       expect(controller.activeSessionId.value, 'session-2');
       expect(chatService.sentMessages,
           [const _SentMessage('session-2', 'Pink sky')]);
-      expect(controller.messages.first.sourceImage, source);
+      expect(controller.messages.first.sourceImages, [source]);
       expect(controller.draftController.text, isEmpty);
 
       await reply.close();
@@ -59,7 +59,7 @@ void main() {
 
       await controller.startRefinement(
           _session(id: 'session-2', title: 'New chat'),
-          _sourceImage(),
+          [_sourceImage()],
           'Pink sky');
 
       expect(controller.draftController.text, 'Pink sky');

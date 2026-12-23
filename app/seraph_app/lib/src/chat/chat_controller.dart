@@ -123,10 +123,10 @@ class ChatController extends GetxController {
     );
   }
 
-  /// Opens the chat created for [sourceImage] and sends the prompt as its
+  /// Opens the chat created for [sourceImages] and sends the prompt as its
   /// first message. A failed send leaves the prompt in the composer.
   Future<void> startRefinement(
-      ChatSession session, ChatImage sourceImage, String prompt) async {
+      ChatSession session, List<ChatImage> sourceImages, String prompt) async {
     sessions.removeWhere((existing) => existing.id == session.id);
     sessions.insert(0, session);
     await selectSession(session.id);
@@ -134,7 +134,7 @@ class ChatController extends GetxController {
     if (activeSessionId.value != session.id) {
       return;
     }
-    await _sendMessage(prompt, sourceImage: sourceImage, clearDraft: true);
+    await _sendMessage(prompt, sourceImages: sourceImages, clearDraft: true);
   }
 
   /// Confirms exactly one server-side proposal. The fixed message and id go
@@ -153,7 +153,7 @@ class ChatController extends GetxController {
   Future<void> _sendMessage(
     String draft, {
     String? confirmProposalId,
-    ChatImage? sourceImage,
+    List<ChatImage> sourceImages = const [],
     required bool clearDraft,
   }) async {
     final sessionId = activeSessionId.value;
@@ -169,7 +169,7 @@ class ChatController extends GetxController {
       content: draft,
       createdAt: DateTime.now().toUtc(),
       citations: const [],
-      sourceImage: sourceImage,
+      sourceImages: sourceImages,
     );
     final assistantMessage = ChatMessage(
       id: 'local-assistant-${DateTime.now().microsecondsSinceEpoch}',

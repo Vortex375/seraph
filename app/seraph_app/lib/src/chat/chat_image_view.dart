@@ -141,7 +141,7 @@ class _ChatImageViewState extends State<ChatImageView> {
           final messages = await chatService.listMessages(_sessionId);
           for (final message in messages) {
             for (final candidate in [
-              if (message.sourceImage case final source?) source,
+              ...message.sourceImages,
               ...message.images,
             ]) {
               if (candidate.id == _imageId) {

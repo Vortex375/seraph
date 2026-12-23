@@ -304,10 +304,11 @@ void main() {
       dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
         expect(options.method, 'POST');
         expect(options.path, '/api/v1/chat/refinements');
-        final file = (options.data as FormData).files.single;
-        expect(file.key, 'image');
-        expect(file.value.filename, 'cat.jpg');
-        expect(file.value.length, 3);
+        final files = (options.data as FormData).files;
+        expect([for (final file in files) file.key], ['image', 'image']);
+        expect([for (final file in files) file.value.filename],
+            ['cat.jpg', 'lake.jpg']);
+        expect(files.first.value.length, 3);
         handler.resolve(Response<Map<String, dynamic>>(
           requestOptions: options,
           statusCode: 201,
@@ -323,22 +324,28 @@ void main() {
               'updated_at': '2026-12-23T10:00:00Z',
               'last_message_at': '2026-12-23T10:00:00Z',
             },
-            'source_image': {
-              'id': 'source-1',
-              'media_type': 'image/jpeg',
-              'created_at': '2026-12-23T10:00:00Z',
-            },
+            'source_images': [
+              for (final id in ['source-1', 'source-2'])
+                {
+                  'id': id,
+                  'media_type': 'image/jpeg',
+                  'created_at': '2026-12-23T10:00:00Z',
+                },
+            ],
           },
         ));
       }));
 
-      final created = await service.createRefinement(
-          Uint8List.fromList([1, 2, 3]), 'cat.jpg');
+      final created = await service.createRefinement([
+        (filename: 'cat.jpg', bytes: Uint8List.fromList([1, 2, 3])),
+        (filename: 'lake.jpg', bytes: Uint8List.fromList([4])),
+      ]);
 
       expect(created.session.id, 'session-9');
-      expect(created.sourceImage.id, 'source-1');
-      expect(created.sourceImage.sessionId, 'session-9');
-      expect(created.sourceImage.isSource, isTrue);
+      expect([for (final image in created.sourceImages) image.id],
+          ['source-1', 'source-2']);
+      expect(created.sourceImages.first.sessionId, 'session-9');
+      expect(created.sourceImages.first.isSource, isTrue);
     });
 
     test('history decodes the source image on a user message', () {
@@ -355,9 +362,9 @@ void main() {
         },
       }, sessionId: 'session-9');
 
-      expect(message.sourceImage!.isSource, isTrue);
-      expect(message.sourceImage!.sessionId, 'session-9');
-      expect(message.copyWith(content: 'x').sourceImage, message.sourceImage);
+      expect(message.sourceImages.single.isSource, isTrue);
+      expect(message.sourceImages.single.sessionId, 'session-9');
+      expect(message.copyWith(content: 'x').sourceImages, message.sourceImages);
     });
 
     test('sendMessageAndStreamReply posts a streamed backend request', () async {

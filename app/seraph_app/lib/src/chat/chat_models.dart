@@ -334,7 +334,7 @@ class ChatMessage {
     this.images = const [],
     this.activity,
     this.proposal,
-    this.sourceImage,
+    this.sourceImages = const [],
   });
 
   final String id;
@@ -347,8 +347,9 @@ class ChatMessage {
   final List<ChatImage> images;
   final ChatReferenceProposal? proposal;
 
-  /// The image the user chose to refine; on the first user message only.
-  final ChatImage? sourceImage;
+  /// The images the user chose to refine, in picture order; on the first user
+  /// message only.
+  final List<ChatImage> sourceImages;
 
   /// The current stream activity, if any. `generating_image` is the US1
   /// progress state; the next non-status event clears it.
@@ -377,7 +378,7 @@ class ChatMessage {
       status: status ?? this.status,
       error: error ?? this.error,
       images: images ?? this.images,
-      sourceImage: sourceImage,
+      sourceImages: sourceImages,
       activity: identical(activity, _unset) ? this.activity : activity as String?,
       proposal: identical(proposal, _unset)
           ? this.proposal
@@ -421,10 +422,12 @@ class ChatMessage {
       proposal: parsed['proposal'] == null
           ? null
           : ChatReferenceProposal.fromJson(parsed['proposal']),
-      sourceImage: parsed['source_image'] == null
-          ? null
-          : ChatImage.fromJson(parsed['source_image'],
-              sessionId: sessionId, isSource: true),
+      // A server older than spec 011 sends only `source_image`.
+      sourceImages: [
+        for (final image in (parsed['source_images'] as List?) ??
+            [if (parsed['source_image'] != null) parsed['source_image']])
+          ChatImage.fromJson(image, sessionId: sessionId, isSource: true),
+      ],
     );
   }
 }
