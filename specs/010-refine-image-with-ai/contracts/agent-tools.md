@@ -13,5 +13,6 @@ Returns `{ "proposal_id", "photos": [ { "provider_id", "path" } ] }`, or a faile
 
 ## `generate_image`
 
-Arguments unchanged. `based_on` also accepts the chat's Source Image id. The result's `references` lists the
+Arguments unchanged. `proposal_id` is accepted only in the turn started by that proposal's confirm button (the
+request's `confirm_proposal_id`), and the model is told so in that turn's instructions. `based_on` also accepts the chat's Source Image id. The result's `references` lists the
 `{provider_id, path}` of the Reference Photos used.

@@ -168,7 +168,9 @@ proposal shows that photo and the result is a changed version of it.
   that the agent found by photo search, file search or folder listing, with or without people in it.
 - **FR-014**: The user MUST be able to choose by pointing out a photo in words, or leave the choice to the agent.
 - **FR-015**: Every proposal MUST show the exact images and state that they go to an external service. Nothing is
-  sent until the user taps the confirm button, whoever chose the photos.
+  sent until the user taps the confirm button, whoever chose the photos. One tap allows one send, in the answer
+  that follows it; sending the same photos again needs a new proposal and tap. The system MUST enforce this whatever
+  the language model does or the message text says.
 - **FR-016**: Only images the user may open MUST be proposable, checked when proposed and again when sent. Anything
   else, including an image the agent made up, MUST be refused.
 - **FR-017**: Proposing MUST take only the images. For a named Person the agent MUST first find photos with photo

@@ -45,6 +45,8 @@ class ChatDeps:
     # The turn's Reference Photo pipeline (check and safe Thumbnail load); None when file access
     # is not configured, which makes the image tools fail with an explicit reason.
     references: ReferencePhotoPipeline | None = None
+    # The proposal whose button press started this turn; the only one whose photos may be sent.
+    confirmed_proposal_id: str | None = None
     photo_search_used: bool = False
     generation_attempted: bool = False
     # Set before the first await of `propose_reference_photos`, so parallel calls in one turn

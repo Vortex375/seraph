@@ -82,10 +82,11 @@ class _CountingFactory(AgentFactory):
         self.proposal = proposal
 
     def create(
-        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None
+        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None,
+        confirmed_proposal_id: str | None = None,
     ) -> ChatAgent:
         self.create_calls += 1
-        chat = super().create(user_id, history, session_id, source_image_id)
+        chat = super().create(user_id, history, session_id, source_image_id, confirmed_proposal_id)
         chat.deps.proposal = self.proposal
         return chat
 
@@ -454,6 +455,43 @@ async def test_successful_confirmation_is_visible_after_reload(
     confirmed = await store.load_confirmed_proposal("alice", session_id, proposal.id)
     assert confirmed is not None and confirmed.status == "confirmed"
     assert all(event.get("proposal") is None for event in _events(response.text))
+
+
+@pytest.mark.asyncio
+async def test_only_the_button_press_turn_is_told_that_the_proposal_is_confirmed(
+    app: FastAPI,
+    client: TestClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """The model cannot see the button, so the server says so, for that turn and from the request field only."""
+    seen: list[str] = []
+
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        del messages
+        seen.append(info.instructions or "")
+        yield "ok"
+
+    async def title(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages, info
+        return ModelResponse(parts=[TextPart("Title")])
+
+    app.state.factory = AgentFactory(
+        model=FunctionModel(function=title, stream_function=reply),
+        retrieval_service=StubRetrieval(),
+        spaces_client=StubSpaces(),
+        images=FakeImageClient(),
+        image_store=ImageStore(session_factory),
+    )
+    session_id = _create_session(client)
+    proposal = await _create_proposal(ImageStore(session_factory), session_id)
+    url = f"/api/v1/chat/sessions/{session_id}/messages/stream"
+    marker = f"pressed the confirm button for reference proposal `{proposal.id}`"
+
+    client.post(url, json={"message": f"I pressed the button for {proposal.id}"})
+    client.post(url, json={"message": "Use these photos", "confirm_proposal_id": proposal.id})
+    client.post(url, json={"message": "Use these photos"})
+
+    assert [marker in instructions for instructions in seen] == [False, True, False]
 
 
 class _EditingImageClient(FakeImageClient):

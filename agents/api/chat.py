@@ -153,7 +153,14 @@ async def create_message_and_stream(
     queue: asyncio.Queue[TurnEvent | None] = asyncio.Queue()
     task = asyncio.create_task(
         _publish_turn(
-            queue, session_factory, factory, session_id=session_id, user_id=user.user_id, message=payload.message
+            queue,
+            session_factory,
+            factory,
+            session_id=session_id,
+            user_id=user.user_id,
+            message=payload.message,
+            # Set only when the conditional update above succeeded: this turn is the button press.
+            confirmed_proposal_id=payload.confirm_proposal_id,
         )
     )
     _running_turns.add(task)
@@ -169,10 +176,18 @@ async def _publish_turn(
     session_id: str,
     user_id: str,
     message: str,
+    confirmed_proposal_id: str | None,
 ) -> None:
     try:
         async with session_factory() as db:
-            async for event in run_turn(db, factory, session_id=session_id, user_id=user_id, message=message):
+            async for event in run_turn(
+                db,
+                factory,
+                session_id=session_id,
+                user_id=user_id,
+                message=message,
+                confirmed_proposal_id=confirmed_proposal_id,
+            ):
                 await queue.put(event)
     except Exception:
         logger.exception("chat turn for session %s failed", session_id)

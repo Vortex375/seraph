@@ -185,7 +185,9 @@ Agents structure:
   `generate_image` and `propose_reference_photos(images)` (exact `{provider_id, path}` entries from search or file
   tool results; no names) only when the model is configured. Confirmation rule: the user's files and library photos
   reach the provider only after the user confirms the proposal with the "Use these photos" button (the app sends
-  `confirm_proposal_id`; a typed "yes" is never a confirmation). `scripts/eval_image_intent.py` (with
+  `confirm_proposal_id`; a typed "yes" is never a confirmation). One press covers one turn: `chat/turns.py`
+  passes the request's id into `ChatDeps.confirmed_proposal_id`, the only proposal `generate_image` accepts, and
+  adds the instruction that tells the model the button was pressed. `scripts/eval_image_intent.py` (with
   `scripts/image_intent_eval.json`) is the opt-in search/generation intent eval: the real model needs
   `OPENAI_API_KEY` and reports SC-001/SC-002; `--offline` replays expected tool calls with a `FunctionModel`
   (wiring rehearsal only, no acceptance claim).

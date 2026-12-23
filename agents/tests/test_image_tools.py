@@ -202,6 +202,7 @@ async def _run(
     session_factory: async_sessionmaker[AsyncSession],
     factory: AgentFactory,
     message: str = "Generate an image of a lighthouse in a storm",
+    confirmed_proposal_id: str | None = None,
 ) -> list[TurnEvent]:
     async with session_factory() as db:
         return [
@@ -212,6 +213,7 @@ async def _run(
                 session_id="session-1",
                 user_id="alice",
                 message=message,
+                confirmed_proposal_id=confirmed_proposal_id,
             )
         ]
 
@@ -747,7 +749,7 @@ async def test_a_confirmed_proposal_sends_exactly_its_photos(session_factory: as
         yield "Created the image of Anna."
 
     events = await _run(
-        session_factory, _propose_factory(script, client, store, harness), message="Use these photos"
+        session_factory, _propose_factory(script, client, store, harness), message="Use these photos", confirmed_proposal_id=proposal.id
     )
 
     assert events[-1].type == "done"
@@ -815,10 +817,10 @@ async def test_a_proposal_in_the_same_turn_blocks_generation(session_factory: as
 
 
 @pytest.mark.asyncio
-async def test_after_a_provider_failure_the_same_confirmed_proposal_works_next_turn(
+async def test_a_button_press_allows_one_turn_so_a_later_turn_cannot_send_the_photos_again(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """T027: a confirmed proposal stays usable, so a failed attempt does not need a new confirmation."""
+    """One press, one send: afterwards even a confirmed proposal id sends nothing."""
     await _seed_session(session_factory)
     store = ImageStore(session_factory)
     harness = ReferenceHarness([ANNA], [])
@@ -843,12 +845,12 @@ async def test_after_a_provider_failure_the_same_confirmed_proposal_works_next_t
         if not parts:
             yield _call(proposal_id=proposal.id)
             return
-        yield "Created the image on the second try."
+        yield "Please confirm the photos again."
 
     factory = _propose_factory(script, client, store, harness)
 
     client.generate_error = ImageServiceError("The image service did not answer")
-    first_turn = factory.create("alice", [], session_id="session-1")
+    first_turn = factory.create("alice", [], session_id="session-1", confirmed_proposal_id=proposal.id)
     first_items = [item async for item in first_turn.stream("Use these photos", run_id="turn-1")]
     assert "did not answer" in "".join(item for item in first_items if isinstance(item, str))
     first_returns = [
@@ -866,17 +868,10 @@ async def test_after_a_provider_failure_the_same_confirmed_proposal_works_next_t
     client.generate_error = None
     second_turn = factory.create("alice", [], session_id="session-1")
     second_items = [item async for item in second_turn.stream("Try the same photos again", run_id="turn-2")]
-    assert "Created the image on the second try." in second_items
-    assert len(client.generate_calls) == 2
-    assert client.generate_calls[1]["references"] == _reference_urls(["/a1.jpg"])
-
+    assert "Please confirm the photos again." in second_items
+    assert len(client.generate_calls) == 1, "only the turn the press started reached the provider"
     async with session_factory() as db:
-        images = (await db.scalars(select(GeneratedImage))).all()
-        assert len(images) == 1
-        assert images[0].assistant_message_id == "turn-2"
-        assert images[0].reference_photos == photos
-    reloaded = await store.load_confirmed_proposal("alice", "session-1", proposal.id)
-    assert reloaded is not None and reloaded.status == "confirmed"
+        assert (await db.scalars(select(GeneratedImage))).all() == []
 
 
 @pytest.mark.asyncio
@@ -1224,7 +1219,7 @@ async def test_based_on_with_a_new_proposal_appends_its_photos_after_the_earlier
         yield "Created the version with Ben."
 
     events = await _run(
-        session_factory, _propose_factory(script, client, store, harness), message="Add Ben next to her"
+        session_factory, _propose_factory(script, client, store, harness), message="Add Ben next to her", confirmed_proposal_id=proposal.id
     )
 
     assert events[-1].type == "done"
@@ -1269,7 +1264,7 @@ async def test_a_new_proposal_repeating_an_earlier_photo_is_listed_only_once(
         yield "Created the night-time version."
 
     events = await _run(
-        session_factory, _propose_factory(script, client, store, harness), message="Make it night-time"
+        session_factory, _propose_factory(script, client, store, harness), message="Make it night-time", confirmed_proposal_id=proposal.id
     )
 
     assert events[-1].type == "done"
@@ -1311,7 +1306,7 @@ async def test_the_earlier_image_counts_towards_the_models_reference_limit(
         yield "I could not make that change with this model."
 
     events = await _run(
-        session_factory, _propose_factory(script, client, store, harness), message="Add Ben next to her"
+        session_factory, _propose_factory(script, client, store, harness), message="Add Ben next to her", confirmed_proposal_id=proposal.id
     )
 
     assert events[-1].type == "done"

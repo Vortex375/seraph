@@ -46,7 +46,7 @@ async def generate_image(
     Args:
         prompt: Full description of the image to create.
         aspect_ratio: Requested shape, only when the user names one; unsupported values are omitted.
-        proposal_id: A proposal the user confirmed with the button; only its exact images are sent as references.
+        proposal_id: The proposal the user confirmed with the button for this turn; no earlier one is accepted.
         based_on: Id of the Generated Image or Source Image in this chat to change; it is sent first.
     """
     # There is deliberately no await between this check and assignment: parallel tool calls in one turn
@@ -69,14 +69,21 @@ async def generate_image(
         if not ctx.run_id:
             raise ToolFailed("Image generation has no assistant message id.")
 
-        # Contract check 3 (contracts/agent-tools.md): a proposal is usable only when the user
-        # confirmed it with the button; an open, declined or foreign id gets the same answer, so
-        # no library photo ever reaches the provider without that confirmation (FR-013).
+        # Contract check 3 (contracts/agent-tools.md): a proposal is usable only in the turn its button
+        # press started, so one press allows at most one send. The id comes from the API request, never
+        # from the model or the message text; any other id gets the same answer (FR-013).
         reference_photos: list[dict[str, str]] = []
         if proposal_id is not None:
-            proposal = await store.load_confirmed_proposal(ctx.deps.user_id, ctx.deps.session_id, proposal_id)
+            proposal = (
+                await store.load_confirmed_proposal(ctx.deps.user_id, ctx.deps.session_id, proposal_id)
+                if proposal_id == ctx.deps.confirmed_proposal_id
+                else None
+            )
             if proposal is None:
-                raise ToolFailed("The user has to confirm the photos with the button before they can be used.")
+                raise ToolFailed(
+                    "The user has to confirm the photos with the button before they can be used. A press counts "
+                    "once: to send photos again, propose them again."
+                )
             reference_photos = [dict(photo) for photo in proposal.photos or []]
             if not reference_photos:
                 raise ToolFailed("The confirmed proposal has no photos; propose a new set.")

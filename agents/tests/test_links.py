@@ -117,9 +117,10 @@ class MusicLinksFactory(AgentFactory):
     """Adds a demo tool registering album, track and playlist links, standing in for US3's music tools."""
 
     def create(
-        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None
+        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None,
+        confirmed_proposal_id: str | None = None,
     ) -> ChatAgent:
-        chat_agent = super().create(user_id, history, session_id, source_image_id)
+        chat_agent = super().create(user_id, history, session_id, source_image_id, confirmed_proposal_id)
 
         @chat_agent.agent.tool
         async def add_music_links(ctx: RunContext[ChatDeps]) -> str:
@@ -209,9 +210,10 @@ class AlbumRefToolFactory(AgentFactory):
     """Registers one album link from a tool whose result carries the ref, as US3's music tools do."""
 
     def create(
-        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None
+        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None,
+        confirmed_proposal_id: str | None = None,
     ) -> ChatAgent:
-        chat_agent = super().create(user_id, history, session_id, source_image_id)
+        chat_agent = super().create(user_id, history, session_id, source_image_id, confirmed_proposal_id)
 
         @chat_agent.agent.tool
         async def find_album(ctx: RunContext[ChatDeps]) -> dict[str, Any]:

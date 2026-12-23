@@ -30,6 +30,7 @@ from chat.prompts import (
     IMAGE_GENERATION_DISABLED_PROMPT,
     IMAGE_GENERATION_PROMPT,
     TITLE_PROMPT,
+    confirmed_proposal_instructions,
     current_datetime,
     source_image_instructions,
 )
@@ -182,7 +183,12 @@ class AgentFactory:
         return (await self._title_agent.run(first_message)).output
 
     def create(
-        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None
+        self,
+        user_id: str,
+        history: list[ModelMessage],
+        session_id: str,
+        source_image_id: str | None = None,
+        confirmed_proposal_id: str | None = None,
     ) -> ChatAgent:
         file_access = self._file_access_factory() if self._file_access_factory is not None else None
         agent = Agent(
@@ -205,6 +211,9 @@ class AgentFactory:
         if source_image_id is not None and self._images is not None:
             refinement = source_image_instructions(source_image_id)
             agent.instructions(name="source_image")(lambda: refinement)
+        if confirmed_proposal_id is not None and self._images is not None:
+            confirmation = confirmed_proposal_instructions(confirmed_proposal_id)
+            agent.instructions(name="confirmation")(lambda: confirmation)
         # Appended to history when it changes, so the time stays current without invalidating the cached prefix.
         agent.instructions(name="current_datetime", on_change="append")(current_datetime)
         knowledge = SeraphKnowledgeBase(self._retrieval_service, self._spaces_client, user_id)
@@ -223,6 +232,7 @@ class AgentFactory:
             images=self._images,
             image_store=self._image_store,
             references=references,
+            confirmed_proposal_id=confirmed_proposal_id,
             utc_offset=_server_utc_offset(),
         )
         return ChatAgent(agent=agent, deps=deps, history=history)

@@ -24,10 +24,11 @@ class _RecordingFactory(AgentFactory):
         self.created_session_ids: list[str] = []
 
     def create(
-        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None
+        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None,
+        confirmed_proposal_id: str | None = None,
     ) -> ChatAgent:
         self.created_session_ids.append(session_id)
-        return super().create(user_id, history, session_id, source_image_id)
+        return super().create(user_id, history, session_id, source_image_id, confirmed_proposal_id)
 
 
 async def _seed_session(
