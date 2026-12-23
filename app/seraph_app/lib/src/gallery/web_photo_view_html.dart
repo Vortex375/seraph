@@ -1,11 +1,15 @@
 import 'dart:js_interop';
+import 'dart:math' as math;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:web/web.dart' as web;
 
 import 'hdr_photo_view.dart';
+import 'photo_wheel.dart';
 
 /// One full-screen photo page on the web build, rendered by the BROWSER's
 /// image pipeline (`.scratch/hdr-photo-viewer-web/spec.md`): an `<img>`
@@ -20,9 +24,11 @@ import 'hdr_photo_view.dart';
 /// [thumbnail] holds the frame until they land, [onToggleUi] toggles the
 /// chrome, [onZoomChanged]/[onResetZoom] gate the host pager's physics.
 ///
-/// Gestures: the element is styled `pointer-events: none`, so every
-/// pointer falls through to the Flutter canvas and the gesture arena runs
-/// unchanged - the page-level detector keeps taps, the surrounding
+/// Gestures: the element and the engine's two wrappers around it are
+/// styled `pointer-events: none` (see [_HdrPhotoPageWebState._passPointersThrough]),
+/// and the platform view hit-tests transparent, so every pointer falls
+/// through to the Flutter canvas and the gesture arena runs unchanged -
+/// the page-level detector keeps taps, the surrounding
 /// `PageView` keeps 1x paging (the same coexistence
 /// `InteractiveViewer`-inside-`PageView` has). This widget owns one
 /// `ScaleGestureRecognizer` for pinch AND pan (the exact shape
@@ -186,6 +192,64 @@ class _HdrPhotoPageWebState extends State<HdrPhotoPageWeb> {
     super.dispose();
   }
 
+  /// The engine wraps the `<img>` in a `flt-platform-view` (slotted into a
+  /// `flt-platform-view-slot` styled `pointer-events: auto`), so the
+  /// `<img>`'s own `pointer-events: none` is not enough: the wrapper still
+  /// takes every click, drag and wheel and Flutter never sees them. Both
+  /// wrappers pass pointers through too; they exist only once the view is
+  /// in the DOM, hence the retry on the next frames.
+  void _passPointersThrough([int attempt = 0]) {
+    final img = _img;
+    if (!mounted || img == null) return;
+    final view = img.parentElement as web.HTMLElement?;
+    final slotWrapper = view?.assignedSlot?.parentElement as web.HTMLElement?;
+    if (view == null || slotWrapper == null) {
+      if (attempt < 10) {
+        web.window.requestAnimationFrame(
+            ((JSNumber _) => _passPointersThrough(attempt + 1)).toJS);
+      }
+      return;
+    }
+    view.style.pointerEvents = 'none';
+    slotWrapper.style.pointerEvents = 'none';
+  }
+
+  /// Mouse wheel and trackpad pinch zoom about the pointer, for desktop
+  /// browsers without touch (the scale recognizer only sees pinches).
+  void _onPointerSignal(PointerSignalEvent event) {
+    final double factor;
+    if (event is PointerScrollEvent) {
+      final delta = event.scrollDelta;
+      switch (photoWheelAction(delta, zoomed: _scale > 1.0)) {
+        case PhotoWheelAction.page:
+          // Not registered: the enclosing PageView takes the swipe.
+          return;
+        case PhotoWheelAction.pan:
+          GestureBinding.instance.pointerSignalResolver.register(event,
+              (_) => _applyTransform(_scale, _tx - delta.dx, _ty - delta.dy));
+          return;
+        case PhotoWheelAction.zoom:
+          factor = math.exp(-delta.dy / 200);
+      }
+    } else if (event is PointerScaleEvent) {
+      factor = event.scale;
+    } else {
+      return;
+    }
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      final size = context.size;
+      if (size == null) return;
+      final s0 = _scale;
+      final s1 = (s0 * factor).clamp(1.0, _maxScale);
+      final focal = event.localPosition;
+      final cx = size.width / 2;
+      final cy = size.height / 2;
+      final tx = focal.dx - cx - (s1 / s0) * (focal.dx - cx - _tx);
+      final ty = focal.dy - cy - (s1 / s0) * (focal.dy - cy - _ty);
+      _applyTransform(s1, s1 <= 1.0 ? 0.0 : tx, s1 <= 1.0 ? 0.0 : ty);
+    });
+  }
+
   // --- Gestures: one scale recognizer for pinch and pan -------------------
 
   void _onScaleStart(ScaleStartDetails details) {
@@ -281,12 +345,22 @@ class _HdrPhotoPageWebState extends State<HdrPhotoPageWeb> {
             // (same geometry) until a clamped pan can no longer expose it.
             widget.thumbnail,
             Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onScaleStart: _onScaleStart,
-                onScaleUpdate: _onScaleUpdate,
-                onScaleEnd: _onScaleEnd,
-                child: HtmlElementView(viewType: _viewType),
+              child: Listener(
+                onPointerSignal: _onPointerSignal,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onScaleStart: _onScaleStart,
+                  onScaleUpdate: _onScaleUpdate,
+                  onScaleEnd: _onScaleEnd,
+                  // Transparent: the platform view must not enter the
+                  // gesture arena, or it wins every tap by sweep and the
+                  // page's tap-to-toggle never fires.
+                  child: HtmlElementView(
+                    viewType: _viewType,
+                    hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                    onPlatformViewCreated: (_) => _passPointersThrough(),
+                  ),
+                ),
               ),
             ),
           ],
