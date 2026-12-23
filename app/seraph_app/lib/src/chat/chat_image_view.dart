@@ -140,7 +140,10 @@ class _ChatImageViewState extends State<ChatImageView> {
         try {
           final messages = await chatService.listMessages(_sessionId);
           for (final message in messages) {
-            for (final candidate in message.images) {
+            for (final candidate in [
+              if (message.sourceImage case final source?) source,
+              ...message.images,
+            ]) {
               if (candidate.id == _imageId) {
                 image = candidate;
                 break;
@@ -290,7 +293,9 @@ class _ChatImageViewState extends State<ChatImageView> {
                   tooltip: 'Back',
                   onPressed: _handleBack,
                 ),
-                title: const Text('Generated image'),
+                title: Text(_image?.isSource == true
+                    ? 'Original image'
+                    : 'Generated image'),
                 actions: [
                   IconButton(
                     key: const Key('chat-image-save-button'),

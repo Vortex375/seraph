@@ -29,6 +29,7 @@ class ChatService {
         httpClient = httpClient ?? http.Client() {
     settingsController.serverUrl.listen((url) {
       this.dio.options.baseUrl = url;
+      _canRefineImages = null;
     });
   }
 
@@ -59,6 +60,45 @@ class ChatService {
     );
 
     return ChatSession.fromJson(response.data!);
+  }
+
+  bool? _canRefineImages;
+
+  /// Whether the server can refine images. Only an answer from the server is
+  /// cached; a failed request counts as "no" and is asked again next time.
+  Future<bool> canRefineImages() async {
+    final cached = _canRefineImages;
+    if (cached != null) {
+      return cached;
+    }
+    try {
+      final response = await dio.get<Map<String, dynamic>>(
+        '/api/v1/chat/capabilities',
+        options: Options(headers: await _getRequestHeaders()),
+      );
+      return _canRefineImages = response.data?['image_refinement'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Creates a chat holding a copy of the image to refine. The prompt is sent
+  /// afterwards as an ordinary message.
+  Future<({ChatSession session, ChatImage sourceImage})> createRefinement(
+      Uint8List bytes, String filename) async {
+    final response = await dio.post<Map<String, dynamic>>(
+      '/api/v1/chat/refinements',
+      data: FormData.fromMap({
+        'image': MultipartFile.fromBytes(bytes, filename: filename),
+      }),
+      options: Options(headers: await _getRequestHeaders()),
+    );
+    final session = ChatSession.fromJson(response.data!['session'] as Map);
+    return (
+      session: session,
+      sourceImage: ChatImage.fromJson(response.data!['source_image'],
+          sessionId: session.id, isSource: true),
+    );
   }
 
   Future<void> deleteSession(String sessionId) async {

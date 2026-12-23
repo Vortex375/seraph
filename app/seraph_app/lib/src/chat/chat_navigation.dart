@@ -1,5 +1,6 @@
 import 'package:get/get.dart';
 import 'package:seraph_app/src/chat/chat_models.dart';
+import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_grid_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_photo_viewer.dart';
 import 'package:seraph_app/src/gallery/gallery_view.dart';
@@ -12,6 +13,10 @@ import 'package:seraph_app/src/gallery/mirror/gallery_mirror.dart';
 void openChatLink(ChatLink link) {
   if (!link.isNavigable) {
     return;
+  }
+  // The viewer would otherwise show the file last opened from the browser.
+  if (link.kindName == 'file' && Get.isRegistered<FileBrowserController>()) {
+    Get.find<FileBrowserController>().resetOpenItem();
   }
   Get.toNamed(link.destination);
 }
@@ -29,12 +34,16 @@ const String fromChatFilterLabel = 'From chat';
 /// mix photos and documents). The viewer opens on the tapped photo's index
 /// in the FILTERED grid - Capture Date order, not the reply's order - so the
 /// position is computed from the mirror before navigating.
+///
+/// An image that is not a Gallery Item (outside the Gallery Source Folders, or
+/// of a type the gallery does not show) opens in the file viewer instead.
 Future<void> openChatPhoto(List<ChatLink> citations, int index) async {
   if (index < 0 || index >= citations.length) {
     return;
   }
   final tapped = citations[index];
   if (!tapped.isPhoto || !tapped.isNavigable) {
+    openChatLink(tapped);
     return;
   }
   final photos = citations.where((c) => c.isPhoto && c.isNavigable).toList();
@@ -56,6 +65,10 @@ Future<void> openChatPhoto(List<ChatLink> citations, int index) async {
         item.providerId == tapped.providerId && item.path == tapped.path);
     if (found >= 0) {
       viewerIndex = found;
+    } else if (await mirror.lastSyncedAt() > 0) {
+      // Only a synced mirror can tell that this is not a Gallery Item.
+      openChatLink(tapped);
+      return;
     }
   }
 

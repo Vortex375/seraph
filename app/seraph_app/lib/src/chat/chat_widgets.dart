@@ -444,6 +444,14 @@ class ChatMessageCard extends StatelessWidget {
                   )
                 else if (!isAssistant)
                   Text(message.content),
+                if (message.sourceImage case final source?) ...[
+                  const SizedBox(height: 8),
+                  ChatGeneratedImageCard(
+                    image: source,
+                    sessionId: sessionId ?? source.sessionId,
+                    fetchImage: fetchImage,
+                  ),
+                ],
                 if (isAssistant &&
                     message.status != ChatMessageStatus.failed &&
                     (showGeneratingIndicator ||
@@ -629,7 +637,7 @@ class ChatReferencePhotoRow extends StatelessWidget {
           (photo) => ChatLink(
             providerId: photo.providerId,
             path: photo.path,
-            label: photo.person,
+            label: photo.path.split('/').last,
           ),
         )
         .toList();
@@ -664,7 +672,7 @@ class ChatReferencePhotoRow extends StatelessWidget {
                       SizedBox(
                         width: 88,
                         child: Text(
-                          photos[index].person,
+                          citations[index].label,
                           textAlign: TextAlign.center,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -682,7 +690,8 @@ class ChatReferencePhotoRow extends StatelessWidget {
   }
 }
 
-/// A Generated Image in an answer. It is intentionally not a
+/// A Generated Image in an answer, or the chat's Source Image on the first
+/// user message ([ChatImage.isSource]). It is intentionally not a
 /// [ChatPhotoThumbnail]: the larger canvas, explicit label and separate
 /// authenticated chat fetch keep generated pixels visually and structurally
 /// distinct from library photos (FR-011).
@@ -788,11 +797,17 @@ class _ChatGeneratedImageCardState extends State<ChatGeneratedImageCard> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.auto_awesome_outlined,
-                        size: 18, color: colorScheme.primary),
+                    Icon(
+                        widget.image.isSource
+                            ? Icons.image_outlined
+                            : Icons.auto_awesome_outlined,
+                        size: 18,
+                        color: colorScheme.primary),
                     const SizedBox(width: 6),
                     Text(
-                      'Generated image',
+                      widget.image.isSource
+                          ? 'Original image'
+                          : 'Generated image',
                       style: Theme.of(context).textTheme.labelLarge?.copyWith(
                             color: colorScheme.primary,
                             fontWeight: FontWeight.bold,

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/chat/chat_image_view.dart';
+import 'package:seraph_app/src/chat/chat_models.dart';
 
 import '../gallery/gallery_test_support.dart';
 
@@ -41,6 +42,27 @@ void main() {
             return onePixelPng;
           },
         );
+
+    testWidgets('the Source Image preview is titled "Original image"', (tester) async {
+      await tester.pumpWidget(GetMaterialApp(
+        home: ChatImageView(
+          sessionId: 'session-1',
+          imageId: 'source-1',
+          image: ChatImage(
+            id: 'source-1',
+            sessionId: 'session-1',
+            mediaType: 'image/jpeg',
+            createdAt: DateTime.parse('2026-12-23T10:00:00Z'),
+            isSource: true,
+          ),
+          fetchImage: (sessionId, imageId) async => onePixelPng,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Original image'), findsOneWidget);
+      expect(find.text('Generated image'), findsNothing);
+    });
 
     testWidgets('tap hides and shows the app bar and system bars', (tester) async {
       await tester.pumpWidget(GetMaterialApp(home: preview()));

@@ -293,15 +293,45 @@ void main() {
     });
   });
 
+  testWidgets('the source image shows on the user message as the original',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: ChatMessageCard(
+            message: ChatMessage(
+              id: 'user-1',
+              role: 'user',
+              content: 'Make the sky pink',
+              createdAt: DateTime.parse('2026-12-23T10:00:00Z'),
+              citations: const [],
+              sourceImage: ChatImage(
+                id: 'source-1',
+                sessionId: 'session-1',
+                mediaType: 'image/jpeg',
+                createdAt: DateTime.parse('2026-12-23T10:00:00Z'),
+                isSource: true,
+              ),
+            ),
+            fetchImage: (sessionId, imageId) async => onePixelPng,
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    expect(find.text('Make the sky pink'), findsOneWidget);
+    expect(find.text('Original image'), findsOneWidget);
+    expect(find.text('Generated image'), findsNothing);
+  });
+
   group('reference photo proposals', () {
     const photos = [
       ChatReferencePhoto(
-        person: 'Anna',
         providerId: 'photos',
         path: '/2024/anna.jpg',
       ),
       ChatReferencePhoto(
-        person: 'Ben',
         providerId: 'photos',
         path: '/2024/ben.jpg',
       ),
@@ -350,8 +380,8 @@ void main() {
 
       expect(find.byType(ChatReferenceProposalCard), findsOneWidget);
       expect(find.byType(ChatPhotoThumbnail), findsNWidgets(2));
-      expect(find.text('Anna'), findsOneWidget);
-      expect(find.text('Ben'), findsOneWidget);
+      expect(find.text('anna.jpg'), findsOneWidget);
+      expect(find.text('ben.jpg'), findsOneWidget);
       expect(
         find.text('These photos will be sent to the external image service'),
         findsOneWidget,
@@ -430,7 +460,7 @@ void main() {
       expect(find.text('Generated image'), findsOneWidget);
       expect(find.text('Based on these photos'), findsOneWidget);
       expect(find.byType(ChatPhotoThumbnail), findsOneWidget);
-      expect(find.text('Anna'), findsOneWidget);
+      expect(find.text('anna.jpg'), findsOneWidget);
       final imageBottom = tester.getBottomLeft(find.byType(Image)).dy;
       final basedOnTop = tester.getTopLeft(find.text('Based on these photos')).dy;
       expect(basedOnTop, greaterThanOrEqualTo(imageBottom));
@@ -637,6 +667,35 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.filter.value.ai, isNull);
     });
+
+    for (final path in ['/Documents/scan.jpg', '/Documents/scan.bmp']) {
+      testWidgets('a reference that is not a Gallery Item opens in the file viewer: $path',
+          (tester) async {
+        await setUpGallery(itemCount: 3);
+        // Only a synced mirror can tell that a path is not a Gallery Item.
+        await mirror.recordSyncedAt(1);
+        await tester.pumpWidget(wrap(ChatMessage(
+          id: 'msg-proposal',
+          role: 'assistant',
+          content: 'Use this?',
+          createdAt: DateTime.parse('2026-04-12T00:00:00Z'),
+          citations: const [],
+          proposal: ChatReferenceProposal(
+            id: 'proposal-1',
+            status: ChatReferenceProposalStatus.open,
+            photos: [ChatReferencePhoto(providerId: 'space-a', path: path)],
+          ),
+        )));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(ChatPhotoThumbnail));
+        await tester.pumpAndSettle();
+
+        expect(Get.currentRoute, startsWith(FileViewerView.routeName));
+        expect(Get.parameters['path'], 'space-a$path');
+        expect(controller.filter.value.ai, isNull);
+      });
+    }
 
     testWidgets('a reply with only document citations shows no thumbnail strip',
         (tester) async {

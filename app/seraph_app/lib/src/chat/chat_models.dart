@@ -157,12 +157,10 @@ class ChatLink {
 /// metadata only; the bytes remain in their original Space.
 class ChatReferencePhoto {
   const ChatReferencePhoto({
-    required this.person,
     required this.providerId,
     required this.path,
   });
 
-  final String person;
   final String providerId;
   final String path;
 
@@ -172,7 +170,6 @@ class ChatReferencePhoto {
     }
     final parsed = json.cast<String, dynamic>();
     return ChatReferencePhoto(
-      person: parsed['person'] as String? ?? '',
       providerId: parsed['provider_id'] as String? ?? '',
       path: parsed['path'] as String? ?? '',
     );
@@ -236,6 +233,7 @@ class ChatImage {
     required this.createdAt,
     this.basedOnId,
     this.referencePhotos = const [],
+    this.isSource = false,
   });
 
   final String id;
@@ -245,7 +243,12 @@ class ChatImage {
   final String? basedOnId;
   final List<ChatReferencePhoto> referencePhotos;
 
-  factory ChatImage.fromJson(dynamic json, {String? sessionId}) {
+  /// True for a chat's Source Image: the user's own picture, not a generated
+  /// one.
+  final bool isSource;
+
+  factory ChatImage.fromJson(dynamic json,
+      {String? sessionId, bool isSource = false}) {
     if (json is! Map) {
       throw FormatException('Unknown chat image payload: $json');
     }
@@ -262,6 +265,7 @@ class ChatImage {
       referencePhotos: ((parsed['reference_photos'] as List?) ?? const [])
           .map(ChatReferencePhoto.fromJson)
           .toList(),
+      isSource: isSource,
     );
   }
 }
@@ -330,6 +334,7 @@ class ChatMessage {
     this.images = const [],
     this.activity,
     this.proposal,
+    this.sourceImage,
   });
 
   final String id;
@@ -341,6 +346,9 @@ class ChatMessage {
   final String? error;
   final List<ChatImage> images;
   final ChatReferenceProposal? proposal;
+
+  /// The image the user chose to refine; on the first user message only.
+  final ChatImage? sourceImage;
 
   /// The current stream activity, if any. `generating_image` is the US1
   /// progress state; the next non-status event clears it.
@@ -369,6 +377,7 @@ class ChatMessage {
       status: status ?? this.status,
       error: error ?? this.error,
       images: images ?? this.images,
+      sourceImage: sourceImage,
       activity: identical(activity, _unset) ? this.activity : activity as String?,
       proposal: identical(proposal, _unset)
           ? this.proposal
@@ -412,6 +421,10 @@ class ChatMessage {
       proposal: parsed['proposal'] == null
           ? null
           : ChatReferenceProposal.fromJson(parsed['proposal']),
+      sourceImage: parsed['source_image'] == null
+          ? null
+          : ChatImage.fromJson(parsed['source_image'],
+              sessionId: sessionId, isSource: true),
     );
   }
 }
