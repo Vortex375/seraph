@@ -39,6 +39,9 @@ type TokenStore interface {
 	// and to false if no token is stored at all (meaning no password will be sucessful for this user)
 	getTokenWithPassword(context context.Context, username string, password string) (string, bool, error)
 
+	// Returns the bcrypt hash of the app password stored for the username, or "" if there is none
+	getPasswordHash(context context.Context, username string) (string, error)
+
 	// Deletes the stored token for this user, if any
 	deleteToken(context context.Context, userId string) error
 }
@@ -115,6 +118,25 @@ func (store *tokenStore) getTokenWithPassword(context context.Context, username 
 
 	return token.RefreshToken, true, nil
 
+}
+
+func (store *tokenStore) getPasswordHash(context context.Context, username string) (string, error) {
+	filter := TokenPrototype{}
+	filter.UserName.Set(username)
+
+	res := store.tokens.FindOne(context, filter)
+	if errors.Is(res.Err(), mongo.ErrNoDocuments) {
+		return "", nil
+	}
+	if res.Err() != nil {
+		return "", res.Err()
+	}
+
+	token := Token{}
+	if err := res.Decode(&token); err != nil {
+		return "", err
+	}
+	return token.Password, nil
 }
 
 func (store *tokenStore) deleteToken(context context.Context, userId string) error {

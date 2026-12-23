@@ -20,15 +20,22 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-contrib/sessions"
@@ -37,6 +44,7 @@ import (
 	"github.com/spf13/viper"
 	cachecontrol "go.eigsys.de/gin-cachecontrol/v2"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/google/uuid"
 	"go.uber.org/fx"
@@ -84,21 +92,37 @@ type Auth interface {
 type oidcAuth struct {
 	log            *slog.Logger
 	configUrl      string
-	provider       *oidc.Provider
 	resourceServer rs.ResourceServer
 	config         *oauth2.Config
 	offlineConfig  *oauth2.Config
 	verifier       *oidc.IDTokenVerifier
 
-	appClientId string
+	appClientId    string
+	allowedClients []string
+	// warnNoClient logs once that introspection returned neither client_id nor aud
+	warnNoClient sync.Once
 
-	passwordCache      jetstream.KeyValue
+	// passwordCacheKey is random per process: HMAC keys for the password cache.
+	// Instances therefore do not share password cache entries, which is fine (they re-authenticate).
+	passwordCacheKey []byte
+	passwordCache    jetstream.KeyValue
+	// introspection cache is keyed by hex(SHA-256(access token)), never by the token itself
 	introspectionCache jetstream.KeyValue
 
 	tokenStore TokenStore
 
 	spaceAdminClaimKey string
 }
+
+// passwordCacheEntry is the value of a password cache entry. The entry is only used while
+// Expires is in the future and PasswordHash still matches the token store (see getTokenFromPasswordCache).
+type passwordCacheEntry struct {
+	Token        *oauth2.Token `json:"token"`
+	PasswordHash string        `json:"passwordHash"`
+	Expires      time.Time     `json:"expires"`
+}
+
+const passwordCacheTTL = 5 * time.Minute
 
 type userIdKey struct{}
 type introspectionClaimsKey struct{}
@@ -112,6 +136,7 @@ func New(p Params) (Result, error) {
 	p.Viper.SetDefault("auth.clientId", "seraph")
 	p.Viper.SetDefault("auth.appClientId", "seraph-app")
 	p.Viper.SetDefault("auth.clientScopes", make([]string, 0))
+	p.Viper.SetDefault("auth.allowedClients", make([]string, 0))
 
 	if !p.Viper.GetBool("auth.enabled") {
 		log.Warn("AUTHENTICATION DISABLED via auth.enabled parameter!! Access to all APIs and data is granted without login.")
@@ -125,6 +150,7 @@ func New(p Params) (Result, error) {
 	clientScopes := p.Viper.GetStringSlice("auth.clientScopes")
 	redirectURL := p.Viper.GetString("auth.redirectURL")
 	appClientId := p.Viper.GetString("auth.appClientId")
+	allowedClients := p.Viper.GetStringSlice("auth.allowedClients")
 	ctx := context.Background()
 
 	log.Info("oidc configuration", "issuer", configURL, "clientId", clientID, "clientScopes", clientScopes, "redirectUrl", redirectURL)
@@ -165,9 +191,14 @@ func New(p Params) (Result, error) {
 		Scopes: append(append(make([]string, 0, len(scopes)+1), scopes...), oidc.ScopeOfflineAccess),
 	}
 
+	cacheKey := make([]byte, 32)
+	if _, err := rand.Read(cacheKey); err != nil {
+		return Result{}, err
+	}
+
 	passwordCache, err := p.Js.CreateOrUpdateKeyValue(context.Background(), jetstream.KeyValueConfig{
 		Bucket: "SERAPH_AUTH_PASSWORD",
-		TTL:    5 * time.Minute,
+		TTL:    passwordCacheTTL,
 	})
 	if err != nil {
 		return Result{}, err
@@ -175,7 +206,7 @@ func New(p Params) (Result, error) {
 
 	introspectionCache, err := p.Js.CreateOrUpdateKeyValue(context.Background(), jetstream.KeyValueConfig{
 		Bucket: "SERAPH_AUTH_INTROSPECTION",
-		TTL:    5 * time.Minute,
+		TTL:    passwordCacheTTL,
 	})
 	if err != nil {
 		return Result{}, err
@@ -187,15 +218,16 @@ func New(p Params) (Result, error) {
 	auth := &oidcAuth{
 		log:                log,
 		configUrl:          configURL,
-		provider:           provider,
 		resourceServer:     resourceServer,
 		config:             &oauth2Config,
 		offlineConfig:      &offlineConfig,
 		verifier:           verifier,
+		passwordCacheKey:   cacheKey,
 		passwordCache:      passwordCache,
 		introspectionCache: introspectionCache,
 		tokenStore:         NewTokenStore(p.Db),
 		appClientId:        appClientId,
+		allowedClients:     allowedClients,
 		spaceAdminClaimKey: spaceAdminClaimKey,
 	}
 
@@ -258,8 +290,17 @@ func (a *oidcAuth) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicApiGr
 				Username string `json:"preferred_username"`
 			}{}
 			idToken.Claims(&claims)
+			// without a username or refresh token the app password could never be used
+			if claims.Username == "" || oauth2Token.RefreshToken == "" {
+				ctx.AbortWithError(http.StatusInternalServerError, errors.New("auth: refusing to register app password: missing preferred_username or refresh token"))
+				return
+			}
 			a.log.Info("Registering new auth password", "username", claims.Username)
-			a.tokenStore.registerTokenWithPassword(ctx, idToken.Subject, claims.Username, password, oauth2Token.RefreshToken)
+			err = a.tokenStore.registerTokenWithPassword(ctx, idToken.Subject, claims.Username, password, oauth2Token.RefreshToken)
+			if err != nil {
+				ctx.AbortWithError(http.StatusInternalServerError, fmt.Errorf("auth: failed to register app password: %w", err))
+				return
+			}
 		} else {
 			setUserId(ctx, idToken.Subject)
 			storeTokenToSession(sess, oauth2Token)
@@ -308,8 +349,10 @@ func (a *oidcAuth) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicApiGr
 
 		sess := sessions.Default(ctx)
 
-		nonce := sess.Get("auth_register_password_nonce")
+		// the nonce is single-use: consume it (persisted) whether or not it matches
+		nonce, _ := sess.Get("auth_register_password_nonce").(string)
 		sess.Delete("auth_register_password_nonce")
+		sess.Save()
 		if nonce == "" || nonce != body.Nonce {
 			ctx.AbortWithError(http.StatusBadRequest, errors.New("invalid nonce"))
 			return
@@ -323,6 +366,10 @@ func (a *oidcAuth) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicApiGr
 	})
 
 	authGroup.DELETE("/password", func(ctx *gin.Context) {
+		// no middleware runs on /auth, so authenticate here (session or Bearer)
+		if !a.AuthMiddleware(false, "")(ctx) {
+			return
+		}
 		userId := a.GetUserId(ctx.Request.Context())
 		if userId == "" {
 			ctx.AbortWithStatus(http.StatusForbidden)
@@ -330,8 +377,9 @@ func (a *oidcAuth) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicApiGr
 		}
 
 		sess := sessions.Default(ctx)
-		nonce := sess.Get("auth_register_password_nonce")
+		nonce, _ := sess.Get("auth_register_password_nonce").(string)
 		sess.Delete("auth_register_password_nonce")
+		sess.Save()
 		queryNonce := ctx.Query("nonce")
 		if nonce == "" || nonce != queryNonce {
 			ctx.AbortWithError(http.StatusBadRequest, errors.New("invalid nonce"))
@@ -387,48 +435,53 @@ func (a *oidcAuth) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicApiGr
 			return
 		}
 
+		// store the (possibly rotated) token back to the session
+		storeTokenToSession(sess, token)
+		sess.Save()
+
 		toParam := ctx.Query("to")
 		if toParam != "" {
-			ctx.Redirect(http.StatusFound, toParam)
+			ctx.Redirect(http.StatusFound, a.safeRedirect(ctx.Request, toParam))
 			return
 		}
 
-		var idToken *oidc.IDToken = nil
-		var idTokenClaims *json.RawMessage = new(json.RawMessage) // ID Token payload is just JSON.
-
-		if rawIDToken, ok := token.Extra("id_token").(string); ok {
-			var err error
-			idToken, err = a.verifier.Verify(ctx.Request.Context(), rawIDToken)
-			if err == nil {
-				idToken.Claims(&idTokenClaims)
-			}
-		}
-
-		var userInfoClaims *json.RawMessage = new(json.RawMessage)
-		userInfo, err := a.provider.UserInfo(ctx.Request.Context(), oauth2.StaticTokenSource(token))
-		if err == nil {
-			userInfo.Claims(&userInfoClaims)
-		}
-
-		introspectionResponse, _ := rs.Introspect[*zoidc.IntrospectionResponse](ctx.Request.Context(), a.resourceServer, token.AccessToken)
-
-		resp := struct {
-			OAuth2Token           *oauth2.Token
-			IDToken               *oidc.IDToken
-			IDTokenClaims         *json.RawMessage
-			UserInfo              *oidc.UserInfo
-			UserInfoClaims        *json.RawMessage
-			IntrospectionResponse *zoidc.IntrospectionResponse
-		}{token, idToken, idTokenClaims, userInfo, userInfoClaims, introspectionResponse}
-
-		data, err := json.MarshalIndent(resp, "", "  ")
-		if err != nil {
-			ctx.AbortWithError(http.StatusInternalServerError, err)
-			return
-		}
-
-		ctx.Data(http.StatusOK, gin.MIMEJSON, data)
+		// the tokens are never sent to the client: the session cookie is HttpOnly
+		ctx.JSON(http.StatusOK, struct{}{})
 	})
+}
+
+// safeRedirect returns to unless it is a redirect target this server may send the user to:
+// a relative path starting with "/" (not "//" or "/\"), or an http(s) URL without userinfo
+// whose host is the request's host or the host of the configured redirect URL. Anything else returns "/".
+func (a *oidcAuth) safeRedirect(req *http.Request, to string) string {
+	for _, r := range to {
+		if unicode.IsControl(r) || r == '\\' {
+			return "/"
+		}
+	}
+
+	if strings.HasPrefix(to, "/") {
+		if strings.HasPrefix(to, "//") {
+			return "/"
+		}
+		return to
+	}
+
+	u, err := url.Parse(to)
+	if err != nil || !u.IsAbs() {
+		return "/"
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" {
+		return "/"
+	}
+
+	if strings.EqualFold(u.Host, req.Host) {
+		return to
+	}
+	if redirect, err := url.Parse(a.config.RedirectURL); err == nil && redirect.Host != "" && strings.EqualFold(u.Host, redirect.Host) {
+		return to
+	}
+	return "/"
 }
 
 func (a *oidcAuth) AuthMiddleware(passwordAuth bool, realm string) func(*gin.Context) bool {
@@ -437,6 +490,8 @@ func (a *oidcAuth) AuthMiddleware(passwordAuth bool, realm string) func(*gin.Con
 		var token *oauth2.Token
 		var err error
 		var bearerAuth bool
+		// set when the token was read from the password cache
+		var cached *passwordCacheEntry
 
 		// if Authorization header is present, use it
 		authHeader := ctx.GetHeader("Authorization")
@@ -444,7 +499,12 @@ func (a *oidcAuth) AuthMiddleware(passwordAuth bool, realm string) func(*gin.Con
 			// first, check for Authorization: Bearer
 			token, err = a.getBearerToken(ctx)
 			if err != nil {
-				ctx.AbortWithError(http.StatusBadRequest, err)
+				if !passwordAuth {
+					ctx.AbortWithError(http.StatusBadRequest, err)
+					return false
+				}
+				// malformed Authorization header on a route that accepts passwords: ask for credentials
+				a.authenticationFailed(ctx, false, passwordAuth, realm)
 				return false
 			}
 
@@ -455,10 +515,13 @@ func (a *oidcAuth) AuthMiddleware(passwordAuth bool, realm string) func(*gin.Con
 			// when passwordAuth is enabled, check for Authorization: Basic
 			if token == nil && passwordAuth {
 				// re-use password authentication from cache
-				token, err = a.getTokenFromPasswordCache(ctx)
+				cached, err = a.getTokenFromPasswordCache(ctx)
 				if err != nil {
 					ctx.AbortWithError(http.StatusInternalServerError, err)
 					return false
+				}
+				if cached != nil {
+					token = cached.Token
 				}
 
 				// retrieve token from token store
@@ -542,10 +605,12 @@ func (a *oidcAuth) AuthMiddleware(passwordAuth bool, realm string) func(*gin.Con
 			// if no Authorization header was used, token is stored to session
 			storeTokenToSession(sess, token)
 			sess.Save()
-		} else {
+		} else if passwordAuth && !bearerAuth {
 			// if Authorization: Basic was used, the token obtained via password is cached
 			// (bearer token is never cached)
-			a.addTokenToPasswordCache(ctx, token)
+			if err := a.addTokenToPasswordCache(ctx, cached, token); err != nil {
+				a.log.Error("error putting token to password cache", "error", err)
+			}
 		}
 
 		return true
@@ -572,7 +637,12 @@ func (a *oidcAuth) sendRedirect(ctx *gin.Context) {
 
 	state := uuid.New().String()
 	sess.Set("auth_state", state)
-	sess.Set("auth_callback_redirect", ctx.Request.URL.String())
+	// the redirect target is kept in the session; an overlong one is not stored (the callback then does not redirect)
+	if redirect := ctx.Request.URL.String(); len(redirect) <= 2048 {
+		sess.Set("auth_callback_redirect", redirect)
+	} else {
+		sess.Delete("auth_callback_redirect")
+	}
 	sess.Save()
 	ctx.Redirect(http.StatusFound, a.config.AuthCodeURL(state))
 }
@@ -610,71 +680,98 @@ func (a *oidcAuth) getBearerToken(ctx *gin.Context) (*oauth2.Token, error) {
 	return nil, nil
 }
 
-func (a *oidcAuth) getTokenFromPasswordCache(ctx *gin.Context) (*oauth2.Token, error) {
-	authHeader := ctx.GetHeader("Authorization")
-	if authHeader != "" {
-		parts := strings.Split(authHeader, " ")
-		if len(parts) != 2 {
-			return nil, errors.New("auth: invalid Authorization header")
-		}
-		if !strings.EqualFold("Basic", parts[0]) {
+// passwordCacheKeyFor returns the NATS KV key for Basic credentials. It is an HMAC keyed with
+// a per-process random key, so neither the password nor a reusable hash of it is stored in NATS.
+func (a *oidcAuth) passwordCacheKeyFor(username, password string) string {
+	mac := hmac.New(sha256.New, a.passwordCacheKey)
+	mac.Write([]byte(username + ":" + password))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// getTokenFromPasswordCache returns the cached entry for the Basic credentials, or nil on a miss.
+// An entry is a miss when it expired or when the app password stored for the user changed since it was cached.
+func (a *oidcAuth) getTokenFromPasswordCache(ctx *gin.Context) (*passwordCacheEntry, error) {
+	username, password, ok := ctx.Request.BasicAuth()
+	if !ok {
+		return nil, nil
+	}
+	key := a.passwordCacheKeyFor(username, password)
+
+	kv, err := a.passwordCache.Get(ctx, key)
+	if err != nil {
+		if errors.Is(err, jetstream.ErrKeyNotFound) || errors.Is(err, jetstream.ErrKeyDeleted) {
 			return nil, nil
 		}
-		kv, err := a.passwordCache.Get(ctx, parts[1])
-		if err != nil {
-			if errors.Is(err, jetstream.ErrKeyNotFound) || errors.Is(err, jetstream.ErrKeyDeleted) {
-				return nil, nil
-			}
-			return nil, err
-		}
-		token := oauth2.Token{}
-		err = json.Unmarshal(kv.Value(), &token)
-		if err != nil {
-			a.log.Error("error retrieving token from password cache", "error", err)
-			err = a.passwordCache.Delete(ctx, parts[1])
-			return nil, err
-		}
-		return &token, nil
+		return nil, err
 	}
-	return nil, nil
+
+	entry := passwordCacheEntry{}
+	if err := json.Unmarshal(kv.Value(), &entry); err != nil || entry.Token == nil {
+		a.log.Error("error retrieving token from password cache", "error", err)
+		a.passwordCache.Delete(ctx, key)
+		return nil, nil
+	}
+
+	if time.Now().After(entry.Expires) {
+		a.passwordCache.Delete(ctx, key)
+		return nil, nil
+	}
+
+	// revoked or changed app passwords must stop working at once, on every instance
+	currentHash, err := a.tokenStore.getPasswordHash(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+	if currentHash != entry.PasswordHash {
+		a.passwordCache.Delete(ctx, key)
+		return nil, nil
+	}
+
+	return &entry, nil
 }
 
 func (a *oidcAuth) deleteTokenFromPasswordCache(ctx *gin.Context) error {
-	authHeader := ctx.GetHeader("Authorization")
-	if authHeader != "" {
-		parts := strings.Split(authHeader, " ")
-		if len(parts) != 2 {
-			return errors.New("auth: invalid Authorization header")
-		}
-		if !strings.EqualFold("Basic", parts[0]) {
-			return nil
-		}
-		return a.passwordCache.Delete(ctx, parts[1])
+	username, password, ok := ctx.Request.BasicAuth()
+	if !ok {
+		return nil
 	}
-	return nil
+	return a.passwordCache.Delete(ctx, a.passwordCacheKeyFor(username, password))
 }
 
-func (a *oidcAuth) addTokenToPasswordCache(ctx *gin.Context, token *oauth2.Token) error {
-	authHeader := ctx.GetHeader("Authorization")
-	if authHeader != "" {
-		parts := strings.Split(authHeader, " ")
-		if len(parts) != 2 {
-			return errors.New("auth: invalid Authorization header")
-		}
-		if !strings.EqualFold("Basic", parts[0]) {
-			return nil
-		}
+// addTokenToPasswordCache caches token for the Basic credentials of the request.
+// cached is the entry the token was read from, or nil if the token was obtained from the token store or directly.
+// An unchanged cached token is not written again, so its expiry is never extended.
+func (a *oidcAuth) addTokenToPasswordCache(ctx *gin.Context, cached *passwordCacheEntry, token *oauth2.Token) error {
+	username, password, ok := ctx.Request.BasicAuth()
+	if !ok {
+		return nil
+	}
 
-		data, err := json.Marshal(token)
-		if err != nil {
-			return err
-		}
+	if cached != nil && cached.Token.AccessToken == token.AccessToken && cached.Token.RefreshToken == token.RefreshToken {
+		return nil
+	}
 
-		_, err = a.passwordCache.Put(ctx, parts[1], data)
-
+	passwordHash, err := a.tokenStore.getPasswordHash(ctx, username)
+	if err != nil {
 		return err
 	}
-	return nil
+	// the stored app password changed in the meantime: do not cache a token for the old credentials
+	if passwordHash != "" && bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password)) != nil {
+		return nil
+	}
+
+	expires := time.Now().Add(passwordCacheTTL)
+	if cached != nil {
+		expires = cached.Expires
+	}
+
+	data, err := json.Marshal(passwordCacheEntry{Token: token, PasswordHash: passwordHash, Expires: expires})
+	if err != nil {
+		return err
+	}
+
+	_, err = a.passwordCache.Put(ctx, a.passwordCacheKeyFor(username, password), data)
+	return err
 }
 
 func (a *oidcAuth) getTokenFromTokenStore(ctx *gin.Context) (*oauth2.Token, bool, error) {
@@ -728,8 +825,15 @@ func (a *oidcAuth) getTokenFromSession(sess sessions.Session) (*oauth2.Token, er
 	return &token, nil
 }
 
+// introspectionCacheKey keys the introspection cache by a hash of the access token, never by the token itself
+func introspectionCacheKey(accessToken string) string {
+	sum := sha256.Sum256([]byte(accessToken))
+	return hex.EncodeToString(sum[:])
+}
+
 func (a *oidcAuth) introspectToken(ctx *gin.Context, token *oauth2.Token) (*zoidc.IntrospectionResponse, error) {
-	kv, err := a.introspectionCache.Get(ctx.Request.Context(), token.AccessToken)
+	cacheKey := introspectionCacheKey(token.AccessToken)
+	kv, err := a.introspectionCache.Get(ctx.Request.Context(), cacheKey)
 	if err != nil {
 		if !errors.Is(err, jetstream.ErrKeyNotFound) && !errors.Is(err, jetstream.ErrKeyDeleted) {
 			a.log.Error("error retrieving token introspection from cache", "error", err)
@@ -742,7 +846,7 @@ func (a *oidcAuth) introspectToken(ctx *gin.Context, token *oauth2.Token) (*zoid
 		err = json.Unmarshal(kv.Value(), &resp)
 		if err != nil {
 			a.log.Error("error retrieving token introspection from cache", "error", err)
-			a.introspectionCache.Delete(ctx.Request.Context(), token.AccessToken)
+			a.introspectionCache.Delete(ctx.Request.Context(), cacheKey)
 		} else {
 			return &resp, nil
 		}
@@ -758,7 +862,7 @@ func (a *oidcAuth) introspectToken(ctx *gin.Context, token *oauth2.Token) (*zoid
 		a.log.Error("error putting introspection value to cache", "error", err)
 		return nil, err
 	}
-	_, err = a.introspectionCache.Put(ctx.Request.Context(), token.AccessToken, data)
+	_, err = a.introspectionCache.Put(ctx.Request.Context(), cacheKey, data)
 	if err != nil {
 		a.log.Error("error putting introspection value to cache", "error", err)
 		return nil, err
@@ -789,7 +893,32 @@ func (a *oidcAuth) verifyToken(introspection *zoidc.IntrospectionResponse) bool 
 		}
 	}
 
-	return true
+	// check the token was issued to a client this server accepts
+	return a.clientAllowed(introspection)
+}
+
+// clientAllowed accepts tokens issued to the configured client, the app client, a client in
+// auth.allowedClients, or whose audience contains the configured client. client_id and aud are
+// both optional in token introspection (RFC 7662): when neither is returned the check cannot be made.
+func (a *oidcAuth) clientAllowed(introspection *zoidc.IntrospectionResponse) bool {
+	if introspection.ClientID == "" && len(introspection.Audience) == 0 {
+		a.warnNoClient.Do(func() {
+			a.log.Warn("token introspection returned neither client_id nor aud: accepting tokens without a client check")
+		})
+		return true
+	}
+
+	if introspection.ClientID != "" &&
+		(introspection.ClientID == a.config.ClientID || introspection.ClientID == a.appClientId || slices.Contains(a.allowedClients, introspection.ClientID)) {
+		return true
+	}
+
+	if slices.Contains(introspection.Audience, a.config.ClientID) {
+		return true
+	}
+
+	a.log.Warn("rejecting token issued to a client that is not allowed; add it to auth.allowedClients to accept it", "clientId", introspection.ClientID)
+	return false
 }
 
 func (a *oidcAuth) IsSpaceAdmin(ctx context.Context) bool {

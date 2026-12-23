@@ -16,7 +16,7 @@ auth:
   redirectUrl: http://localhost:8080/auth/callback
   # REQUIRED (when auth.enabled: true)
   # the client id
-  client: seraph
+  clientId: seraph
   # REQUIRED (when auth.enabled: true)
   # the client secret - setting this is required because Seraph uses token introspection
   # which requires the client to authenticate with the OIDC provider
@@ -26,12 +26,22 @@ auth:
   # seraph will deny access if the user's access token does not have the required scopes
   clientScopes:
     - seraph
+  # OPTIONAL (default: 'seraph-app')
+  # the public client id used by the Flutter app; tokens issued to it are accepted
+  appClientId: seraph-app
+  # OPTIONAL (default: none)
+  # additional OIDC client ids whose tokens are accepted. Tokens issued to any other client
+  # are rejected (a warning with the client id is logged so you can add it here)
+  # allowedClients:
+  #   - other-client
 
 # Configure the API gateway
 gateway:
   cookie:
-    # REQUIRED - secret used to encrypt the session cookie
-    secret: secret
+    # OPTIONAL (default: a random key generated at startup)
+    # secret used to sign the session cookie. Sessions are kept in memory only, so they
+    # do not survive a restart anyway; set a fixed secret only if you need stable cookies
+    # secret: <long random string>
   # OPTIONAL (default: ':8080')
   # address (host:port) on which the gateway's HTTP server listens
   address: :8080

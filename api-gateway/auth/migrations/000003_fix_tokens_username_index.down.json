@@ -1,0 +1,18 @@
+[
+  {
+    "dropIndexes": "tokens",
+    "index": "tokens_userName_idx"
+  },
+  {
+    "createIndexes": "tokens",
+    "indexes": [
+      {
+        "key": {
+          "username": 1
+        },
+        "name": "tokens_username_idx",
+        "unique": true
+      }
+    ]
+  }
+]

@@ -38,6 +38,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"umbasa.net/seraph/entities"
 )
 
 const subsonicApiKeyCollection = "subsonicApiKeys"
@@ -104,7 +105,10 @@ func setupApiKeyEnvironment() error {
 		return fmt.Errorf("migrations: %w", err)
 	}
 
-	client, err := mongo.Connect(options.Client().ApplyURI(url))
+	// same BSON registry as the production client (mongodb.NewClient), so Definable fields are encoded the same way
+	registry := bson.NewRegistry()
+	entities.RegisterEncoders(registry)
+	client, err := mongo.Connect(options.Client().ApplyURI(url).SetRegistry(registry))
 	if err != nil {
 		testcontainers.TerminateContainer(container)
 		return fmt.Errorf("connecting to mongo testcontainer: %w", err)

@@ -22,10 +22,10 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/Cyprinus12138/otelgin"
 	"github.com/gin-contrib/sessions"
-	"github.com/gin-contrib/sessions/memstore"
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/viper"
 	cachecontrol "go.eigsys.de/gin-cachecontrol/v2"
@@ -75,7 +75,6 @@ type gateway struct {
 }
 
 func New(p Params) Result {
-	p.Viper.SetDefault("gateway.cookie.secret", "secret")
 	p.Viper.SetDefault("gateway.address", ":8080")
 	p.Viper.SetDefault("gateway.appLocation", "/srv/app")
 	p.Viper.SetDefault("gateway.webAppLocation", "/srv/webapp")
@@ -97,18 +96,14 @@ func New(p Params) Result {
 
 func (g *gateway) Start(handlers []handler.GatewayHandler) {
 	engine := gin.New()
+	redact, restore := queryRedaction()
+	engine.Use(redact)
 	engine.Use(sloggin.New(g.logging.GetLogger("gin")))
+	engine.Use(restore)
 	engine.Use(gin.Recovery())
 	engine.Use(otelgin.Middleware("api-gateway"))
 
-	//TODO: secret
-	store := memstore.NewStore([]byte(g.viper.GetString("gateway.cookie.secret")))
-	store.Options(sessions.Options{
-		Path:     "/",
-		Secure:   true,
-		HttpOnly: true,
-		// SameSite: http.SameSiteStrictMode,
-	})
+	store := newSessionStoreFromSecret(g.viper.GetString("gateway.cookie.secret"))
 	engine.Use(sessions.Sessions("seraphsession", store))
 
 	authMiddleware := g.auth.AuthMiddleware(false, "")
@@ -159,6 +154,31 @@ func (g *gateway) Stop() {
 	g.server = nil
 	g.log.Info("HTTP Server closed")
 }
+
+// queryRedaction returns the middlewares that keep query strings out of the access log: the query
+// strings of /subsonic/ and /auth/ carry Subsonic API keys and OIDC codes. slog-gin reads
+// URL.RawQuery before it runs the rest of the chain, so redact (registered before sloggin) swaps the
+// query for "REDACTED" and restore (registered right after sloggin) puts the original back before
+// any handler or later middleware reads it.
+func queryRedaction() (redact gin.HandlerFunc, restore gin.HandlerFunc) {
+	redact = func(ctx *gin.Context) {
+		u := ctx.Request.URL
+		if u.RawQuery != "" && (strings.HasPrefix(u.Path, "/subsonic/") || strings.HasPrefix(u.Path, "/auth/")) {
+			ctx.Set(rawQueryKey, u.RawQuery)
+			u.RawQuery = "REDACTED"
+		}
+		ctx.Next()
+	}
+	restore = func(ctx *gin.Context) {
+		if raw, ok := ctx.Get(rawQueryKey); ok {
+			ctx.Request.URL.RawQuery = raw.(string)
+		}
+		ctx.Next()
+	}
+	return redact, restore
+}
+
+const rawQueryKey = "seraph.rawQuery"
 
 func getRoot(ctx *gin.Context) {
 	ctx.Redirect(http.StatusFound, "/app")
