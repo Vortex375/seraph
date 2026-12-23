@@ -1,0 +1,48 @@
+services:
+  nats:
+    ports: !override
+      - 54222:4222
+      - 58222:8222
+
+  mongodb:
+    ports: !override
+      - 57017:27017
+
+  agents-db:
+    ports: !override
+      - 55432:5432
+
+  agents-api:
+    image: seraph-agents-wp09-a1
+    ports: !override
+      - 58000:8000
+    environment:
+      # Fixture setup never starts a turn. These values also make any accidental
+      # model call fail against a closed local port instead of a paid provider.
+      OPENAI_API_KEY: wp09-no-paid-requests
+      OPENAI_BASE_URL: http://127.0.0.1:9
+      IMAGE_GENERATION_MODEL_NAME: ""
+      KB_INGEST_ENABLED: "false"
+      SERAPH_AUTH_ENABLED: "false"
+
+  api-gateway:
+    image: seraph-go-wp09-a1
+    build:
+      context: .
+      dockerfile: app/seraph_app/tool/wp09_go.Dockerfile
+    ports: !override
+      - 18080:8080
+
+  spaces:
+    image: seraph-go-wp09-a1
+    build:
+      context: .
+      dockerfile: app/seraph_app/tool/wp09_go.Dockerfile
+
+  file-provider-dir:
+    image: seraph-go-wp09-a1
+    build:
+      context: .
+      dockerfile: app/seraph_app/tool/wp09_go.Dockerfile
+    volumes: !override
+      - ${WP09_PROVIDER_DIR}:/data

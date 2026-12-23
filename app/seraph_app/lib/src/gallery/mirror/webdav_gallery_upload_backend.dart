@@ -21,16 +21,16 @@ import 'package:seraph_app/src/gallery/mirror/gallery_upload_backend.dart';
 /// only the UI wiring (`initial_binding.dart`) instantiates THIS class.
 ///
 /// Every WebDAV operation is wrapped in [withTokenRecovery]: a 401/403 from
-/// the gateway (the auth middleware's response to an expired access token -
-/// see [tokenRecoveryStatuses]'s own doc for why that is the SAME status a
-/// genuinely read-only Space produces) triggers one forced refresh via
+/// the gateway (the auth middleware's response to an expired access token;
+/// a read-only Space answers 405 instead, classified permanently by
+/// [translateWebDavError] without a refresh) triggers one forced refresh via
 /// [LoginController.refreshTokenIfNeeded] and a single retry. [FileService]
 /// reads the bearer from [LoginController.currentUser] before every
 /// request (`getRequestHeaders` → `setHeaders`), so the retry automatically
 /// uses the just-refreshed access token - this is the reactive safety net
 /// the proactive (cold start / resume) refresh triggers alone cannot
 /// guarantee covers the access token's short lifetime.
-class WebDavGalleryUploadBackend implements GalleryUploadBackend {
+class WebDavGalleryUploadBackend implements GalleryCreateOnlyBackend {
   WebDavGalleryUploadBackend(this.fileService);
 
   final FileService fileService;
@@ -106,6 +106,21 @@ class WebDavGalleryUploadBackend implements GalleryUploadBackend {
       // all - the same "not connected" case [statSize] recognises via a null
       // [FileService.stat] result. [withTokenRecovery] only catches
       // [DioException], so this propagates straight through to here.
+      throw GalleryUploadException(e.message);
+    }
+  }
+
+  @override
+  Future<bool> putIfAbsent(
+      String spaceProviderId, String path, Uint8List bytes) async {
+    try {
+      return await withTokenRecovery<bool>(
+        op: () => fileService.writeBytesIfAbsent(
+            _webDavPath(spaceProviderId, path), bytes),
+        refreshToken: _refreshToken,
+        translate: translateWebDavError,
+      );
+    } on StateError catch (e) {
       throw GalleryUploadException(e.message);
     }
   }

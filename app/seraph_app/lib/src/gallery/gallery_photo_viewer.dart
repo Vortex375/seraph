@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_browser_view.dart';
 import 'package:seraph_app/src/file_viewer/file_viewer_view.dart';
+import 'package:seraph_app/src/gallery/photo_pager_arrows.dart';
 import 'package:seraph_app/src/gallery/gallery_grid_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_image_loader.dart';
 import 'package:seraph_app/src/gallery/gallery_item_display.dart';
@@ -350,34 +351,39 @@ class _GalleryPhotoViewerViewState extends State<GalleryPhotoViewerView> {
           }
           return ValueListenableBuilder<bool>(
             valueListenable: _isZoomedIn,
-            builder: (context, zoomed, _) => PageView.builder(
+            builder: (context, zoomed, _) => PhotoPagerArrows(
               controller: _pageController,
               itemCount: total,
-              // Disable swipe-to-next-image while zoomed so a drag pans the
-              // photo instead of paging - identical to the file viewer's
-              // gating on `isZoomedIn`.
-              physics: zoomed
-                  ? const NeverScrollableScrollPhysics()
-                  : const PageScrollPhysics(),
-              onPageChanged: (index) {
-                _currentIndex.value = index;
-                controller.ensureRangeLoaded(index - 1, index + 1);
-              },
-              itemBuilder: (context, index) {
-                final item = _itemAt(index);
-                if (item == null) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                return GalleryPhotoPage(
-                  item: item,
-                  loader: loader,
-                  localLoader: localLoader,
-                  onToggleUi: _toggleUi,
-                  transformationController: _transformController,
-                  isZoomedIn: _isZoomedIn,
-                  faceOverlay: _faceOverlay,
-                );
-              },
+              visible: uiVisible && !zoomed,
+              child: PageView.builder(
+                controller: _pageController,
+                itemCount: total,
+                // Disable swipe-to-next-image while zoomed so a drag pans the
+                // photo instead of paging - identical to the file viewer's
+                // gating on `isZoomedIn`.
+                physics: zoomed
+                    ? const NeverScrollableScrollPhysics()
+                    : const PageScrollPhysics(),
+                onPageChanged: (index) {
+                  _currentIndex.value = index;
+                  controller.ensureRangeLoaded(index - 1, index + 1);
+                },
+                itemBuilder: (context, index) {
+                  final item = _itemAt(index);
+                  if (item == null) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  return GalleryPhotoPage(
+                    item: item,
+                    loader: loader,
+                    localLoader: localLoader,
+                    onToggleUi: _toggleUi,
+                    transformationController: _transformController,
+                    isZoomedIn: _isZoomedIn,
+                    faceOverlay: _faceOverlay,
+                  );
+                },
+              ),
             ),
           );
         }),

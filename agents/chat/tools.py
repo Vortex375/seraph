@@ -13,6 +13,10 @@ from chat.file_access import AgentFileAccessService
 from chat.gallery_client import GalleryAiUnavailable
 from chat.links import AgentLink, LinkCollector
 from chat.photo_query import PhotoQueryDraft, PhotoQueryResolver, PhotoSearchDirectory
+from documents.models import GeneratedImage, ReferenceProposal
+from images.client import ImageService
+from images.references import ReferencePhotoPipeline
+from images.store import ImageStore
 from knowledge.seraph_knowledge import SeraphKnowledgeBase, SeraphKnowledgeDocument
 from music.client import MusicClient
 
@@ -30,11 +34,24 @@ class ChatDeps:
     """Per-turn dependencies shared by the chat tools; tools add the Agent Links they surface to ``links``."""
 
     user_id: str
+    session_id: str
     knowledge: SeraphKnowledgeBase
     file_access: AgentFileAccessService | None = None
     gallery: PhotoSearchDirectory | None = None
     music: MusicClient | None = None
     utc_offset: int = 0
+    images: ImageService | None = None
+    image_store: ImageStore | None = None
+    # The turn's Reference Photo pipeline (pick and safe Thumbnail load); None when photo search
+    # or file access is not configured, which makes the image tools fail with an explicit reason.
+    references: ReferencePhotoPipeline | None = None
+    photo_search_used: bool = False
+    generation_attempted: bool = False
+    # Set before the first await of `propose_reference_photos`, so parallel calls in one turn
+    # cannot both pass the guard (the same pattern as `generation_attempted`).
+    proposal_attempted: bool = False
+    generated_image: GeneratedImage | None = None
+    proposal: ReferenceProposal | None = None
     links: LinkCollector = field(default_factory=LinkCollector)
 
     def files(self) -> AgentFileAccessService:
@@ -278,6 +295,9 @@ async def search_photos(
         captured_to: Last capture day, YYYY-MM-DD, inclusive.
         tag: One content tag.
     """
+    # Set this before validation or the first await: every search attempt, including an empty or failed one,
+    # blocks image generation for the rest of this turn. ChatDeps is fresh for the next turn.
+    ctx.deps.photo_search_used = True
     if not any([text, people, place, captured_from, captured_to, tag]):
         raise ModelRetry("give at least one of text, people, place, captured_from, captured_to or tag")
     try:

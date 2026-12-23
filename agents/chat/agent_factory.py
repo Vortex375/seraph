@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from pydantic_ai import (
     Agent,
     AgentRunResultEvent,
+    FunctionToolCallEvent,
     ModelMessage,
     ModelMessagesTypeAdapter,
     PartDeltaEvent,
@@ -21,10 +22,20 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from chat.file_access import AgentFileAccessService
+from chat.image_tools import IMAGE_TOOLS
 from chat.music_tools import MUSIC_TOOLS
 from chat.photo_query import PhotoQueryParser, PhotoQueryResolver, PhotoSearchDirectory
-from chat.prompts import DOCUMENT_CHAT_PROMPT, TITLE_PROMPT, current_datetime
+from chat.prompts import (
+    DOCUMENT_CHAT_PROMPT,
+    IMAGE_GENERATION_DISABLED_PROMPT,
+    IMAGE_GENERATION_PROMPT,
+    TITLE_PROMPT,
+    current_datetime,
+)
 from chat.tools import BASE_TOOLS, FILE_TOOLS, ChatDeps
+from images.client import ImageService
+from images.references import ReferencePhotoPipeline
+from images.store import ImageStore
 from knowledge.seraph_knowledge import Retriever, ScopeProvider, SeraphKnowledgeBase
 from music.client import MusicClient
 
@@ -58,6 +69,14 @@ def dump_history(history: list[ModelMessage]) -> Any:
     return ModelMessagesTypeAdapter.dump_python(history, mode="json")
 
 
+@dataclass(frozen=True)
+class ImageGenerationStarted:
+    """The image tool is about to execute; the API turns this into a progress event."""
+
+
+ChatStreamItem = str | ImageGenerationStarted
+
+
 @dataclass
 class ChatAgent:
     """One chat turn: the agent, its tool deps, and the session's message history (extended by ``stream``)."""
@@ -66,16 +85,41 @@ class ChatAgent:
     deps: ChatDeps
     history: list[ModelMessage] = field(default_factory=list)
 
-    async def stream(self, user_input: str, run_id: str) -> AsyncIterator[str]:
-        """Run the turn and yield the reply's text deltas; ``run_id`` tags every message the run adds."""
+    async def stream(self, user_input: str, run_id: str) -> AsyncIterator[ChatStreamItem]:
+        """Run the turn and yield text deltas and tool-progress markers; ``run_id`` tags added messages."""
         async with self.agent.run_stream_events(
             user_input, message_history=self.history, deps=self.deps, run_id=run_id
         ) as events:
+            image_status_sent = False
+            # Text parts from separate model responses (e.g. before and after a tool call) arrive without any
+            # separator; a paragraph break keeps "…landscape." and "Here's…" from running together.
+            text_sent = False
+            pending_break = False
+
+            def text(chunk: str) -> str:
+                nonlocal text_sent, pending_break
+                if pending_break:
+                    pending_break = False
+                    chunk = "\n\n" + chunk
+                text_sent = True
+                return chunk
+
             async for event in events:
-                if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart) and event.part.content:
-                    yield event.part.content
+                if (
+                    isinstance(event, FunctionToolCallEvent)
+                    and event.part.tool_name == "generate_image"
+                    and event.args_valid is True
+                    and not image_status_sent
+                ):
+                    image_status_sent = True
+                    yield ImageGenerationStarted()
+                elif isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+                    pending_break = text_sent
+                    if event.part.content:
+                        yield text(event.part.content)
                 elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
-                    yield event.delta.content_delta
+                    if event.delta.content_delta:
+                        yield text(event.delta.content_delta)
                 elif isinstance(event, AgentRunResultEvent):
                     self.history = event.result.all_messages()
 
@@ -89,6 +133,9 @@ class AgentFactory:
         file_access_factory: Callable[[], AgentFileAccessService] | None = None,
         gallery: PhotoSearchDirectory | None = None,
         music: MusicClient | None = None,
+        images: ImageService | None = None,
+        image_store: ImageStore | None = None,
+        references_factory: Callable[[AgentFileAccessService], ReferencePhotoPipeline] | None = None,
     ) -> None:
         self._model = model
         self._retrieval_service = retrieval_service
@@ -98,11 +145,22 @@ class AgentFactory:
         self._file_access_factory = file_access_factory
         self._gallery = gallery
         self._music = music
+        self._images = images
+        self._image_store = image_store
+        # Called once per turn with the turn's file access: the Reference Photo pipeline's
+        # Space-resolution cache must live exactly one turn, like the file access service's.
+        self._references_factory = references_factory
         self._title_agent = Agent(model, name="seraph-titles", instructions=TITLE_PROMPT)
         # Built once, like the title agent; None when no gallery client is configured.
         self._photo_query_parser: PhotoQueryParser | None = None
         if gallery is not None:
             self._photo_query_parser = PhotoQueryParser(model, PhotoQueryResolver(gallery))
+
+    async def aclose(self) -> None:
+        """Close provider resources owned by the configured image client, if any."""
+        close = getattr(self._images, "aclose", None)
+        if callable(close):
+            await close()
 
     @property
     def photo_query_parser(self) -> PhotoQueryParser | None:
@@ -113,7 +171,7 @@ class AgentFactory:
         """A short title for a chat, from its first user message."""
         return (await self._title_agent.run(first_message)).output
 
-    def create(self, user_id: str, history: list[ModelMessage]) -> ChatAgent:
+    def create(self, user_id: str, history: list[ModelMessage], session_id: str) -> ChatAgent:
         file_access = self._file_access_factory() if self._file_access_factory is not None else None
         agent = Agent(
             self._model,
@@ -124,17 +182,32 @@ class AgentFactory:
                 *BASE_TOOLS,
                 *(FILE_TOOLS if file_access is not None else []),
                 *(MUSIC_TOOLS if self._music is not None else []),
+                *(IMAGE_TOOLS if self._images is not None else []),
             ],
         )
+
+        def image_generation_instructions() -> str:
+            return IMAGE_GENERATION_PROMPT if self._images is not None else IMAGE_GENERATION_DISABLED_PROMPT
+
+        agent.instructions(name="image_generation")(image_generation_instructions)
         # Appended to history when it changes, so the time stays current without invalidating the cached prefix.
         agent.instructions(name="current_datetime", on_change="append")(current_datetime)
         knowledge = SeraphKnowledgeBase(self._retrieval_service, self._spaces_client, user_id)
+        references = (
+            self._references_factory(file_access)
+            if self._references_factory is not None and file_access is not None
+            else None
+        )
         deps = ChatDeps(
             user_id=user_id,
+            session_id=session_id,
             knowledge=knowledge,
             file_access=file_access,
             gallery=self._gallery,
             music=self._music,
+            images=self._images,
+            image_store=self._image_store,
+            references=references,
             utc_offset=_server_utc_offset(),
         )
         return ChatAgent(agent=agent, deps=deps, history=history)

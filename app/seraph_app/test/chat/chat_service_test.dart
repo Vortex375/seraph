@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -60,6 +61,71 @@ void main() {
     expect(message.citations[1].isNavigable, isFalse);
     expect(message.status, ChatMessageStatus.failed);
     expect(message.error, 'upstream provider error');
+    expect(message.images, isEmpty,
+        reason: 'messages from older servers have no images field');
+    expect(message.proposal, isNull,
+        reason: 'messages from older servers have no proposal field');
+  });
+
+  test('chat message decodes a reference photo proposal', () {
+    final message = ChatMessage.fromJson({
+      'id': 'assistant-proposal',
+      'role': 'assistant',
+      'content': 'Use these photos?',
+      'created_at': '2026-04-12T00:00:03Z',
+      'citations': [],
+      'proposal': {
+        'id': 'proposal-1',
+        'status': 'open',
+        'photos': [
+          {'person': 'Anna', 'provider_id': 'photos', 'path': '/2024/a.jpg'},
+          {'person': 'Anna', 'provider_id': 'photos', 'path': '/2024/b.jpg'},
+        ],
+      },
+    });
+
+    final proposal = message.proposal;
+    expect(proposal, isNotNull);
+    expect(proposal!.id, 'proposal-1');
+    expect(proposal.status, ChatReferenceProposalStatus.open);
+    expect(proposal.photos, hasLength(2));
+    expect(proposal.photos[0].person, 'Anna');
+    expect(proposal.photos[0].providerId, 'photos');
+    expect(proposal.photos[0].path, '/2024/a.jpg');
+    expect(proposal.photos[1].path, '/2024/b.jpg');
+  });
+
+  test('chat message decodes generated images and keeps their metadata', () {
+    final message = ChatMessage.fromJson({
+      'id': 'assistant-image',
+      'role': 'assistant',
+      'content': 'Here it is.',
+      'created_at': '2026-04-12T00:00:03Z',
+      'citations': [],
+      'images': [
+        {
+          'id': 'image-1',
+          'session_id': 'session-1',
+          'media_type': 'image/png',
+          'created_at': '2026-04-12T00:00:04Z',
+          'based_on_id': null,
+          'reference_photos': [
+            {'person': 'Anna', 'provider_id': 'photos', 'path': '/2024/a.jpg'},
+          ],
+        },
+      ],
+    }, sessionId: 'session-1');
+
+    expect(message.images, hasLength(1));
+    final image = message.images.single;
+    expect(image.id, 'image-1');
+    expect(image.sessionId, 'session-1');
+    expect(image.mediaType, 'image/png');
+    expect(image.createdAt, DateTime.parse('2026-04-12T00:00:04Z'));
+    expect(image.basedOnId, isNull);
+    expect(image.referencePhotos.single.person, 'Anna');
+    expect(image.referencePhotos.single.providerId, 'photos');
+    expect(image.referencePhotos.single.path, '/2024/a.jpg');
   });
 
   test('chat message decode recognizes running status', () {
@@ -105,7 +171,7 @@ void main() {
 
   group('ChatService', () {
     late SettingsController settingsController;
-    late LoginController loginController;
+    late _FakeLoginController loginController;
     late Dio dio;
     late _FakeStreamHttpClient httpClient;
     late ChatService service;
@@ -157,6 +223,64 @@ void main() {
       expect(sessions.single.lastMessageAt.toUtc(), DateTime.parse('2026-04-12T00:00:20Z'));
     });
 
+    test('fetchImage authenticates and retries once after a token refresh', () async {
+      var attempts = 0;
+      final authorizationHeaders = <String?>[];
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            attempts++;
+            authorizationHeaders.add(options.headers['Authorization'] as String?);
+            expect(options.path, '/api/v1/chat/sessions/session-1/images/image-1');
+            expect(options.responseType, ResponseType.bytes);
+            if (attempts == 1) {
+              handler.reject(DioException(
+                requestOptions: options,
+                response: Response(requestOptions: options, statusCode: 401),
+                type: DioExceptionType.badResponse,
+              ));
+            } else {
+              handler.resolve(Response<List<int>>(
+                requestOptions: options,
+                data: Uint8List.fromList([1, 2, 3]),
+                statusCode: 200,
+              ));
+            }
+          },
+        ),
+      );
+
+      final bytes = await service.fetchImage('session-1', 'image-1');
+
+      expect(bytes, Uint8List.fromList([1, 2, 3]));
+      expect(attempts, 2);
+      expect(authorizationHeaders, ['Bearer access-token', 'Bearer refreshed-token']);
+      expect(loginController.refreshTokenIfNeededCalls, [true]);
+    });
+
+    test('fetchImage does not retry a missing image', () async {
+      var attempts = 0;
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            attempts++;
+            handler.reject(DioException(
+              requestOptions: options,
+              response: Response(requestOptions: options, statusCode: 404),
+              type: DioExceptionType.badResponse,
+            ));
+          },
+        ),
+      );
+
+      await expectLater(
+        service.fetchImage('session-1', 'missing'),
+        throwsA(isA<DioException>()),
+      );
+      expect(attempts, 1);
+      expect(loginController.refreshTokenIfNeededCalls, isEmpty);
+    });
+
     test('sendMessageAndStreamReply posts a streamed backend request', () async {
       httpClient.handler = (request) async {
         expect(request.method, 'POST');
@@ -186,6 +310,59 @@ void main() {
         {'type': 'delta', 'content': 'Hello'},
         {'type': 'done'},
       ]);
+    });
+
+    test('sendMessageAndStreamReply posts the exact proposal confirmation', () async {
+      httpClient.handler = (request) async {
+        expect(request.method, 'POST');
+        expect(request.url.toString(),
+            'https://seraph.test/api/v1/chat/sessions/session-1/messages/stream');
+        expect(request.headers['Authorization'], 'Bearer access-token');
+        expect(
+          await request.finalize().bytesToString(),
+          '{"message":"Use these photos","confirm_proposal_id":"proposal-1"}',
+        );
+
+        return http.StreamedResponse(
+          Stream<List<int>>.fromIterable([
+            utf8.encode('data: {"type":"done","proposal":null}\n\n'),
+          ]),
+          200,
+        );
+      };
+
+      final events = await service
+          .sendMessageAndStreamReply(
+            'session-1',
+            'Use these photos',
+            confirmProposalId: 'proposal-1',
+          )
+          .toList();
+
+      expect(events, [
+        {'type': 'done', 'proposal': null},
+      ]);
+    });
+
+    test('sendMessageAndStreamReply exposes a 409 proposal conflict', () async {
+      httpClient.handler = (request) async => http.StreamedResponse(
+            const Stream<List<int>>.empty(),
+            409,
+          );
+
+      await expectLater(
+        service
+            .sendMessageAndStreamReply(
+              'session-1',
+              'Use these photos',
+              confirmProposalId: 'proposal-1',
+            )
+            .toList(),
+        throwsA(
+          isA<ChatRequestException>()
+              .having((error) => error.statusCode, 'statusCode', 409),
+        ),
+      );
     });
   });
 }
@@ -258,6 +435,7 @@ class _FakeLoginController extends GetxController implements LoginController {
   final Rx<bool> _isInitialized;
   final Rx<OidcUser?> _currentUser;
   final Rx<bool> _isNoAuth;
+  final List<bool> refreshTokenIfNeededCalls = [];
 
   @override
   Rx<bool> get isInitialized => _isInitialized;
@@ -267,6 +445,14 @@ class _FakeLoginController extends GetxController implements LoginController {
 
   @override
   Rx<bool> get isNoAuth => _isNoAuth;
+
+  @override
+  Future<void> refreshTokenIfNeeded({bool force = false}) async {
+    refreshTokenIfNeededCalls.add(force);
+    if (force) {
+      _currentUser.value = _FakeOidcUser('refreshed-token');
+    }
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

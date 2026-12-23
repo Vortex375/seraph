@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SessionCreateRequest(BaseModel):
@@ -9,6 +9,7 @@ class SessionCreateRequest(BaseModel):
 
 class MessageCreateRequest(BaseModel):
     message: str
+    confirm_proposal_id: str | None = None
 
 
 class SessionResponse(BaseModel):
@@ -38,6 +39,26 @@ class FileCitationResponse(BaseModel):
     ref: str | None = None
 
 
+class ReferencePhotoResponse(BaseModel):
+    person: str
+    provider_id: str
+    path: str
+
+
+class ChatImageResponse(BaseModel):
+    id: str
+    media_type: str
+    created_at: datetime
+    based_on_id: str | None = None
+    reference_photos: list[ReferencePhotoResponse] = Field(default_factory=list)
+
+
+class ChatReferenceProposalResponse(BaseModel):
+    id: str
+    status: str
+    photos: list[ReferencePhotoResponse] = Field(default_factory=list)
+
+
 class ChatMessageResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -48,6 +69,8 @@ class ChatMessageResponse(BaseModel):
     citations: list[FileCitationResponse]
     status: str = "finished"
     error: str | None = None
+    images: list[ChatImageResponse] = Field(default_factory=list)
+    proposal: ChatReferenceProposalResponse | None = None
 
 
 class DocumentStatusResponse(BaseModel):

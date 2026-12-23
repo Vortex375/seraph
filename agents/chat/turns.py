@@ -13,9 +13,9 @@ from pydantic_ai import ModelAuthenticationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chat.agent_factory import AgentFactory, dump_history, load_history
+from chat.agent_factory import AgentFactory, ChatAgent, ImageGenerationStarted, dump_history, load_history
 from chat.links import LinkCollector
-from chat.session_service import PLACEHOLDER_TITLES
+from chat.session_service import PLACEHOLDER_TITLES, image_metadata, proposal_metadata
 from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState
 
 logger = logging.getLogger(__name__)
@@ -27,16 +27,24 @@ MISSING_CREDENTIALS_MESSAGE = "Chat streaming is unavailable until OPENAI_API_KE
 class TurnEvent:
     """One step of a running turn; ``citations`` is the turn's cumulative, de-duplicated Agent Links."""
 
-    type: Literal["delta", "done", "error"]
+    type: Literal["delta", "done", "error", "status"]
     id: str
     content: str | None = None
     citations: list[dict[str, Any]] = field(default_factory=list)
+    activity: str | None = None
+    images: list[dict[str, Any]] = field(default_factory=list)
+    proposal: dict[str, Any] | None = None
 
     def sse(self) -> str:
         payload: dict[str, object] = {"id": self.id, "role": "assistant", "type": self.type}
         if self.content is not None:
             payload["content"] = self.content
         payload["citations"] = self.citations
+        if self.activity is not None:
+            payload["activity"] = self.activity
+        if self.type != "status":
+            payload["images"] = self.images
+            payload["proposal"] = self.proposal
         return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
@@ -59,37 +67,71 @@ async def run_turn(
         return
     history = load_history(chat_session.agent_state) or []
     finished = False
+    agent: ChatAgent | None = None
+    images: list[dict[str, Any]] = []
+    proposal: dict[str, Any] | None = None
     try:
         turn = ChatTurnState(session_id=session_id, user_id=user_id, assistant_message_id=turn_id, content="")
         db.add(turn)
         _touch(chat_session)
         await db.commit()
 
-        agent = factory.create(user_id, history)
-        async for delta in agent.stream(message, run_id=turn_id):
-            content += delta
+        agent = factory.create(user_id, history, session_id)
+        async for item in agent.stream(message, run_id=turn_id):
+            images = _current_images(agent, images)
+            proposal = _current_proposal(agent, proposal)
+            if isinstance(item, ImageGenerationStarted):
+                yield TurnEvent(
+                    "status",
+                    turn_id,
+                    citations=list(citations),
+                    activity="generating_image",
+                )
+                continue
+            content += item
             turn.content = content
             _persist_new_links(db, session_id, turn_id, citations, agent.deps.links)
             await db.commit()
-            yield TurnEvent("delta", turn_id, delta, list(citations))
+            yield TurnEvent(
+                "delta", turn_id, item, list(citations), images=list(images), proposal=proposal
+            )
 
+        images = _current_images(agent, images)
+        proposal = _current_proposal(agent, proposal)
         _persist_new_links(db, session_id, turn_id, citations, agent.deps.links)
         turn.status = "finished"
         chat_session.agent_state = dump_history(agent.history)
         _touch(chat_session)
         await db.commit()
         finished = True
-        yield TurnEvent("done", turn_id, citations=list(citations))
+        yield TurnEvent("done", turn_id, citations=list(citations), images=list(images), proposal=proposal)
     except asyncio.CancelledError:
         await _record_failure(db, session_id, user_id, turn_id, content, error="turn cancelled")
         raise
     except Exception as exc:
         error = MISSING_CREDENTIALS_MESSAGE if isinstance(exc, ModelAuthenticationError) else str(exc)
+        if agent is not None:
+            images = _current_images(agent, images)
+            proposal = _current_proposal(agent, proposal)
         await _record_failure(db, session_id, user_id, turn_id, content, error=error, cause=str(exc))
-        yield TurnEvent("error", turn_id, error, list(citations))
+        yield TurnEvent("error", turn_id, error, list(citations), images=list(images), proposal=proposal)
 
     if finished and not history:
         await _title_new_session(db, factory, chat_session, message)
+
+
+def _current_proposal(agent: ChatAgent, current: dict[str, Any] | None) -> dict[str, Any] | None:
+    proposal = agent.deps.proposal
+    if proposal is None or current is not None:
+        return current
+    return proposal_metadata(proposal)
+
+
+def _current_images(agent: ChatAgent, current: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    image = agent.deps.generated_image
+    if image is None or current:
+        return current
+    return [image_metadata(image)]
 
 
 async def _title_new_session(db: AsyncSession, factory: AgentFactory, chat_session: ChatSession, message: str) -> None:

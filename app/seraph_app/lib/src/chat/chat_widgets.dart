@@ -1,9 +1,12 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/chat/chat_image_view.dart';
 import 'package:seraph_app/src/chat/chat_navigation.dart';
 import 'package:seraph_app/src/chat/chat_models.dart';
+import 'package:seraph_app/src/chat/chat_service.dart';
 import 'package:seraph_app/src/gallery/gallery_image_loader.dart';
 
 class ChatSessionList extends StatelessWidget {
@@ -104,6 +107,9 @@ class ChatConversationPane extends StatefulWidget {
     required this.draftController,
     required this.onSend,
     this.showTitleHeading = false,
+    this.sessionId,
+    this.fetchImage,
+    this.onConfirmProposal,
   });
 
   final String? sessionTitle;
@@ -114,6 +120,9 @@ class ChatConversationPane extends StatefulWidget {
   final bool isGenerating;
   final TextEditingController draftController;
   final VoidCallback onSend;
+  final String? sessionId;
+  final ChatImageFetcher? fetchImage;
+  final ValueChanged<String>? onConfirmProposal;
 
   /// Whether the session title shows as an in-pane heading. Only the large
   /// layout (ChatView's split view) sets it; inside [ChatSessionView] the
@@ -161,7 +170,11 @@ class _ChatConversationPaneState extends State<ChatConversationPane> {
     }
     final oldLast = previous.last;
     final newLast = next.last;
-    return oldLast.content != newLast.content || oldLast.citations != newLast.citations;
+    return oldLast.content != newLast.content ||
+        oldLast.citations != newLast.citations ||
+        oldLast.images != newLast.images ||
+        oldLast.proposal != newLast.proposal ||
+        oldLast.activity != newLast.activity;
   }
 
   @override
@@ -247,6 +260,10 @@ class _ChatConversationPaneState extends State<ChatConversationPane> {
                           return ChatMessageCard(
                             message: message,
                             showGeneratingIndicator: showLoading,
+                            sessionId: widget.sessionId,
+                            fetchImage: widget.fetchImage,
+                            isAnswerRunning: widget.isGenerating,
+                            onConfirmProposal: widget.onConfirmProposal,
                           );
                         },
                       ),
@@ -292,10 +309,18 @@ class ChatMessageCard extends StatelessWidget {
     super.key,
     required this.message,
     this.showGeneratingIndicator = false,
+    this.sessionId,
+    this.fetchImage,
+    this.isAnswerRunning = false,
+    this.onConfirmProposal,
   });
 
   final ChatMessage message;
   final bool showGeneratingIndicator;
+  final String? sessionId;
+  final ChatImageFetcher? fetchImage;
+  final bool isAnswerRunning;
+  final ValueChanged<String>? onConfirmProposal;
 
   /// An inline markdown link `[label](ref:TOKEN)` - the answer's link to one
   /// of the message's own [ChatLink]s (contracts/app.md Inline links).
@@ -421,12 +446,23 @@ class ChatMessageCard extends StatelessWidget {
                   Text(message.content),
                 if (isAssistant &&
                     message.status != ChatMessageStatus.failed &&
-                    (showGeneratingIndicator || message.content.isEmpty)) ...[
+                    (showGeneratingIndicator ||
+                        message.content.isEmpty ||
+                        message.isGeneratingImage)) ...[
                   const SizedBox(height: 8),
-                  SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator.adaptive(strokeWidth: 2),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator.adaptive(strokeWidth: 2),
+                      ),
+                      if (message.isGeneratingImage) ...[
+                        const SizedBox(width: 8),
+                        const Text('Creating image…'),
+                      ],
+                    ],
                   ),
                 ],
                 if (isAssistant && message.status == ChatMessageStatus.failed && message.error != null) ...[
@@ -438,6 +474,25 @@ class ChatMessageCard extends StatelessWidget {
                       fontSize: Theme.of(context).textTheme.bodySmall?.fontSize,
                     ),
                   ),
+                ],
+                if (isAssistant && message.proposal != null) ...[
+                  const SizedBox(height: 8),
+                  ChatReferenceProposalCard(
+                    proposal: message.proposal!,
+                    isAnswerRunning: isAnswerRunning,
+                    onConfirm: onConfirmProposal,
+                  ),
+                ],
+                if (isAssistant && message.images.isNotEmpty) ...[
+                  for (final image in message.images)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: ChatGeneratedImageCard(
+                        image: image,
+                        sessionId: sessionId ?? image.sessionId,
+                        fetchImage: fetchImage,
+                      ),
+                    ),
                 ],
                 if (isAssistant && stripIndices.isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -475,6 +530,362 @@ class ChatMessageCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The exact Reference Photos proposed for one Generated Image. Only an
+/// open proposal offers confirmation; confirmed and declined proposals stay
+/// visible as history but cannot be confirmed again from this card.
+class ChatReferenceProposalCard extends StatelessWidget {
+  const ChatReferenceProposalCard({
+    super.key,
+    required this.proposal,
+    this.isAnswerRunning = false,
+    this.onConfirm,
+  });
+
+  final ChatReferenceProposal proposal;
+  final bool isAnswerRunning;
+  final ValueChanged<String>? onConfirm;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final onConfirm = this.onConfirm;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        border: Border.all(color: colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.photo_library_outlined,
+                  size: 18, color: colorScheme.secondary),
+              const SizedBox(width: 6),
+              Text(
+                'Reference photos',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ChatReferencePhotoRow(photos: proposal.photos),
+          if (proposal.isOpen) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'These photos will be sent to the external image service',
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: isAnswerRunning || onConfirm == null
+                  ? null
+                  : () => onConfirm(proposal.id),
+              icon: const Icon(Icons.check_outlined),
+              label: const Text('Use these photos'),
+            ),
+          ] else ...[
+            const SizedBox(height: 8),
+            Text(
+              proposal.status == ChatReferenceProposalStatus.confirmed
+                  ? 'Confirmed'
+                  : 'Not used',
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: colorScheme.secondary,
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A labelled strip of library Reference Photos. These remain small gallery
+/// thumbnails, unlike the large, explicitly labelled Generated Image card.
+class ChatReferencePhotoRow extends StatelessWidget {
+  const ChatReferencePhotoRow({
+    super.key,
+    required this.photos,
+    this.heading,
+  });
+
+  final List<ChatReferencePhoto> photos;
+  final String? heading;
+
+  @override
+  Widget build(BuildContext context) {
+    final citations = photos
+        .map(
+          (photo) => ChatLink(
+            providerId: photo.providerId,
+            path: photo.path,
+            label: photo.person,
+          ),
+        )
+        .toList();
+    final heading = this.heading;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (heading != null) ...[
+          Text(
+            heading,
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          const SizedBox(height: 8),
+        ],
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var index = 0; index < photos.length; index++)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Column(
+                    children: [
+                      ChatPhotoThumbnail(
+                        key: ValueKey(
+                            '${photos[index].providerId}:${photos[index].path}'),
+                        citation: citations[index],
+                        onTap: () => openChatPhoto(citations, index),
+                      ),
+                      const SizedBox(height: 4),
+                      SizedBox(
+                        width: 88,
+                        child: Text(
+                          photos[index].person,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A Generated Image in an answer. It is intentionally not a
+/// [ChatPhotoThumbnail]: the larger canvas, explicit label and separate
+/// authenticated chat fetch keep generated pixels visually and structurally
+/// distinct from library photos (FR-011).
+class ChatGeneratedImageCard extends StatefulWidget {
+  const ChatGeneratedImageCard({
+    super.key,
+    required this.image,
+    this.sessionId,
+    this.fetchImage,
+    this.onTap,
+  });
+
+  final ChatImage image;
+  final String? sessionId;
+  final ChatImageFetcher? fetchImage;
+  final VoidCallback? onTap;
+
+  @override
+  State<ChatGeneratedImageCard> createState() => _ChatGeneratedImageCardState();
+}
+
+class _ChatGeneratedImageCardState extends State<ChatGeneratedImageCard> {
+  static const double _imageHeight = 240;
+  static const double _placeholderWidth = 320;
+  late Future<Uint8List> _future;
+
+  String get _sessionId =>
+      widget.sessionId ??
+      (widget.image.sessionId.isNotEmpty ? widget.image.sessionId : null) ??
+      Get.parameters['session'] ??
+      '';
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatGeneratedImageCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.image.id != widget.image.id ||
+        oldWidget.sessionId != widget.sessionId ||
+        oldWidget.fetchImage != widget.fetchImage) {
+      _future = _load();
+    }
+  }
+
+  Future<Uint8List> _load() async {
+    final fetcher = widget.fetchImage;
+    if (fetcher != null) {
+      return fetcher(_sessionId, widget.image.id);
+    }
+    if (!Get.isRegistered<ChatService>()) {
+      throw StateError('Chat service is not registered');
+    }
+    return Get.find<ChatService>().fetchImage(_sessionId, widget.image.id);
+  }
+
+  void _retry() {
+    setState(() {
+      _future = _load();
+    });
+  }
+
+  void _open() {
+    final onTap = widget.onTap;
+    if (onTap != null) {
+      onTap();
+      return;
+    }
+    Get.toNamed(
+      '${ChatImageView.routeName}'
+      '?session=${Uri.encodeQueryComponent(_sessionId)}'
+      '&image=${Uri.encodeQueryComponent(widget.image.id)}',
+      arguments: widget.image,
+    );
+  }
+
+  bool _isMissing(Object error) =>
+      error is DioException && error.response?.statusCode == 404;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    // The card shrinks to the image's own width, so a wide or narrow image
+    // sits evenly inside it instead of being letterboxed in a full-width box.
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: IntrinsicWidth(
+        child: Container(
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            border: Border.all(color: colorScheme.primary, width: 1.5),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.auto_awesome_outlined,
+                        size: 18, color: colorScheme.primary),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Generated image',
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            color: colorScheme.primary,
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: FutureBuilder<Uint8List>(
+                  future: _future,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const SizedBox(
+                        width: _placeholderWidth,
+                        height: _imageHeight,
+                        child: Center(child: CircularProgressIndicator()),
+                      );
+                    }
+                    if (snapshot.hasError) {
+                      return _errorPlaceholder(context, snapshot.error!);
+                    }
+                    final bytes = snapshot.data;
+                    if (bytes == null || bytes.isEmpty) {
+                      return _errorPlaceholder(
+                          context, StateError('Empty image response'));
+                    }
+                    return GestureDetector(
+                      onTap: _open,
+                      behavior: HitTestBehavior.opaque,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.memory(
+                          bytes,
+                          height: _imageHeight,
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                          errorBuilder: (context, error, stackTrace) =>
+                              _errorPlaceholder(context, error),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              if (widget.image.referencePhotos.isNotEmpty) ...[
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: ChatReferencePhotoRow(
+                    key: ValueKey(widget.image.id),
+                    photos: widget.image.referencePhotos,
+                    heading: 'Based on these photos',
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _errorPlaceholder(BuildContext context, Object error) {
+    final missing = _isMissing(error);
+    return SizedBox(
+      width: _placeholderWidth,
+      height: _imageHeight,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                missing ? Icons.image_not_supported_outlined : Icons.broken_image_outlined,
+                size: 36,
+                color: Theme.of(context).colorScheme.outline,
+              ),
+              const SizedBox(height: 8),
+              Text(missing ? 'No longer available' : 'Failed to load image'),
+              if (!missing) ...[
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: _retry,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ],
+          ),
+      ),
       ),
     );
   }

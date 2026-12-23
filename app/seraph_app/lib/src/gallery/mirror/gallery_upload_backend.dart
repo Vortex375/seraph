@@ -117,6 +117,16 @@ abstract class GalleryUploadBackend {
   Future<void> remove(String spaceProviderId, String path);
 }
 
+/// A backend that can atomically publish a new file without replacing an
+/// existing one. This is separate from [GalleryUploadBackend.put], whose
+/// ordinary semantics remain unchanged for existing gallery uploads.
+abstract class GalleryCreateOnlyBackend implements GalleryUploadBackend {
+  /// Publishes [bytes] at ([spaceProviderId], [path]) only if that path is
+  /// absent. Returns false, without writing, when another file won the race
+  /// for the name. Other failures throw [GalleryUploadException].
+  Future<bool> putIfAbsent(String spaceProviderId, String path, Uint8List bytes);
+}
+
 /// The production [GalleryUploadBackend] lives in
 /// `webdav_gallery_upload_backend.dart` - split out so the engine's import
 /// graph (which imports THIS file for the interface, the exception and the
@@ -128,6 +138,21 @@ GalleryUploadException translateWebDavError(DioException e, int? status) {
     // Ticket 25: PERMANENT - a read-only Space does not become writable by
     // retrying, so this stops the per-item backoff loop and moves the row
     // straight to the failure list instead.
+    return const GalleryUploadException(
+      'This Space is read-only - uploading is not allowed here.',
+      readOnly: true,
+      bucket: GalleryUploadFailureBucket.permanent,
+    );
+  }
+  if (status == 405) {
+    // The real gateway answers a write into a read-only Space with 405:
+    // the atomic PUT stages the upload next to the target, and
+    // x/net/webdav's handlePut maps the read-only Write failure to 405
+    // Method Not Allowed (documented in api-gateway/webdav/atomic_put.go).
+    // A 405 on a file PUT means the resource cannot be written at all - on
+    // Seraph that is the read-only Space - so it is permanent here too,
+    // exactly like 403, and must show the read-only reason instead of the
+    // generic "could not reach Seraph".
     return const GalleryUploadException(
       'This Space is read-only - uploading is not allowed here.',
       readOnly: true,
@@ -153,13 +178,17 @@ GalleryUploadException translateWebDavError(DioException e, int? status) {
 /// The HTTP statuses the gateway returns for an access token that has
 /// expired (or was otherwise invalidated). The auth middleware answers a
 /// Bearer request whose token fails introspection with **403 Forbidden** -
-/// NOT 401 - (see `auth/authenticationFailed`'s `bearerAuth` branch), the
-/// SAME status a genuinely read-only Space's `fs.ErrPermission` surfaces as
-/// via the webdav handler, which is exactly why [translateWebDavError] alone
-/// cannot tell the two apart and [withTokenRecovery] has to retry to
-/// disambiguate. 401 is included too: some gateways answer 401 for an
-/// expired bearer, and accepting either keeps the recovery from depending
-/// on one specific auth-server policy.
+/// NOT 401 - (see `auth/authenticationFailed`'s `bearerAuth` branch). A
+/// genuinely read-only Space used to be assumed to share that 403 (its
+/// `fs.ErrPermission` surfacing through the webdav handler); on the real
+/// dev stack a write into a read-only Space actually answers **405** -
+/// x/net/webdav's handlePut maps the staged read-only Write failure to 405
+/// Method Not Allowed (see `api-gateway/webdav/atomic_put.go`), and
+/// [translateWebDavError] classifies it as a permanent read-only failure
+/// without any refresh. 403 remains for expired tokens and for share-root
+/// permission denials, so accepting either keeps the recovery from depending
+/// on one specific auth-server policy. 401 is included too: some gateways
+/// answer 401 for an expired bearer.
 const Set<int> tokenRecoveryStatuses = {401, 403};
 
 /// Runs [op], and if it throws a [DioException] whose HTTP status is in

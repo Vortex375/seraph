@@ -3,8 +3,8 @@
 The agent works in Space coordinates (data-model.md ``Space location``): every path names a
 Space (a ``spaceProviderId`` the file browser's top level shows) and a space-relative path.
 Each Space resolves once per turn (per service instance) over ``seraph.spaces.resolve`` to
-the real provider and mount path — which is what fixes the R1 mount bug, a Space whose
-``spaceProviderId`` differs from its ``providerId`` — and the two are joined the same way
+the real provider and mount path, unless a caller explicitly rechecks access. This fixes the
+R1 mount bug, a Space whose ``spaceProviderId`` differs from its ``providerId`` — and the two are joined the same way
 ``api-gateway/webdav/delegating_fs.go`` does.
 """
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import posixpath
+from dataclasses import dataclass
 from itertools import islice
 from typing import Any, Callable
 
@@ -20,6 +21,17 @@ from spaces.client import NoSpaceAccess, ResolvedSpace  # noqa: F401  (NoSpaceAc
 
 # Folder listing pages (data-model.md `Folder listing page`): at most 200 entries, folders first.
 PAGE_SIZE = 200
+
+
+@dataclass(frozen=True)
+class ResolvedFile:
+    """A user-authorized file in both Space and real file-provider coordinates."""
+
+    space: str
+    space_path: str
+    provider_id: str
+    path: str
+    info: Any
 
 
 class AgentFileAccessService:
@@ -85,14 +97,40 @@ class AgentFileAccessService:
             "has_more": page * PAGE_SIZE < total,
         }
 
+    async def resolve_file(
+        self,
+        *,
+        user_id: str,
+        space: str,
+        path: str,
+        recheck: bool = False,
+    ) -> ResolvedFile:
+        """Resolve and stat a file as this user, returning its real provider coordinates.
+
+        This is the access-check seam for consumers that must pass real provider
+        coordinates to another service, rather than Space coordinates. ``recheck``
+        bypasses the per-turn Space-resolution and file-provider stat caches when
+        access and existence must be reconfirmed.
+        """
+        resolved, relative = await self._authorize(user_id=user_id, space=space, path=path, recheck=recheck)
+        provider_path = self._join(resolved, relative)
+        client = self._file_provider_factory(resolved.provider_id)
+        info = await self._stat(client, provider_path, recheck=recheck)
+        return ResolvedFile(
+            space=space,
+            space_path=relative,
+            provider_id=resolved.provider_id,
+            path=provider_path,
+            info=info,
+        )
+
     async def file_info(self, *, user_id: str, space: str, path: str) -> dict[str, Any]:
         """A file's or folder's details: whether it is a folder, its size and modification time."""
-        resolved, relative = await self._authorize(user_id=user_id, space=space, path=path)
-        client = self._file_provider_factory(resolved.provider_id)
-        info = await self._stat(client, self._join(resolved, relative))
+        resolved = await self.resolve_file(user_id=user_id, space=space, path=path)
+        info = resolved.info
         return {
             "space": space,
-            "path": relative,
+            "path": resolved.space_path,
             "is_dir": info.is_dir,
             "size": info.size,
             "modified": info.mod_time,
@@ -199,10 +237,17 @@ class AgentFileAccessService:
 
         return "\n".join(islice(buffered_lines, 0, max_lines)), truncated
 
-    async def _authorize(self, *, user_id: str, space: str, path: str) -> tuple[ResolvedSpace, str]:
+    async def _authorize(
+        self,
+        *,
+        user_id: str,
+        space: str,
+        path: str,
+        recheck: bool = False,
+    ) -> tuple[ResolvedSpace, str]:
         """Resolve ``space`` (cached once per Space per instance) and normalize the space-relative
         path, rejecting ``..`` segments that would escape the Space."""
-        resolved = self._resolved.get(space)
+        resolved = None if recheck else self._resolved.get(space)
         if resolved is None:
             resolved = await self._spaces_client.resolve(user_id, space)
             self._resolved[space] = resolved
@@ -234,8 +279,10 @@ class AgentFileAccessService:
         except FileNotFoundError as exc:
             raise FileNotFoundError("not found") from exc
 
-    async def _stat(self, client: Any, provider_path: str) -> Any:
+    async def _stat(self, client: Any, provider_path: str, *, recheck: bool = False) -> Any:
         try:
+            if recheck:
+                return await client.stat(provider_path, use_cache=False)
             return await client.stat(provider_path)
         except FileNotFoundError as exc:
             raise FileNotFoundError("not found") from exc

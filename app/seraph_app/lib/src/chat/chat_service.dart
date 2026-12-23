@@ -1,10 +1,27 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:http/http.dart' as http;
 import 'package:seraph_app/src/chat/chat_models.dart';
 import 'package:seraph_app/src/login/login_controller.dart';
 import 'package:seraph_app/src/settings/settings_controller.dart';
+
+typedef ChatImageFetcher = Future<Uint8List> Function(
+    String sessionId, String imageId);
+
+/// An HTTP failure opening a chat reply stream. The status is retained so
+/// the controller can handle a stale proposal confirmation (409) specially.
+class ChatRequestException implements Exception {
+  ChatRequestException(this.statusCode, [String? message])
+      : message = message ?? 'Chat request failed ($statusCode)';
+
+  final int statusCode;
+  final String message;
+
+  @override
+  String toString() => 'ChatRequestException($statusCode): $message';
+}
 
 class ChatService {
   ChatService(this.settingsController, this.loginController, {Dio? dio, http.Client? httpClient})
@@ -58,11 +75,50 @@ class ChatService {
     );
 
     return (response.data ?? const [])
-        .map((item) => ChatMessage.fromJson(item as Map<String, dynamic>))
+        .map((item) => ChatMessage.fromJson(
+              item as Map<String, dynamic>,
+              sessionId: sessionId,
+            ))
         .toList();
   }
 
-  Stream<Map<String, dynamic>> sendMessageAndStreamReply(String sessionId, String message) async* {
+  /// Fetches a Generated Image's stored bytes from its chat. The endpoint is
+  /// owner-scoped by the server; the app never turns these bytes into a
+  /// Gallery Item or a file-search result.
+  ///
+  /// As with the other authenticated byte loaders, an expired token gets one
+  /// forced refresh and one retry. Other failures (including 404) propagate
+  /// unchanged so the UI can distinguish "No longer available" from a
+  /// retryable network failure.
+  Future<Uint8List> fetchImage(String sessionId, String imageId) async {
+    Future<Uint8List> request() async {
+      final response = await dio.get<List<int>>(
+        '/api/v1/chat/sessions/$sessionId/images/$imageId',
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: await _getRequestHeaders(),
+        ),
+      );
+      return Uint8List.fromList(response.data ?? const []);
+    }
+
+    try {
+      return await request();
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      if (status != 401 && status != 403) {
+        rethrow;
+      }
+      await loginController.refreshTokenIfNeeded(force: true);
+      return request();
+    }
+  }
+
+  Stream<Map<String, dynamic>> sendMessageAndStreamReply(
+    String sessionId,
+    String message, {
+    String? confirmProposalId,
+  }) async* {
     final request = http.Request(
       'POST',
       Uri.parse('${settingsController.serverUrl.value}/api/v1/chat/sessions/$sessionId/messages/stream'),
@@ -72,11 +128,17 @@ class ChatService {
       'Accept': 'text/event-stream',
       ...await _getRequestHeaders(),
     });
-    request.body = jsonEncode({'message': message});
+    request.body = jsonEncode({
+      'message': message,
+      if (confirmProposalId != null) 'confirm_proposal_id': confirmProposalId,
+    });
 
     final response = await httpClient.send(request);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw StateError('Failed to open assistant reply stream (${response.statusCode})');
+      throw ChatRequestException(
+        response.statusCode,
+        'Failed to open assistant reply stream (${response.statusCode})',
+      );
     }
 
     final stream = response.stream

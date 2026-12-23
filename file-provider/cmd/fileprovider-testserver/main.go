@@ -29,7 +29,6 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
-	"golang.org/x/net/webdav"
 
 	"umbasa.net/seraph/file-provider/fileprovider"
 	"umbasa.net/seraph/logging"
@@ -94,7 +93,7 @@ func main() {
 		Js:      nil,
 	}
 
-	fs := webdav.Dir(tmpDir)
+	fs := fileprovider.NewLocalDir(tmpDir)
 	serverInstance, err := fileprovider.NewFileProviderServer(params, providerID, fs, false)
 	if err != nil {
 		log.Printf("failed to create file provider server: %v", err)

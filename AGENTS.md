@@ -106,6 +106,10 @@ ticket — on `flutter analyze` alone; gate it on the web release build above.
   Seed such state via `tester.runAsync(...)` and flush save chains after taps with
   `tester.runAsync(() => Future.delayed(...))` + `pumpAndSettle`
   (see `app/seraph_app/test/media_player/history_view_test.dart`).
+  Create `Completer` gates inside the `testWidgets` body, not `setUp`: completing
+  one created in the outer zone may not resume the fake-async test. Likewise,
+  `pumpAndSettle` cannot finish while an indeterminate progress indicator is
+  visible; advance a fixed duration instead.
 - Test fakes that extend another fake which `implements` a controller with
   fields (e.g. `FakeAudioPlayer implements AudioPlayerController`): declaring
   same-named *fields* in the subclass trips the `overridden_fields` lint (an
@@ -142,7 +146,8 @@ Location: `agents/`
 Agents structure:
 - `app/main.py`: FastAPI entry point (`create_app()`); the lifespan connects NATS once and builds the
   `AgentFactory` (model, retrieval, spaces, file access) into `app.state`.
-- `app/settings.py`: settings from env (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CHAT_MODEL_NAME`, `NATS_URL`, ...).
+- `app/settings.py`: settings from env (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CHAT_MODEL_NAME`,
+  `IMAGE_GENERATION_MODEL_NAME`, `NATS_URL`, ...).
 - `api/`: HTTP routes with typed `Depends` (`get_db_session`, `get_session_factory`, `get_agent_factory`,
   `get_spaces_client`). `api/chat.py` starts each turn as a background task and relays its events as SSE.
   `api/photos.py` serves `POST /api/v1/photos/query` (the app posts one typed English sentence, the
@@ -164,6 +169,23 @@ Agents structure:
   (`search_music`, `artist_albums`, `album_tracks`, `list_playlists`, `playlist_tracks`); `links.py` the
   `AgentLink` and `LinkCollector` behind the answer's links; `prompts.py` the system prompt;
   `session_service.py` reads sessions and history for the API.
+- `images/`, `chat/image_tools.py`: image generation (spec 007). `IMAGE_GENERATION_MODEL_NAME` picks the image
+  model, independently of `CHAT_MODEL_NAME`; blank or absent means the feature is off (the prompt then says image
+  generation is not set up and no image tools are registered). The model is an OpenRouter Image API model, so image
+  generation needs an OpenRouter key: `OPENAI_BASE_URL=https://openrouter.ai/api/v1` with `OPENAI_API_KEY` (e.g.
+  `IMAGE_GENERATION_MODEL_NAME=google/gemini-nano-banana-3`). `images/client.py` is that API's client
+  (capabilities from `GET {base}/images/models`, generation via `POST {base}/images` with
+  `provider.data_collection: "deny"`; failures become `ImageServiceError`s the model explains);
+  `images/references.py` picks Reference Photos and loads metadata-free Thumbnails; `images/store.py` persists
+  Generated Images and Reference Proposals in the agents' own Postgres (`generated_images`,
+  `reference_proposals`), owned by their chat and deleted with it (ADR 0005) — never in a Space, never indexed by
+  file search or Gallery Mode. `chat/image_tools.py` registers `generate_image` and `propose_reference_photos`
+  only when the model is configured. Confirmation rule: photos of a Person from the user's life reach the provider
+  only after the user confirms the proposal with the "Use these photos" button (the app sends
+  `confirm_proposal_id`; a typed "yes" is never a confirmation). `scripts/eval_image_intent.py` (with
+  `scripts/image_intent_eval.json`) is the opt-in search/generation intent eval: the real model needs
+  `OPENAI_API_KEY` and reports SC-001/SC-002; `--offline` replays expected tool calls with a `FunctionModel`
+  (wiring rehearsal only, no acceptance claim).
 - `music/`: the async NATS client for the music service's read-only Subsonic surface (`music/client.py`).
   It sends only the allowlisted methods from `specs/003-helpful-chat-agent/contracts/nats.md` and raises
   anything else before sending it, so no conversation can change the player's state or any playlist (SC-004).
@@ -207,10 +229,11 @@ Notes:
 - `test_ingestion_integration.py` and `test_fileprovider_client_integration.py` start the Go
   `file-provider/cmd/fileprovider-testserver` via `go run`, so a Go toolchain must be on `PATH`.
 - `test_retrieval_repository.py` skips itself when Postgres is unreachable.
-- Postgres-backed tests (`test_retrieval_repository.py`, `test_links.py`'s migration test) run
-  against the same dev `agents-db` a running `agents-api` container serves, and drop/recreate tables;
-  a test that leaves a table dropped makes the live container 500. Recreate the schema
-  (`Base.metadata.create_all` against the dev DB) after such a run, and restore in test cleanup.
+- Postgres-backed tests (`test_retrieval_repository.py`, `test_ingestion_integration.py`, `test_links.py`'s
+  migration test, `test_image_store.py`) drop and recreate every table. They never touch the dev stack's
+  data: `tests/conftest.py` sets `DB_DATABASE` to `<DB_DATABASE>_test` (so `ai_test`) before anything imports
+  `db`, and creates that database with pgvector in the same `agents-db` if it is missing. Keep that prelude
+  first in `conftest.py`; `db.db_url` is fixed at import time.
 - The DB credentials above match the defaults defined in
   `docker-compose.dev.yml` under the `agents-db` service.
 
@@ -394,6 +417,10 @@ Pydantic AI patterns:
 # Agent Notes
 
 - A repo-wide `go.work` exists at `go.work` listing the Go modules; use it for multi-module work.
+- WebDAV create-only uploads use `If-None-Match: *` and
+  `fileprovider.RenameNoReplace`; local providers use `NewLocalDir`. Never fall
+  back to a replacing `Rename`. Deploy the api-gateway and file providers before
+  app clients that rely on conditional PUT.
 - Mongo pipeline updates in migration JSON (golang-migrate): reading an array element with the
   field-path syntax `$items.0.field` silently evaluated to an empty array on mongo:8 (observed in the
   shares `000002` down migration, 2026-12). Use `{"$arrayElemAt": ["$items.field", 0]}` instead.
@@ -451,6 +478,27 @@ Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root. See `docs
 
 - `flutter` is not on `PATH` in agent sessions here; the SDK lives at
   `/home/vortex/Development/flutter/flutter/bin` (add it to `PATH`).
+- Local Android emulator and web validation may need `QT_QPA_PLATFORM=xcb` (an inherited `wayland`
+  value prevents the emulator's Qt startup) and `CHROME_EXECUTABLE=/usr/bin/chromium`. For an
+  emulator reaching a host-loopback test server over the app's allowed cleartext loopback, use
+  `adb -s <device> reverse tcp:<port> tcp:<port>` and connect to `127.0.0.1` on the device.
+- Flutter integration tests use the standard `test_driver/integration_test.dart`. On web, start
+  `chromedriver --port=4444` and run `flutter drive` with `--driver=test_driver/integration_test.dart`,
+  `--target=integration_test/<name>_test.dart`, `-d web-server`, `--driver-port=4444` and
+  `--chrome-binary=/usr/bin/chromium`; do not substitute `flutter test -d chrome`. Keep shared helpers under
+  `integration_test/`: web target compilation cannot import a relative helper from `test/`.
+- `flutter test` VM tests CANNOT reach a real service: flutter_test installs `_MockHttpOverrides`, which
+  answers every real HTTP client with an empty `400` and never touches the network. A check that must cross
+  a real service boundary (gateway, WebDAV Space, agents API) therefore has to be an `integration_test`
+  target run on a real device (`flutter test -d <device>` / `flutter drive -d web-server`); a widget test
+  against the production classes only proves the app side. Related traps: `tester.runAsync` converts a
+  thrown error into a `null` result (catch inside the callback instead of `expectLater(..., throwsA)`), and
+  dio's web XHR sends `withCredentials`, so a CORS harness proxy must echo the request Origin and send
+  `Access-Control-Allow-Credentials: true` - a wildcard `Access-Control-Allow-Origin: *` is rejected.
+- The real api-gateway answers a write into a read-only Space with **405 Method Not Allowed**, not 403:
+  the atomic PUT stages the upload next to the target and `x/net/webdav`'s handlePut maps the read-only
+  Write failure to 405 (documented in `api-gateway/webdav/atomic_put.go`). App code that classifies
+  read-only failures by status (`translateWebDavError`) must treat 405 as the read-only signal too.
 - Kotlin in `app/seraph_app/android`: this Flutter version's embedding has NO
   `io.flutter.plugin.common.Task` and NO `io.flutter.plugin.common.PlatformException`.
   `MethodChannel.invokeMethod(String, Object)` returns `void`; the Result-shaped

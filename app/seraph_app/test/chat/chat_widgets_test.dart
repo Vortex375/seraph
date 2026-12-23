@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response;
+import 'package:seraph_app/src/chat/chat_image_view.dart';
 import 'package:seraph_app/src/chat/chat_models.dart';
+import 'package:seraph_app/src/chat/chat_service.dart';
 import 'package:seraph_app/src/chat/chat_widgets.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_browser_view.dart';
@@ -137,6 +139,302 @@ void main() {
 
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text('Hello world'), findsOneWidget);
+  });
+
+  group('generated images', () {
+    ChatMessage imageMessage({String activity = ''}) => ChatMessage(
+          id: 'msg-image',
+          role: 'assistant',
+          content: 'Here is the image.',
+          activity: activity.isEmpty ? null : activity,
+          createdAt: DateTime.parse('2026-04-12T00:00:00Z'),
+          citations: const [
+            ChatLink(providerId: 'space-a', path: '/Photos/library.jpg', label: 'Library photo'),
+          ],
+          images: [
+            ChatImage(
+              id: 'image-1',
+              sessionId: 'session-1',
+              mediaType: 'image/png',
+              createdAt: DateTime.parse('2026-04-12T00:00:01Z'),
+            ),
+          ],
+        );
+
+    Widget wrap(ChatMessage message, ChatImageFetcher fetcher) => MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ChatMessageCard(
+                message: message,
+                sessionId: 'session-1',
+                fetchImage: fetcher,
+              ),
+            ),
+          ),
+        );
+
+    testWidgets('shows creation progress until the status is cleared', (tester) async {
+      await tester.pumpWidget(wrap(
+        imageMessage(activity: 'generating_image'),
+        (sessionId, imageId) async => onePixelPng,
+      ));
+      expect(find.text('Creating image…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsAtLeastNWidgets(1));
+
+      await tester.pumpWidget(wrap(
+        imageMessage(),
+        (sessionId, imageId) async => onePixelPng,
+      ));
+      await tester.pump();
+      expect(find.text('Creating image…'), findsNothing);
+    });
+
+    testWidgets('renders a large labelled generated image apart from library thumbnails',
+        (tester) async {
+      await tester.pumpWidget(wrap(
+        imageMessage(),
+        (sessionId, imageId) async {
+          expect(sessionId, 'session-1');
+          expect(imageId, 'image-1');
+          return onePixelPng;
+        },
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byType(ChatGeneratedImageCard), findsOneWidget);
+      expect(find.text('Generated image'), findsOneWidget);
+      expect(find.byType(ChatPhotoThumbnail), findsOneWidget,
+          reason: 'library citations keep their separate small photo strip');
+      await decodeGeneratedImages(tester);
+      final cardBox = find.descendant(
+          of: find.byType(ChatGeneratedImageCard),
+          matching: find.byType(IntrinsicWidth));
+      final cardSize = tester.getSize(cardBox);
+      expect(cardSize.width, greaterThan(88));
+      expect(cardSize.height, greaterThan(88));
+      // The card hugs the 1:1 image (240 high, 12 px inset) instead of
+      // letterboxing it across the whole message bubble.
+      expect(cardSize.width, lessThan(300));
+      expect(
+          tester.getSize(find.byType(ChatGeneratedImageCard)).width,
+          greaterThan(cardSize.width));
+    });
+
+    testWidgets('a failed image load offers retry and a 404 says no longer available',
+        (tester) async {
+      var attempts = 0;
+      Future<Uint8List> fetcher(String sessionId, String imageId) async {
+        attempts++;
+        if (attempts == 1) {
+          throw StateError('offline');
+        }
+        return onePixelPng;
+      }
+      await tester.pumpWidget(wrap(imageMessage(), fetcher));
+      await tester.pump();
+      expect(find.text('Failed to load image'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 2);
+      expect(find.text('Failed to load image'), findsNothing);
+
+      await tester.pumpWidget(wrap(imageMessage(), (sessionId, imageId) async {
+        throw DioException(
+          requestOptions: RequestOptions(path: '/image'),
+          response: Response(
+            requestOptions: RequestOptions(path: '/image'),
+            statusCode: 404,
+          ),
+          type: DioExceptionType.badResponse,
+        );
+      }));
+      await tester.pump();
+      expect(find.text('No longer available'), findsOneWidget);
+    });
+
+    testWidgets('tapping the generated image opens its full-screen route', (tester) async {
+      Get.testMode = true;
+      Get.reset();
+      await tester.pumpWidget(GetMaterialApp(
+        home: Scaffold(
+          body: ChatMessageCard(
+            message: imageMessage(),
+            sessionId: 'session-1',
+            fetchImage: (sessionId, imageId) async => onePixelPng,
+          ),
+        ),
+        getPages: [
+          GetPage(
+            name: ChatImageView.routeName,
+            page: () => const Scaffold(body: Text('Preview')),
+          ),
+        ],
+      ));
+      await tester.pump();
+      await tester.pump();
+      await decodeGeneratedImages(tester);
+      await tester.tap(find.descendant(
+          of: find.byType(ChatGeneratedImageCard),
+          matching: find.byType(Image)));
+      await tester.pumpAndSettle();
+
+      expect(Get.currentRoute, startsWith(ChatImageView.routeName));
+      expect(Get.parameters['session'], 'session-1');
+      expect(Get.parameters['image'], 'image-1');
+      final openedImage = Get.arguments as ChatImage;
+      expect(openedImage.id, 'image-1');
+      expect(openedImage.mediaType, 'image/png');
+      expect(openedImage.createdAt, DateTime.parse('2026-04-12T00:00:01Z'));
+      Get.reset();
+    });
+  });
+
+  group('reference photo proposals', () {
+    const photos = [
+      ChatReferencePhoto(
+        person: 'Anna',
+        providerId: 'photos',
+        path: '/2024/anna.jpg',
+      ),
+      ChatReferencePhoto(
+        person: 'Ben',
+        providerId: 'photos',
+        path: '/2024/ben.jpg',
+      ),
+    ];
+
+    ChatMessage proposalMessage(ChatReferenceProposalStatus status) => ChatMessage(
+          id: 'msg-proposal',
+          role: 'assistant',
+          content: 'Shall I use these reference photos?',
+          createdAt: DateTime.parse('2026-04-12T00:00:00Z'),
+          citations: const [],
+          proposal: ChatReferenceProposal(
+            id: 'proposal-1',
+            status: status,
+            photos: photos,
+          ),
+        );
+
+    Widget wrap(
+      ChatMessage message, {
+      bool isAnswerRunning = false,
+      ValueChanged<String>? onConfirmProposal,
+      ChatImageFetcher? fetchImage,
+    }) =>
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ChatMessageCard(
+                message: message,
+                sessionId: 'session-1',
+                isAnswerRunning: isAnswerRunning,
+                onConfirmProposal: onConfirmProposal,
+                fetchImage: fetchImage,
+              ),
+            ),
+          ),
+        );
+
+    testWidgets('an open proposal shows exact photos, external-service notice and confirm button',
+        (tester) async {
+      String? confirmedId;
+      await tester.pumpWidget(wrap(
+        proposalMessage(ChatReferenceProposalStatus.open),
+        onConfirmProposal: (id) => confirmedId = id,
+      ));
+
+      expect(find.byType(ChatReferenceProposalCard), findsOneWidget);
+      expect(find.byType(ChatPhotoThumbnail), findsNWidgets(2));
+      expect(find.text('Anna'), findsOneWidget);
+      expect(find.text('Ben'), findsOneWidget);
+      expect(
+        find.text('These photos will be sent to the external image service'),
+        findsOneWidget,
+      );
+      final button = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Use these photos'),
+      );
+      expect(button.onPressed, isNotNull);
+
+      await tester.tap(find.text('Use these photos'));
+      await tester.pump();
+      expect(confirmedId, 'proposal-1');
+    });
+
+    testWidgets('a confirmed proposal shows Confirmed and no confirm button', (tester) async {
+      await tester.pumpWidget(
+        wrap(proposalMessage(ChatReferenceProposalStatus.confirmed)),
+      );
+
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(find.text('Use these photos'), findsNothing);
+      expect(find.byType(ChatPhotoThumbnail), findsNWidgets(2));
+    });
+
+    testWidgets('a declined proposal shows Not used and no confirm button', (tester) async {
+      await tester.pumpWidget(
+        wrap(proposalMessage(ChatReferenceProposalStatus.declined)),
+      );
+
+      expect(find.text('Not used'), findsOneWidget);
+      expect(find.text('Use these photos'), findsNothing);
+      expect(find.byType(ChatPhotoThumbnail), findsNWidgets(2));
+    });
+
+    testWidgets('confirm is disabled while an answer is running', (tester) async {
+      var confirmationCount = 0;
+      await tester.pumpWidget(wrap(
+        proposalMessage(ChatReferenceProposalStatus.open),
+        isAnswerRunning: true,
+        onConfirmProposal: (_) => confirmationCount++,
+      ));
+
+      final button = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Use these photos'),
+      );
+      expect(button.onPressed, isNull);
+      expect(confirmationCount, 0);
+    });
+
+    testWidgets('Based on these photos renders reference thumbnails under the generated image',
+        (tester) async {
+      final message = ChatMessage(
+        id: 'msg-based-on',
+        role: 'assistant',
+        content: 'Here is the generated image.',
+        createdAt: DateTime.parse('2026-04-12T00:00:00Z'),
+        citations: const [],
+        images: [
+          ChatImage(
+            id: 'image-1',
+            sessionId: 'session-1',
+            mediaType: 'image/png',
+            createdAt: DateTime.parse('2026-04-12T00:00:01Z'),
+            referencePhotos: [photos[0]],
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(wrap(
+        message,
+        fetchImage: (sessionId, imageId) async => onePixelPng,
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Generated image'), findsOneWidget);
+      expect(find.text('Based on these photos'), findsOneWidget);
+      expect(find.byType(ChatPhotoThumbnail), findsOneWidget);
+      expect(find.text('Anna'), findsOneWidget);
+      final imageBottom = tester.getBottomLeft(find.byType(Image)).dy;
+      final basedOnTop = tester.getTopLeft(find.text('Based on these photos')).dy;
+      expect(basedOnTop, greaterThanOrEqualTo(imageBottom));
+    });
   });
 
   // T033 (US3): photo citations render as a thumbnail strip (at most 50),
@@ -554,4 +852,14 @@ class _RecordingObserver extends NavigatorObserver {
     super.didPush(route, previousRoute);
     pushedRoutes.add(route.settings.name);
   }
+}
+
+/// Image.memory decodes outside the fake-async zone; the card only takes the
+/// image's width once it has, so wait for the real decode before measuring
+/// or tapping.
+Future<void> decodeGeneratedImages(WidgetTester tester) async {
+  final element = tester.element(find.byType(ChatGeneratedImageCard).first);
+  await tester.runAsync(
+      () => precacheImage(MemoryImage(onePixelPng), element));
+  await tester.pump();
 }

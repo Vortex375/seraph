@@ -70,6 +70,15 @@ func TestMessages(t *testing.T) {
 			},
 		})
 	})
+	t.Run("RenameNoReplaceRequest", func(t *testing.T) {
+		doTestFileProviderRequest(t, api, FileProviderRequest{
+			Uid: uuid.NewString(),
+			Request: RenameNoReplaceRequest{
+				OldName: "oldName",
+				NewName: "newName",
+			},
+		})
+	})
 	t.Run("StatRequest", func(t *testing.T) {
 		doTestFileProviderRequest(t, api, FileProviderRequest{
 			Uid: uuid.NewString(),
@@ -110,6 +119,14 @@ func TestMessages(t *testing.T) {
 		doTestFileProviderResponse(t, api, FileProviderResponse{
 			Uid: uuid.NewString(),
 			Response: RenameResponse{
+				Error: IoError{Error: "err"},
+			},
+		})
+	})
+	t.Run("RenameNoReplaceResponse", func(t *testing.T) {
+		doTestFileProviderResponse(t, api, FileProviderResponse{
+			Uid: uuid.NewString(),
+			Response: RenameNoReplaceResponse{
 				Error: IoError{Error: "err"},
 			},
 		})
@@ -282,4 +299,27 @@ func doTestFileProviderFileResponse(t *testing.T, api avro.API, input FileProvid
 		t.Error(err)
 	}
 	assert.Equal(t, input, output)
+}
+
+// Avro identifies a union member by its position, so older peers (the Python
+// agents client, providers or gateways from an earlier release) decode a
+// message by index. New members may only be appended.
+func TestMessageUnionOrderIsStable(t *testing.T) {
+	unionNames := func(schema avro.Schema) []string {
+		union := schema.(*avro.RecordSchema).Fields()[1].Type().(*avro.UnionSchema)
+		names := []string{}
+		for _, member := range union.Types() {
+			names = append(names, member.(avro.NamedSchema).Name())
+		}
+		return names
+	}
+
+	assert.Equal(t, []string{
+		"MkdirRequest", "OpenFileRequest", "RemoveAllRequest", "RenameRequest", "StatRequest",
+		"RenameNoReplaceRequest",
+	}, unionNames(FileProviderRequestSchema))
+	assert.Equal(t, []string{
+		"MkdirResponse", "OpenFileResponse", "RemoveAllResponse", "RenameResponse", "FileInfoResponse",
+		"RenameNoReplaceResponse",
+	}, unionNames(FileProviderResponseSchema))
 }

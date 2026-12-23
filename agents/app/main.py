@@ -23,6 +23,9 @@ from db.session import SessionLocal, engine
 from documents.models import Base
 from fileprovider.client import FileProviderClient
 from fileprovider.nats_client import connect_nats_from_env
+from images.client import ImageClient
+from images.references import ReferencePhotoPipeline
+from images.store import ImageStore
 from ingestion.file_changed_consumer import create_ingestion_service
 from music.client import MusicClient
 from retrieval.repository import PgVectorRetrievalRepository, RetrievalResult
@@ -83,13 +86,37 @@ def build_agent_factory(settings: Settings, nc: NatsClient) -> AgentFactory:
             max_inline_file_size=int(os.getenv("SERAPH_AGENT_FILE_MAX_SIZE", "262144")),
         )
 
+    image_model = settings.image_generation_model_name
+    gallery = GalleryClient(nc)
+    images = (
+        ImageClient(
+            model_name=image_model,
+            api_key=settings.openai_api_key,
+            base_url=settings.openai_base_url,
+        )
+        if image_model
+        else None
+    )
+
+    def new_references(file_access: AgentFileAccessService) -> ReferencePhotoPipeline:
+        # Per turn, with that turn's file access, so its Space-resolution cache lives one turn.
+        return ReferencePhotoPipeline(
+            gallery=gallery,
+            file_access=file_access,
+            nc=nc,
+            file_provider_factory=file_provider,
+        )
+
     return AgentFactory(
         model=build_chat_model(settings.chat_model_name, settings.openai_api_key, settings.openai_base_url),
         retrieval_service=_PgVectorRetrieval(_OpenAIEmbedder(settings)),
         spaces_client=spaces,
         file_access_factory=new_file_access,
-        gallery=GalleryClient(nc),
+        gallery=gallery,
         music=MusicClient(nc),
+        images=images,
+        image_store=ImageStore(SessionLocal) if images is not None else None,
+        references_factory=new_references if images is not None else None,
     )
 
 
@@ -108,6 +135,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stack.push_async_callback(nc.close)
         app.state.spaces_client = SpacesClient(nc)
         app.state.agent_factory = build_agent_factory(settings, nc)
+        stack.push_async_callback(app.state.agent_factory.aclose)
 
         ingestion = create_ingestion_service()
         stack.push_async_callback(ingestion.stop)

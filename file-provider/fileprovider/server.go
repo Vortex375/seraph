@@ -222,6 +222,8 @@ func (s *FileProviderServer) handleRequest(ctx context.Context, request *FilePro
 		return s.handleRemoveALl(ctx, request.Uid, &req)
 	case RenameRequest:
 		return s.handleRename(ctx, request.Uid, &req)
+	case RenameNoReplaceRequest:
+		return s.handleRenameNoReplace(ctx, request.Uid, &req)
 	case StatRequest:
 		return s.handleStat(ctx, request.Uid, &req)
 	default:
@@ -375,6 +377,43 @@ func (s *FileProviderServer) handleRename(ctx context.Context, uid string, req *
 	return &FileProviderResponse{
 		Uid: uid,
 		Response: RenameResponse{
+			Error: toIoError(err),
+		},
+	}
+}
+
+func (s *FileProviderServer) handleRenameNoReplace(ctx context.Context, uid string, req *RenameNoReplaceRequest) *FileProviderResponse {
+	var span trace.Span
+	ctx, span = s.tracer.Start(ctx, "renameNoReplace")
+	defer span.End()
+
+	if s.readOnly {
+		return &FileProviderResponse{
+			Uid: uid,
+			Response: RenameNoReplaceResponse{
+				Error: IoError{"read only", "ErrPermission"},
+			},
+		}
+	}
+
+	err := RenameNoReplace(ctx, s.fs, req.OldName, req.NewName)
+	if err == nil {
+		s.log.Debug("create-only rename", "uid", uid, "req", req)
+		if pubErr := s.publishFileRemovedEvent(ctx, req.OldName); pubErr != nil {
+			s.log.Error("failed to publish file removed event", "uid", uid, "path", req.OldName, "error", pubErr)
+		}
+		if fi, statErr := s.fs.Stat(ctx, req.NewName); statErr == nil {
+			if pubErr := s.publishFileInfoEvent(ctx, req.NewName, fi, nil); pubErr != nil {
+				s.log.Error("failed to publish file info event after create-only rename", "uid", uid, "path", req.NewName, "error", pubErr)
+			}
+		}
+	} else {
+		s.log.Debug("create-only rename failed", "uid", uid, "req", req, "error", err)
+	}
+
+	return &FileProviderResponse{
+		Uid: uid,
+		Response: RenameNoReplaceResponse{
 			Error: toIoError(err),
 		},
 	}

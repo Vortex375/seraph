@@ -6,6 +6,7 @@ import 'package:seraph_app/src/file_viewer/file_viewer_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_tile.dart'
     show galleryThumbnailSize;
 import 'package:seraph_app/src/gallery/hdr_photo_view.dart';
+import 'package:seraph_app/src/gallery/photo_pager_arrows.dart';
 import 'package:seraph_app/src/gallery/web_photo_view.dart';
 import 'package:seraph_app/src/media_player/media_bottom_bar.dart';
 import 'package:seraph_app/src/media_player/video_player_controller.dart';
@@ -58,7 +59,11 @@ class FileViewerView extends StatelessWidget{
           // FR-009: the linked file is gone - a message, not an error page.
           return const Center(child: Text(kNoLongerAvailable));
         }
-        return PageView.builder(
+        return PhotoPagerArrows(
+        controller: controller.pageController,
+        itemCount: controller.files.length,
+        visible: controller.isUiVisible.value && !controller.isZoomedIn.value,
+        child: PageView.builder(
         controller: controller.pageController,
         itemCount: controller.files.length,
         // Disable swipe when zoomed
@@ -196,6 +201,7 @@ class FileViewerView extends StatelessWidget{
             return Center(child: Text('File Viewer ${file.name}'));
           }
         },
+      ),
       );
       }),
     ));

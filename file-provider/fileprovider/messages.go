@@ -81,11 +81,24 @@ type RenameRequest struct {
 
 var RenameRequestSchema avro.Schema
 
+type RenameNoReplaceRequest struct {
+	OldName string `avro:"oldName"`
+	NewName string `avro:"newName"`
+}
+
+var RenameNoReplaceRequestSchema avro.Schema
+
 type RenameResponse struct {
 	Error IoError `avro:"error"`
 }
 
 var RenameResponseSchema avro.Schema
+
+type RenameNoReplaceResponse struct {
+	Error IoError `avro:"error"`
+}
+
+var RenameNoReplaceResponseSchema avro.Schema
 
 type StatRequest struct {
 	Name string `avro:"name"`
@@ -286,6 +299,25 @@ func init() {
 		]
 	}`)
 
+	RenameNoReplaceRequestSchema = avro.MustParse(`{
+		"type": "record",
+		"name": "RenameNoReplaceRequest",
+		"namespace": "seraph.fileprovider",
+		"fields": [
+			{"name": "oldName", "type": "string"},
+			{"name": "newName", "type": "string"}
+		]
+	}`)
+
+	RenameNoReplaceResponseSchema = avro.MustParse(`{
+		"type": "record",
+		"name": "RenameNoReplaceResponse",
+		"namespace": "seraph.fileprovider",
+		"fields": [
+			{"name": "error", "type": "IoError"}
+		]
+	}`)
+
 	StatRequestSchema = avro.MustParse(`{
 		"type": "record",
 		"name": "StatRequest",
@@ -415,7 +447,8 @@ func init() {
 				"OpenFileRequest",
 				"RemoveAllRequest",
 				"RenameRequest",
-				"StatRequest"
+				"StatRequest",
+				"RenameNoReplaceRequest"
 			]}
 		]
 	}`)
@@ -431,7 +464,8 @@ func init() {
 				"OpenFileResponse",
 				"RemoveAllResponse",
 				"RenameResponse",
-				"FileInfoResponse"
+				"FileInfoResponse",
+				"RenameNoReplaceResponse"
 			]}
 		]
 	}`)
@@ -481,6 +515,7 @@ func NewMessageApi() avro.API {
 	api.Register("seraph.fileprovider.OpenFileRequest", OpenFileRequest{})
 	api.Register("seraph.fileprovider.RemoveAllRequest", RemoveAllRequest{})
 	api.Register("seraph.fileprovider.RenameRequest", RenameRequest{})
+	api.Register("seraph.fileprovider.RenameNoReplaceRequest", RenameNoReplaceRequest{})
 	api.Register("seraph.fileprovider.StatRequest", StatRequest{})
 
 	//Response types
@@ -488,6 +523,7 @@ func NewMessageApi() avro.API {
 	api.Register("seraph.fileprovider.OpenFileResponse", OpenFileResponse{})
 	api.Register("seraph.fileprovider.RemoveAllResponse", RemoveAllResponse{})
 	api.Register("seraph.fileprovider.RenameResponse", RenameResponse{})
+	api.Register("seraph.fileprovider.RenameNoReplaceResponse", RenameNoReplaceResponse{})
 	api.Register("seraph.fileprovider.FileInfoResponse", FileInfoResponse{})
 
 	//File Request types
