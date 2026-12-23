@@ -239,7 +239,9 @@ func (s *SharesProvider) resolveItem(ctx context.Context, share *Share, item *Sh
 		return &ShareResolveResponse{}
 	}
 
-	resolvedPath := path.Join(space.Path, item.Path, cleanRest)
+	// item.Path and cleanRest are cleaned separately, so neither can climb above
+	// the item or the Space root
+	resolvedPath := spaces.ResolvePath(spaces.ResolvePath(space.Path, item.Path), cleanRest)
 
 	return &ShareResolveResponse{
 		ProviderId: space.ProviderId,

@@ -21,10 +21,10 @@ package download
 import (
 	"archive/zip"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
 	"path"
@@ -107,7 +107,9 @@ func (h *downloadHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publ
 
 			ctx.Status(http.StatusOK)
 			ctx.Header("Content-Type", "application/zip")
-			ctx.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s.zip", path.Base(requestPath)))
+			// nosniff: a downloaded file must never be rendered or run by the browser
+			ctx.Header("X-Content-Type-Options", "nosniff")
+			ctx.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(requestPath) + ".zip"}))
 
 			pr, pw := io.Pipe()
 			zipWriter := zip.NewWriter(pw)

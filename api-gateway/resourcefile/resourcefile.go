@@ -24,7 +24,6 @@ package resourcefile
 import (
 	"log/slog"
 	"net/http"
-	"path"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -131,7 +130,7 @@ func (r *Resolver) Resolve(ctx *gin.Context) (providerId string, filePath string
 		return "", "", false
 	}
 
-	return resolveRes.ProviderId, path.Join(resolveRes.Path, spacePath), true
+	return resolveRes.ProviderId, spaces.ResolvePath(resolveRes.Path, spacePath), true
 }
 
 func splitProviderAndPath(p string) (string, string) {

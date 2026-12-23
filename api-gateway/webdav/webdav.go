@@ -20,8 +20,12 @@ package webdav
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"path"
 	"strings"
 	"sync"
 
@@ -143,12 +147,12 @@ func New(p Params) Result {
 func (server *webDavServer) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publicApiGroup *gin.RouterGroup) {
 	// Gin's router doesn't handle WebDAV methods like PROPFIND, so we must register a global middleware here
 	passwordAuth := server.auth.AuthMiddleware(true, "Access to WebDAV")
-	handler := withAtomicPut(withExistingCollectionMkcol(&webdav.Handler{
+	handler := withAtomicPut(server.withTransferCheck(withExistingCollectionMkcol(&webdav.Handler{
 		Prefix:     PathPrefix,
 		FileSystem: server.fs,
 		LockSystem: server.lockSystem,
 		Logger:     makeLogger(server.logger),
-	}))
+	})))
 	app.Use(scoped(PathPrefix, false, func(ctx *gin.Context) {
 		// redirect requests to "dav/" to "dav/p/"
 		//TODO: doesn't seem to be understood by clients
@@ -157,9 +161,10 @@ func (server *webDavServer) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, pu
 			ctx.Redirect(http.StatusPermanentRedirect, PathPrefix+"/p")
 		}
 	}))
+	app.Use(scoped(PathPrefix, false, withDavSecurityHeaders))
 	app.Use(scoped(PathPrefix, false, func(ctx *gin.Context) {
 		// access to shares "/dav/s" do not require authentication
-		if !strings.HasPrefix(ctx.Request.URL.Path, PathPrefix+"/s") {
+		if !isSharePath(ctx.Request.URL.Path) {
 			passwordAuth(ctx)
 		}
 	}))
@@ -198,6 +203,35 @@ func withExistingCollectionMkcol(h *webdav.Handler) http.Handler {
 	})
 }
 
+// withTransferCheck refuses a MOVE or COPY that cannot succeed before
+// [webdav.Handler] sees it, because the handler deletes an existing destination
+// first. Requests with a Destination the handler rejects itself are passed on.
+func (server *webDavServer) withTransferCheck(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "MOVE" || r.Method == "COPY" {
+			check := server.fs.checkMove
+			if r.Method == "COPY" {
+				check = server.fs.checkCopy
+			}
+			u, err := url.Parse(r.Header.Get("Destination"))
+			src, srcOk := strings.CutPrefix(r.URL.Path, PathPrefix)
+			if err == nil && srcOk && (u.Host == "" || u.Host == r.Host) {
+				if dst, ok := strings.CutPrefix(u.Path, PathPrefix); ok {
+					if err := check(r.Context(), src, dst); err != nil {
+						status := http.StatusForbidden
+						if errors.Is(err, fs.ErrNotExist) {
+							status = http.StatusNotFound
+						}
+						http.Error(w, http.StatusText(status), status)
+						return
+					}
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (server *webDavServer) FileSystem() webdav.FileSystem {
 	return server.fs
 }
@@ -229,13 +263,33 @@ func CacheMiddleware() func(*gin.Context) {
 	}
 }
 
+// isSharePath reports whether p addresses a share ("/dav/s" or below it).
+// "/dav/sX" is a space, not a share, and must still require authentication.
+func isSharePath(p string) bool {
+	return p == PathPrefix+"/s" || strings.HasPrefix(p, PathPrefix+"/s/")
+}
+
+// withDavSecurityHeaders keeps files served under /dav from running script in
+// the app's origin: a shared .html file would otherwise execute as the logged-in
+// user (stored XSS). nosniff stops browsers from guessing a script type, and
+// sandbox gives the document a unique opaque origin. PDFs are exempt from the
+// sandbox because Chrome's PDF viewer does not load under it; PDFs do not run
+// script in our origin.
+func withDavSecurityHeaders(ctx *gin.Context) {
+	ctx.Header("X-Content-Type-Options", "nosniff")
+	if !strings.EqualFold(path.Ext(ctx.Request.URL.Path), ".pdf") {
+		ctx.Header("Content-Security-Policy", "sandbox")
+	}
+}
+
 func makeLogger(logger *logging.Logger) func(*http.Request, error) {
 	log := logger.GetLogger("webdav")
 	return func(r *http.Request, err error) {
 		if err != nil {
 			log.Error(err.Error())
 		} else {
-			log.Debug("handling request", slog.Group("request", "method", r.Method, "path", r.URL.Path, "headers", r.Header))
+			// headers are not logged: they carry credentials (Authorization, Cookie)
+			log.Debug("handling request", slog.Group("request", "method", r.Method, "path", r.URL.Path))
 		}
 	}
 }

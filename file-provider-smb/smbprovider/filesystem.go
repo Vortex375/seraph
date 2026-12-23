@@ -55,8 +55,15 @@ func NewSmbFileSystem(log *logging.Logger, addr string, sharename string, userna
 	}
 }
 
-func (smbfs *SmbFileSystem) getPath(p string) string {
-	return path.Join(smbfs.pathPrefix, strings.TrimPrefix(p, "/"))
+// getPath maps a name to its path on the share, below pathPrefix. go-smb2
+// treats a backslash as a separator, so a backslash in a name would step past
+// the slash-based cleaning below; no valid SMB file name contains one, so such
+// names are rejected rather than converted.
+func (smbfs *SmbFileSystem) getPath(p string) (string, error) {
+	if strings.Contains(p, `\`) {
+		return "", fs.ErrNotExist
+	}
+	return path.Join(smbfs.pathPrefix, strings.TrimPrefix(path.Clean("/"+p), "/")), nil
 }
 
 func (smbfs *SmbFileSystem) Close() {
@@ -64,7 +71,10 @@ func (smbfs *SmbFileSystem) Close() {
 }
 
 func (smbfs *SmbFileSystem) Mkdir(ctx context.Context, name string, perm os.FileMode) error {
-	name = smbfs.getPath(name)
+	name, err := smbfs.getPath(name)
+	if err != nil {
+		return err
+	}
 
 	return retryVoid(smbfs.factory, func(share *smb2.Share) error {
 		return share.Mkdir(name, perm)
@@ -72,10 +82,15 @@ func (smbfs *SmbFileSystem) Mkdir(ctx context.Context, name string, perm os.File
 }
 
 func (smbfs *SmbFileSystem) OpenFile(ctx context.Context, name string, flag int, perm os.FileMode) (webdav.File, error) {
-	name = smbfs.getPath(name)
+	// smbFile keeps the name as given: its reopen calls OpenFile again, which
+	// applies getPath itself
+	smbPath, err := smbfs.getPath(name)
+	if err != nil {
+		return nil, err
+	}
 
 	file, err := retry(smbfs.factory, func(share *smb2.Share) (*smb2.File, error) {
-		return share.OpenFile(name, flag, perm)
+		return share.OpenFile(smbPath, flag, perm)
 	})
 
 	if err != nil {
@@ -94,7 +109,10 @@ func (smbfs *SmbFileSystem) OpenFile(ctx context.Context, name string, flag int,
 }
 
 func (smbfs *SmbFileSystem) RemoveAll(ctx context.Context, name string) error {
-	name = smbfs.getPath(name)
+	name, err := smbfs.getPath(name)
+	if err != nil {
+		return err
+	}
 
 	return retryVoid(smbfs.factory, func(share *smb2.Share) error {
 		return share.RemoveAll(name)
@@ -102,11 +120,17 @@ func (smbfs *SmbFileSystem) RemoveAll(ctx context.Context, name string) error {
 }
 
 func (smbfs *SmbFileSystem) Rename(ctx context.Context, oldName string, newName string) error {
-	oldName = smbfs.getPath(oldName)
-	newName = smbfs.getPath(newName)
+	oldPath, err := smbfs.getPath(oldName)
+	if err != nil {
+		return err
+	}
+	newPath, err := smbfs.getPath(newName)
+	if err != nil {
+		return err
+	}
 
 	return retryVoid(smbfs.factory, func(share *smb2.Share) error {
-		return share.Rename(oldName, newName)
+		return share.Rename(oldPath, newPath)
 	})
 }
 
@@ -117,7 +141,10 @@ func (smbfs *SmbFileSystem) RenameNoReplace(ctx context.Context, oldName, newNam
 }
 
 func (smbfs *SmbFileSystem) Stat(ctx context.Context, name string) (fs.FileInfo, error) {
-	name = smbfs.getPath(name)
+	name, err := smbfs.getPath(name)
+	if err != nil {
+		return nil, err
+	}
 
 	info, err := retry(smbfs.factory, func(share *smb2.Share) (fs.FileInfo, error) {
 		return share.Stat(name)

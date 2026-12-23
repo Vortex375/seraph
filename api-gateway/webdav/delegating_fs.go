@@ -50,17 +50,86 @@ func (f *delegatingFs) RemoveAll(ctx context.Context, name string) error {
 }
 
 func (f *delegatingFs) Rename(ctx context.Context, oldName, newName string) error {
-	//TODO: rename across providers!?
-	oldMode, oldProvider, _ := getModeAndProviderAndPath(oldName)
-	newMode, newProvider, newPath := getModeAndProviderAndPath(newName)
-	if oldMode != newMode || oldProvider != newProvider {
-		return fs.ErrInvalid
-	}
-	fs, path, err := f.getFsAndPath(ctx, "Rename", oldName)
+	oldRes, newRes, err := f.resolveRename(ctx, oldName, newName)
 	if err != nil {
 		return err
 	}
-	return fs.Rename(ctx, path, newPath)
+	return oldRes.fs.Rename(ctx, oldRes.path, newRes.path)
+}
+
+// resolveRename resolves both names of a rename and refuses one that is not possible.
+func (f *delegatingFs) resolveRename(ctx context.Context, oldName, newName string) (oldRes, newRes resolvedName, err error) {
+	//TODO: rename across providers!?
+	oldMode, oldProvider, oldRel := getModeAndProviderAndPath(oldName)
+	newMode, newProvider, newRel := getModeAndProviderAndPath(newName)
+	if oldMode != newMode || oldProvider != newProvider {
+		return oldRes, newRes, fs.ErrInvalid
+	}
+	// both names are resolved the same way, so the destination is confined to
+	// the same Space or share as the source
+	oldRes, err = f.resolveName(ctx, "Rename", oldName)
+	if err != nil {
+		return oldRes, newRes, err
+	}
+	newRes, err = f.resolveName(ctx, "Rename", newName)
+	if err != nil {
+		return oldRes, newRes, err
+	}
+	switch {
+	case oldRes.virtual || newRes.virtual:
+		err = fs.ErrPermission
+	case oldRes.providerId != newRes.providerId:
+		err = fs.ErrInvalid
+	case oldRes.readOnly || newRes.readOnly:
+		err = fs.ErrPermission
+	// the root of a Space cannot be renamed or be the target of a rename
+	case oldMode == "p" && (oldRel == "" || newRel == ""):
+		err = fs.ErrPermission
+	case pathsOverlap(oldRes.path, newRes.path):
+		err = fs.ErrInvalid
+	}
+	return oldRes, newRes, err
+}
+
+// checkMove reports why a MOVE would fail. [webdav.Handler] deletes an existing
+// destination before it calls Rename, so a move that is bound to fail must be
+// refused before the handler runs or the destination is lost.
+func (f *delegatingFs) checkMove(ctx context.Context, src, dst string) error {
+	srcRes, _, err := f.resolveRename(ctx, src, dst)
+	if err != nil {
+		return err
+	}
+	_, err = srcRes.fs.Stat(ctx, srcRes.path)
+	return err
+}
+
+// checkCopy refuses a COPY between a folder and its own parent or child: the
+// handler deletes the destination first, and the source with it or part of it.
+func (f *delegatingFs) checkCopy(ctx context.Context, src, dst string) error {
+	if pathsOverlap(src, dst) {
+		return fs.ErrInvalid
+	}
+	srcRes, err := f.resolveName(ctx, "Copy", src)
+	if err != nil {
+		return err
+	}
+	dstRes, err := f.resolveName(ctx, "Copy", dst)
+	if err != nil {
+		return err
+	}
+	// different names can lead to the same place: two Spaces or share items may
+	// cover the same folder
+	if !srcRes.virtual && srcRes.providerId == dstRes.providerId && pathsOverlap(srcRes.path, dstRes.path) {
+		return fs.ErrInvalid
+	}
+	return nil
+}
+
+// pathsOverlap reports whether a and b are the same path or one contains the other.
+func pathsOverlap(a, b string) bool {
+	a = strings.TrimSuffix(path.Clean("/"+a), "/") + "/"
+	b = strings.TrimSuffix(path.Clean("/"+b), "/") + "/"
+	return strings.HasPrefix(a, b) || strings.HasPrefix(b, a)
 }
 
 func (f *delegatingFs) Stat(ctx context.Context, name string) (os.FileInfo, error) {
@@ -71,7 +140,26 @@ func (f *delegatingFs) Stat(ctx context.Context, name string) (os.FileInfo, erro
 	return fs.Stat(ctx, path)
 }
 
+// resolvedName is a WebDAV name resolved to its Space or share.
+type resolvedName struct {
+	// virtual marks the spaces listing and a virtual share root: fs is then a
+	// read-only or listing file system, not a file provider
+	virtual    bool
+	providerId string // physical file provider; empty when virtual
+	path       string // path below the provider's root
+	readOnly   bool
+	fs         webdav.FileSystem
+}
+
 func (f *delegatingFs) getFsAndPath(ctx context.Context, op string, name string) (webdav.FileSystem, string, error) {
+	res, err := f.resolveName(ctx, op, name)
+	if err != nil {
+		return nil, "", err
+	}
+	return res.fs, res.path, nil
+}
+
+func (f *delegatingFs) resolveName(ctx context.Context, op string, name string) (resolvedName, error) {
 	mode, providerId, path := getModeAndProviderAndPath(name)
 	f.log.Debug("delegating "+op, "mode", mode, "providerId", providerId, "path", path)
 
@@ -80,33 +168,41 @@ func (f *delegatingFs) getFsAndPath(ctx context.Context, op string, name string)
 	// "path" mode
 	case "p":
 		if providerId == "" {
-			fs, err := f.getSpacesFs(ctx)
-			return fs, path, err
+			spacesFs, err := f.getSpacesFs(ctx)
+			if err != nil {
+				return resolvedName{}, err
+			}
+			return resolvedName{virtual: true, path: path, fs: spacesFs}, nil
 		}
 
 		resolvedProviderId, resolvedPath, readOnly, err := f.resolveSpace(ctx, providerId, path)
 		if err != nil {
-			return nil, "", err
+			return resolvedName{}, err
 		}
 		if resolvedProviderId == "" {
-			return nil, "", fs.ErrNotExist
+			return resolvedName{}, fs.ErrNotExist
 		}
 
 		f.log.Debug(fmt.Sprintf("resolved %s:%s to %s:%s", providerId, path, resolvedProviderId, resolvedPath), "providerId", providerId, "path", path, "resolvedProviderId", resolvedProviderId, "resolvedPath", resolvedPath)
 
-		return f.providerFs(resolvedProviderId, readOnly), resolvedPath, nil
+		return resolvedName{
+			providerId: resolvedProviderId,
+			path:       resolvedPath,
+			readOnly:   readOnly,
+			fs:         f.providerFs(resolvedProviderId, readOnly),
+		}, nil
 
 	// "share mode"
 	case "s":
 		resolveRes, err := f.resolveShareResponse(ctx, providerId, path)
 		if err != nil {
-			return nil, "", err
+			return resolvedName{}, err
 		}
 
 		if resolveRes.ProviderId == "" {
 			if len(resolveRes.Entries) == 0 {
 				// an unknown share, or a share whose root has no reachable entry
-				return nil, "", fs.ErrNotExist
+				return resolvedName{}, fs.ErrNotExist
 			}
 			// a share that presents its items as a folder: serve its root
 			// as a read-only virtual directory of the reachable entries
@@ -125,21 +221,26 @@ func (f *delegatingFs) getFsAndPath(ctx context.Context, op string, name string)
 					return f.providerFs(entryRes.ProviderId, entryRes.ReadOnly).Stat(ctx, entryRes.Path)
 				})
 				if err != nil {
-					return nil, "", err
+					return resolvedName{}, err
 				}
 				cache.setRoot(providerId, rootFs)
 			}
 			f.log.Debug("serving virtual share root", "shareId", providerId, "entries", len(rootFs.entries))
-			return rootFs, providerId, nil
+			return resolvedName{virtual: true, path: providerId, fs: rootFs}, nil
 		}
 
 		f.log.Debug(fmt.Sprintf("resolved %s:%s to %s:%s", providerId, path, resolveRes.ProviderId, resolveRes.Path), "providerId", providerId, "path", path, "resolvedProviderId", resolveRes.ProviderId, "resolvedPath", resolveRes.Path)
 
-		return f.providerFs(resolveRes.ProviderId, resolveRes.ReadOnly), resolveRes.Path, nil
+		return resolvedName{
+			providerId: resolveRes.ProviderId,
+			path:       resolveRes.Path,
+			readOnly:   resolveRes.ReadOnly,
+			fs:         f.providerFs(resolveRes.ProviderId, resolveRes.ReadOnly),
+		}, nil
 
 	// invalid mode
 	default:
-		return nil, "", fs.ErrNotExist
+		return resolvedName{}, fs.ErrNotExist
 	}
 
 }
@@ -217,7 +318,7 @@ func (f *delegatingFs) resolveSpace(ctx context.Context, spaceProviderId string,
 		cache[spaceProviderId] = res
 	}
 
-	return res.ProviderId, path.Join(res.Path, filePath), res.ReadOnly, nil
+	return res.ProviderId, spaces.ResolvePath(res.Path, filePath), res.ReadOnly, nil
 }
 
 func (f *delegatingFs) resolveShareResponse(ctx context.Context, shareId string, filePath string) (shares.ShareResolveResponse, error) {

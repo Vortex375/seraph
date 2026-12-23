@@ -144,7 +144,7 @@ func (h *previewHandler) Setup(app *gin.Engine, apiGroup *gin.RouterGroup, publi
 			Reader: file,
 		}
 		ctx.DataFromReader(http.StatusOK, stat.Size(), thumbnailer.ContentType, fastReader, map[string]string{
-			"Cache-Control": "max-age=604800",
+			"Cache-Control": "private, max-age=604800",
 		})
 	})
 }

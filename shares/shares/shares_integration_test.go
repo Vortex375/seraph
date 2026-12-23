@@ -1493,3 +1493,119 @@ func TestShareResolveCollidingEntryNames(t *testing.T) {
 	}
 	assert.Equal(t, "", res.Error)
 }
+
+// TestShareResolveItemPathStaysBelowSpace: an item path with ".." is cleaned
+// below the owner's space root (here /alice), so it cannot reach /bob.
+func TestShareResolveItemPathStaysBelowSpace(t *testing.T) {
+	sharesProvider, nc, _ := getSharesProvider(t)
+
+	sharesProvider.Start()
+	defer sharesProvider.Stop()
+
+	spacesProvider, nc, _ := getSpacesProvider(t)
+
+	spacesProvider.Start()
+	defer spacesProvider.Stop()
+
+	// CREATE space mounted on /alice
+	spaceReq := spaces.SpaceCrudRequest{
+		Operation: "CREATE",
+		Space:     entities.MakePrototype(&spaces.SpacePrototype{}),
+	}
+	spaceReq.Space.Users.Set([]string{"traversal-user"})
+	spaceReq.Space.FileProviders.Set([]spaces.SpaceFileProvider{
+		{
+			SpaceProviderId: "traversal-foo",
+			ProviderId:      "traversal-resolved",
+			Path:            "/alice",
+			ReadOnly:        false,
+		},
+	})
+	err := messaging.RequestVoid(context.Background(), nc, string(spaces.SpaceCrudTopic), messaging.Json(&spaceReq))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// CREATE - a folder item whose path climbs out of the space
+	req := shares.ShareCrudRequest{
+		Operation: "CREATE",
+		Share:     entities.MakePrototype(&shares.SharePrototype{}),
+	}
+	req.Share.ShareId.Set("test-traversal-dir")
+	req.Share.Owner.Set("traversal-user")
+	req.Share.Items.Set([]shares.ShareItem{{
+		ProviderId: "traversal-foo",
+		Path:       "/../bob",
+		IsDir:      true,
+		Recursive:  true,
+	}})
+	req.Share.ReadOnly.Set(false)
+
+	err = messaging.RequestVoid(context.Background(), nc, shares.ShareCrudTopic, messaging.Json(&req))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// CREATE - a file item whose path climbs out of the space
+	req = shares.ShareCrudRequest{
+		Operation: "CREATE",
+		Share:     entities.MakePrototype(&shares.SharePrototype{}),
+	}
+	req.Share.ShareId.Set("test-traversal-file")
+	req.Share.Owner.Set("traversal-user")
+	req.Share.Items.Set([]shares.ShareItem{{
+		ProviderId: "traversal-foo",
+		Path:       "/../../bob/secret.txt",
+		IsDir:      false,
+	}})
+	req.Share.ReadOnly.Set(false)
+
+	err = messaging.RequestVoid(context.Background(), nc, shares.ShareCrudTopic, messaging.Json(&req))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the folder item: a path below it stays below the space
+	resolveReq := shares.ShareResolveRequest{
+		ShareId: "test-traversal-dir",
+		Path:    "bob/secret.txt",
+	}
+	res := shares.ShareResolveResponse{}
+	err = messaging.Request(context.Background(), nc, shares.ShareResolveTopic, messaging.Json(&resolveReq), messaging.Json(&res))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, "", res.Error)
+	assert.Equal(t, "traversal-resolved", res.ProviderId)
+	assert.Equal(t, "/alice/bob/secret.txt", res.Path)
+
+	// the file item: the item path itself stays below the space
+	resolveReq = shares.ShareResolveRequest{
+		ShareId: "test-traversal-file",
+	}
+	res = shares.ShareResolveResponse{}
+	err = messaging.Request(context.Background(), nc, shares.ShareResolveTopic, messaging.Json(&resolveReq), messaging.Json(&res))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, "", res.Error)
+	assert.Equal(t, "traversal-resolved", res.ProviderId)
+	assert.Equal(t, "/alice/bob/secret.txt", res.Path)
+
+	// clean up
+	for _, id := range []string{"test-traversal-dir", "test-traversal-file"} {
+		req = shares.ShareCrudRequest{
+			Operation: "DELETE",
+			Share:     entities.MakePrototype(&shares.SharePrototype{}),
+		}
+		req.Share.ShareId.Set(id)
+		req.Share.Owner.Set("traversal-user")
+
+		cleanup := shares.ShareCrudResponse{}
+		err = messaging.Request(context.Background(), nc, shares.ShareCrudTopic, messaging.Json(&req), messaging.Json(&cleanup))
+		if err != nil {
+			t.Fatal(err)
+		}
+		assert.Equal(t, "", cleanup.Error)
+	}
+}

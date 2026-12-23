@@ -136,7 +136,7 @@ func (h *subsonicHandler) handleGetCoverArt(ctx *gin.Context, params url.Values,
 
 	fastReader := &util.FastReader{Reader: file}
 	ctx.DataFromReader(http.StatusOK, stat.Size(), thumbnailer.ContentType, fastReader, map[string]string{
-		"Cache-Control": "max-age=604800",
+		"Cache-Control": "private, max-age=604800",
 	})
 }
 

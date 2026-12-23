@@ -254,7 +254,7 @@ func TestGetCoverArtServesRenderedCoverArt(t *testing.T) {
 	// by TestForwardedRequestCarriesStrippedMethodUserAndParams.
 	rec := r.get(t, "getCoverArt", "v=1.16.1&c=DSub&id=song-1&u=someone")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, "max-age=604800", rec.Header().Get("Cache-Control"))
+	assert.Equal(t, "private, max-age=604800", rec.Header().Get("Cache-Control"))
 	assert.Equal(t, thumbnailer.ContentType, rec.Header().Get("Content-Type"))
 	assert.Equal(t, "jpeg-512-bytes", rec.Body.String())
 
