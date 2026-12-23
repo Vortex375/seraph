@@ -161,6 +161,19 @@ void main() {
     }
   });
 
+  test('sendBytes hands over a named file without downloading', () async {
+    await sendFiles.sendBytes(
+        Uint8List.fromList([7, 8]), 'generated-a.png', 'image/png');
+
+    final entry = singleSent()!;
+    expect(File(entry.path!).readAsBytesSync(), [7, 8]);
+    expect(entry.path, startsWith('${cacheDir.path}/send/'));
+    expect(entry.path, endsWith('/generated-a.png'));
+    expect((entry.displayName, entry.mimeType),
+        ('generated-a.png', 'image/png'));
+    expect(_stub.requestedUrls, isEmpty);
+  });
+
   group('download to cache (FR-011, SC-007)', () {
     test('writes <name>.part and renames it only on completion', () async {
       _stub.answer = okResponse(Uint8List.fromList([1, 2, 3, 4]));

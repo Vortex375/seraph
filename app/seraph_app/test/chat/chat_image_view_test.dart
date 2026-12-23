@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:seraph_app/src/chat/chat_image_view.dart';
 import 'package:seraph_app/src/chat/chat_models.dart';
+import 'package:seraph_app/src/share/send_files.dart';
 
 import '../gallery/gallery_test_support.dart';
 
@@ -62,6 +63,39 @@ void main() {
 
       expect(find.text('Original image'), findsOneWidget);
       expect(find.text('Generated image'), findsNothing);
+    });
+
+    testWidgets('Send hands over the image under its file name',
+        (tester) async {
+      final sendFiles = _RecordingSendFiles();
+      await tester.pumpWidget(GetMaterialApp(
+        home: ChatImageView(
+          sessionId: 'session-1',
+          imageId: 'image-1234567890',
+          image: ChatImage(
+            id: 'image-1234567890',
+            sessionId: 'session-1',
+            mediaType: 'image/png',
+            createdAt: DateTime.parse('2026-12-24T10:00:00Z'),
+          ),
+          fetchImage: (sessionId, imageId) async => onePixelPng,
+          sendFiles: sendFiles,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+
+      expect(sendFiles.sent,
+          [('generated-20261224-100000-image-12.png', 'image/png')]);
+    });
+
+    testWidgets('no Send button off Android', (tester) async {
+      await tester.pumpWidget(GetMaterialApp(home: preview()));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Send'), findsNothing);
     });
 
     testWidgets('tap hides and shows the app bar and system bars', (tester) async {
@@ -185,4 +219,15 @@ void main() {
       expect(find.textContaining('Chat'), findsOneWidget);
     });
   });
+}
+
+class _RecordingSendFiles extends SendFiles {
+  final sent = <(String, String)>[];
+
+  @override
+  Future<void> cleanupOldSendSessions() async {}
+
+  @override
+  Future<void> sendBytes(Uint8List bytes, String name, String mimeType) async =>
+      sent.add((name, mimeType));
 }

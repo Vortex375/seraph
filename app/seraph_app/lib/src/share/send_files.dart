@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:get/get.dart';
@@ -152,6 +153,27 @@ class SendFiles {
 
     await _bridgeInstance.send(entries);
     return entries;
+  }
+
+  /// Sends [bytes] the app already holds - a chat image that exists in no
+  /// Space - as a file named [name], through the same `send/` cache and
+  /// cleanup as a download.
+  Future<void> sendBytes(Uint8List bytes, String name, String mimeType) async {
+    final cacheDir = await _fileService.getCacheDir();
+    final sessionDir = await Directory(
+            '${cacheDir.path}${Platform.pathSeparator}send${Platform.pathSeparator}${_sessionTag()}')
+        .create(recursive: true);
+    final file =
+        File('${sessionDir.path}${Platform.pathSeparator}$name');
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+    } catch (_) {
+      await _deleteQuietly(sessionDir);
+      rethrow;
+    }
+    await _bridgeInstance.send([
+      ShareSendFile(path: file.path, displayName: name, mimeType: mimeType),
+    ]);
   }
 
   /// FR-013 / SC-007: deletes `send/` sessions older than 1 h, at app
