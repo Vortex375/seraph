@@ -43,7 +43,7 @@ class StubRetrieval:
             RetrievalResult(
                 chunk_id="chunk-1",
                 document_id="doc-1",
-                provider_id="space-a",
+                provider_id="provider-a",
                 path="/team/spec.md",
                 content="The launch date is 2026-07-01.",
                 score=0.9,
@@ -62,7 +62,7 @@ class StubSpaces:
     def __init__(
         self, scopes: list[SpaceScope] | None = None, spaces: dict[str, ResolvedSpace] | None = None
     ) -> None:
-        self.scopes = scopes or [SpaceScope(provider_id="space-a", path_prefix="/")]
+        self.scopes = scopes or [SpaceScope(space="space-a", provider_id="provider-a", path_prefix="/")]
         self.spaces = spaces or {}
         self.resolve_calls: list[tuple[str, str]] = []
 

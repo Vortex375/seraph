@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"slices"
 	"strings"
 
@@ -147,13 +148,7 @@ func (s *search) handleMessage(msg *nats.Msg) {
 	providerFilterList := bson.A{}
 	for _, space := range userSpaces {
 		for _, provider := range space.FileProviders {
-			providerFilter := bson.M{
-				"providerId": provider.ProviderId,
-			}
-			if provider.Path != "" {
-				providerFilter["path"] = bson.M{"$regex": fmt.Sprintf("^%s", provider.Path)}
-			}
-			providerFilterList = append(providerFilterList, providerFilter)
+			providerFilterList = append(providerFilterList, physicalRootFilter(provider.ProviderId, provider.Path))
 		}
 	}
 
@@ -189,14 +184,19 @@ func (s *search) handleMessage(msg *nats.Msg) {
 			s.replyError(req.RequestId, replyId, err)
 			return
 		}
-		s.mapSpace(userSpaces, &file)
+		spaceProviderId, spacePath, ok := toSpaceCoordinates(userSpaces, file)
+		if !ok {
+			// cannot happen for a file the query matched; never send physical coordinates
+			s.log.Warn("search hit outside all spaces, skipped", "providerId", file.ProviderId, "path", file.Path)
+			continue
+		}
 		reply := events.SearchReply{
 			RequestId: req.RequestId,
 			ReplyId:   replyId,
 			Type:      events.SearchTypeFiles,
 			Reply: map[string]any{
-				"providerId": file.ProviderId,
-				"path":       file.Path,
+				"providerId": spaceProviderId,
+				"path":       spacePath,
 				"isDir":      file.IsDir,
 			},
 		}
@@ -223,14 +223,49 @@ func (s *search) replyError(requestId string, replyId string, err error) {
 	s.nc.Publish(replyTopic, data)
 }
 
-func (s *search) mapSpace(userSpaces []spaces.Space, file *File) {
+// physicalRootFilter matches the files of one physical provider that lie at or
+// below a Space root. The root is a physical path; "/" (or empty) means the whole
+// provider. Below the root is matched by a range on the segment boundary, so
+// "/alice" does not match "/alice2/x".
+func physicalRootFilter(providerId string, providerPath string) bson.M {
+	root := path.Clean("/" + providerPath)
+	if root == "/" {
+		return bson.M{"providerId": providerId}
+	}
+	return bson.M{
+		"providerId": providerId,
+		"$or": bson.A{
+			bson.M{"path": root},
+			bson.M{"path": bson.M{"$gte": root + "/", "$lt": root + "0"}},
+		},
+	}
+}
+
+// toSpaceCoordinates maps a physical file to its Space. Only the file's physical
+// (providerId, path) is compared with each Space file provider's physical
+// (providerId, path); the first match wins. The result is the Space ID and the
+// path relative to the Space root, without leading slash. ok is false when no
+// Space file provider contains the file.
+func toSpaceCoordinates(userSpaces []spaces.Space, file File) (spaceProviderId string, spacePath string, ok bool) {
 	for _, space := range userSpaces {
 		for _, provider := range space.FileProviders {
-			if provider.ProviderId == file.ProviderId && strings.HasPrefix(file.Path, provider.Path) {
-				file.ProviderId = provider.SpaceProviderId
-				file.Path = file.Path[len(provider.Path):]
-				file.Path = strings.TrimLeft(file.Path, "/")
+			if provider.ProviderId != file.ProviderId {
+				continue
 			}
+			root := path.Clean("/" + provider.Path)
+			var rest string
+			switch {
+			case root == "/":
+				rest = file.Path
+			case file.Path == root:
+				rest = ""
+			case strings.HasPrefix(file.Path, root+"/"):
+				rest = file.Path[len(root):]
+			default:
+				continue
+			}
+			return provider.SpaceProviderId, strings.TrimLeft(rest, "/"), true
 		}
 	}
+	return "", "", false
 }

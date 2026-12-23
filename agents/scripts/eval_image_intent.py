@@ -77,7 +77,7 @@ class EvalRetrieval:
 class EvalSpaces:
     async def get_scopes_for_user(self, user_id: str) -> list[SpaceScope]:
         del user_id
-        return [SpaceScope(provider_id="space-a", path_prefix="/")]
+        return [SpaceScope(space="space-a", provider_id="provider-a", path_prefix="/")]
 
 
 class FakeGallery:

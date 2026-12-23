@@ -72,8 +72,7 @@ services:
       - nats
     networks:
       - internal
-    ports:
-      - 8000:8000
+    # no published port: trusts X-Seraph-User, reachable only via api-gateway on the internal network
     volumes:
       - agents-data:/data
     environment:

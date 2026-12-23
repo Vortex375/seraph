@@ -60,20 +60,19 @@ class SpacesClient:
 
     @classmethod
     def _scope_from_provider(cls, provider: dict[str, Any]) -> SpaceScope | None:
-        provider_id_value = provider.get("spaceProviderId")
-        if provider_id_value is None:
-            provider_id_value = provider.get("providerId")
-        path_value = provider.get("path") if "path" in provider else None
-        if provider_id_value is None or path_value is None:
+        """One fileProviders entry as a scope, or ``None`` when unusable. Never falls back from one ID to the other."""
+        space = str(provider.get("spaceProviderId") or "").strip()
+        provider_id = str(provider.get("providerId") or "").strip()
+        path_value = provider.get("path")
+        if not space or not provider_id or path_value is None:
             return None
 
-        provider_id = str(provider_id_value).strip()
-        if not provider_id:
+        try:
+            path_prefix = cls._normalize_scope_path(str(path_value).strip())
+        except ValueError:
             return None
 
-        raw_path = str(path_value).strip()
-
-        return SpaceScope(provider_id=provider_id, path_prefix=cls._normalize_scope_path(raw_path))
+        return SpaceScope(space=space, provider_id=provider_id, path_prefix=path_prefix)
 
     async def get_scopes_for_user(self, user_id: str) -> list[SpaceScope]:
         payload = {
@@ -85,15 +84,16 @@ class SpacesClient:
         msg = await self.nc.request(SPACE_CRUD_TOPIC, json.dumps(payload).encode("utf-8"), timeout=5.0)
         response = json.loads(msg.data.decode("utf-8"))
 
-        scope_map: dict[tuple[str, str], SpaceScope] = {}
+        scope_map: dict[tuple[str, str, str], SpaceScope] = {}
         for space in response.get("space", []):
             for provider in space.get("fileProviders", []):
                 scope = self._scope_from_provider(provider)
                 if scope is None:
                     continue
-                scope_map[(scope.provider_id, scope.path_prefix)] = scope
+                scope_map[(scope.space, scope.provider_id, scope.path_prefix)] = scope
 
-        return list(scope_map.values())
+        # Sorted so that to_space_location's "first match" is deterministic.
+        return sorted(scope_map.values(), key=lambda scope: (scope.space, scope.provider_id, scope.path_prefix))
 
     async def resolve(self, user_id: str, space: str) -> ResolvedSpace:
         """Resolve a Space (a ``spaceProviderId``) to its provider, mount path and read-only flag.
@@ -127,12 +127,7 @@ class SpacesClient:
         names: set[str] = set()
         for space in response.get("space", []):
             for provider in space.get("fileProviders", []):
-                value = provider.get("spaceProviderId")
-                if value is None:
-                    value = provider.get("providerId")
-                if value is None:
-                    continue
-                name = str(value).strip()
+                name = str(provider.get("spaceProviderId") or "").strip()
                 if name:
                     names.add(name)
 

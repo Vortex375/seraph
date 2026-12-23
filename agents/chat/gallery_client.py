@@ -106,6 +106,7 @@ def _parse_place(entry: Mapping[str, Any]) -> GalleryPlace:
 
 
 def _parse_hit(entry: Mapping[str, Any]) -> GalleryHit:
+    # By contract "providerId" here carries the Space name (SPACE coordinates), not the physical provider.
     return GalleryHit(
         provider_id=str(entry.get("providerId", "")),
         path=str(entry.get("path", "")),

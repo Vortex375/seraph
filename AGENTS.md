@@ -428,6 +428,17 @@ Pydantic AI patterns:
 # Agent Notes
 
 - A repo-wide `go.work` exists at `go.work` listing the Go modules; use it for multi-module work.
+- **Space ID and provider ID are different namespaces; never compare or substitute one for the other.**
+  `spaceProviderId` is the user-visible Space name; `providerId` is the physical file provider that indexed
+  files, documents, tracks and photos are keyed on. Resolve a Space path with `seraph.spaces.resolve`, join
+  the user's part with `spaces.ResolvePath` (never a bare `path.Join`, which lets `..` escape the Space), and
+  translate physical results back before they leave the service (`resolvedFolder`/`translate` in gallery and
+  music, `toSpaceCoordinates` in file-indexer, `to_space_location` in agents). Match path prefixes on a
+  segment boundary: `/alice` must not match `/alice2`. Search and gallery replies call their field
+  `providerId` but carry the Space ID. In tests always use different values for the two.
+- The agents API trusts `X-Seraph-User`. Never publish its port outside `docker-compose.dev.yml`.
+- The api-gateway accepts only OIDC tokens issued to `auth.clientId`, `auth.appClientId` or a client in
+  `auth.allowedClients`, or whose audience contains `auth.clientId`.
 - WebDAV create-only uploads use `If-None-Match: *` and
   `fileprovider.RenameNoReplace`; local providers use `NewLocalDir`. Never fall
   back to a replacing `Rename`. Deploy the api-gateway and file providers before

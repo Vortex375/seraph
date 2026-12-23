@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sort"
 	"testing"
 	"time"
 
@@ -52,13 +53,21 @@ type searchEnv struct {
 
 func setupSearch(t *testing.T, userId string, spaceProviderId string, providerId string, providerPath string) *searchEnv {
 	t.Helper()
+	return setupSearchProviders(t, userId, []spaces.SpaceFileProvider{
+		{SpaceProviderId: spaceProviderId, ProviderId: providerId, Path: providerPath},
+	})
+}
+
+// setupSearchProviders is setupSearch with an arbitrary list of Space file
+// providers (all in the user's single Space; the search flattens them).
+func setupSearchProviders(t *testing.T, userId string, fileProviders []spaces.SpaceFileProvider) *searchEnv {
+	t.Helper()
 
 	nc, err := nats.Connect(natsServer.ClientURL())
 	require.NoError(t, err)
 	t.Cleanup(nc.Close)
 
-	// Stub the Spaces service: answer READ with one Space whose file provider is
-	// (spaceProviderId -> providerId at providerPath).
+	// Stub the Spaces service: answer READ with one Space holding fileProviders.
 	crudSub, err := nc.Subscribe(spaces.SpaceCrudTopic, func(msg *nats.Msg) {
 		req := spaces.SpaceCrudRequest{}
 		if err := json.Unmarshal(msg.Data, &req); err != nil {
@@ -69,10 +78,8 @@ func setupSearch(t *testing.T, userId string, spaceProviderId string, providerId
 		resp := spaces.SpaceCrudResponse{
 			Space: []spaces.Space{
 				{
-					Users: []string{userId},
-					FileProviders: []spaces.SpaceFileProvider{
-						{SpaceProviderId: spaceProviderId, ProviderId: providerId, Path: providerPath},
-					},
+					Users:         []string{userId},
+					FileProviders: fileProviders,
 				},
 			},
 		}
@@ -236,4 +243,102 @@ func TestSearchReplyCarriesIsDir(t *testing.T) {
 	file, ok := byPath["taxes/2024/report.pdf"]
 	require.True(t, ok, "file hit missing: %v", byPath)
 	assert.Equal(t, false, file["isDir"])
+}
+
+// searchPaths returns the "providerId:path" of every reply, sorted.
+func searchPaths(replies []map[string]any) []string {
+	out := []string{}
+	for _, r := range replies {
+		out = append(out, fmt.Sprintf("%v:%v", r["providerId"], r["path"]))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// A Space root must match at a segment boundary: "/alice" finds itself and its
+// children, never the sibling "/alice2" or "/alice-notes".
+func TestSearchRootMatchesSegmentBoundaryOnly(t *testing.T) {
+	env := setupSearchProviders(t, "search-user", []spaces.SpaceFileProvider{
+		{SpaceProviderId: "alice-files", ProviderId: "prov1", Path: "/alice"},
+	})
+
+	env.seed(t, []seedFile{
+		{providerId: "prov1", path: "/alice", isDir: true, mime: "quartz"},
+		{providerId: "prov1", path: "/alice/doc.txt", mime: "quartz"},
+		{providerId: "prov1", path: "/alice2/doc.txt", mime: "quartz"},
+		{providerId: "prov1", path: "/alice-notes/doc.txt", mime: "quartz"},
+	})
+
+	replies := doSearch(t, env.nc, events.SearchRequest{
+		UserId: "search-user",
+		Query:  "quartz",
+		Types:  []string{events.SearchTypeFiles},
+	})
+
+	assert.Equal(t, []string{"alice-files:", "alice-files:doc.txt"}, searchPaths(replies))
+}
+
+// A Space root is a physical path and may contain regex metacharacters; it must
+// be matched literally.
+func TestSearchRootWithRegexCharacters(t *testing.T) {
+	env := setupSearchProviders(t, "search-user", []spaces.SpaceFileProvider{
+		{SpaceProviderId: "odd-files", ProviderId: "prov1", Path: "/a.b (c)"},
+	})
+
+	env.seed(t, []seedFile{
+		{providerId: "prov1", path: "/a.b (c)/x.txt", mime: "quartz"},
+		{providerId: "prov1", path: "/axb c/y.txt", mime: "quartz"},
+		{providerId: "prov1", path: "/a.b (c)2/z.txt", mime: "quartz"},
+	})
+
+	replies := doSearch(t, env.nc, events.SearchRequest{
+		UserId: "search-user",
+		Query:  "quartz",
+		Types:  []string{events.SearchTypeFiles},
+	})
+
+	assert.Equal(t, []string{"odd-files:x.txt"}, searchPaths(replies))
+}
+
+// A Space whose ID equals another Space's physical provider ID must not confuse
+// the mapping: the hit is reported under the Space it physically belongs to,
+// translated exactly once.
+func TestSearchSpaceIdEqualsOtherPhysicalProviderId(t *testing.T) {
+	env := setupSearchProviders(t, "search-user", []spaces.SpaceFileProvider{
+		{SpaceProviderId: "alice-files", ProviderId: "data", Path: "/alice"},
+		// Physical provider "alice-files" (a Space ID above) with root "": would
+		// wrongly re-map the already translated path if the mapping compared IDs.
+		{SpaceProviderId: "other-space", ProviderId: "alice-files", Path: ""},
+	})
+
+	env.seed(t, []seedFile{
+		{providerId: "data", path: "/alice/x.txt", mime: "quartz"},
+	})
+
+	replies := doSearch(t, env.nc, events.SearchRequest{
+		UserId: "search-user",
+		Query:  "quartz",
+		Types:  []string{events.SearchTypeFiles},
+	})
+
+	assert.Equal(t, []string{"alice-files:x.txt"}, searchPaths(replies))
+}
+
+// Root "/" makes the whole physical provider visible, with Space paths relative
+// to the root.
+func TestSearchRootSlashMatchesWholeProvider(t *testing.T) {
+	env := setupSearch(t, "search-user", "all-files", "prov1", "/")
+
+	env.seed(t, []seedFile{
+		{providerId: "prov1", path: "/any/file.txt", mime: "quartz"},
+		{providerId: "other", path: "/any/else.txt", mime: "quartz"},
+	})
+
+	replies := doSearch(t, env.nc, events.SearchRequest{
+		UserId: "search-user",
+		Query:  "quartz",
+		Types:  []string{events.SearchTypeFiles},
+	})
+
+	assert.Equal(t, []string{"all-files:any/file.txt"}, searchPaths(replies))
 }

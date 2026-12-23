@@ -164,16 +164,17 @@ async def test_document_status_only_lists_documents_in_the_users_spaces(
             )
         await db.commit()
     app.dependency_overrides[get_spaces_client] = lambda: StubSpaces(
-        [SpaceScope(provider_id="provider-a", path_prefix="/team")]
+        [SpaceScope(space="team-files", provider_id="provider-a", path_prefix="/team")]
     )
 
     response = client.get("/api/v1/documents/status")
 
+    # Space coordinates: the Space's name and the space-relative path, never the physical provider/path.
     assert response.json() == [
         {
             "id": "doc-1",
-            "provider_id": "provider-a",
-            "path": "/team/spec.md",
+            "provider_id": "team-files",
+            "path": "/spec.md",
             "ingest_status": "indexed",
             "last_error": None,
         },

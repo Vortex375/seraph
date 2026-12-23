@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from retrieval.repository import RetrievalResult
-from spaces.access import SpaceScope
+from spaces.access import SpaceScope, to_space_location
 
 
 class Retriever(Protocol):
@@ -17,6 +17,8 @@ class ScopeProvider(Protocol):
 
 @dataclass(frozen=True)
 class SeraphChunkProvenance:
+    """Where a chunk came from in SPACE coordinates: ``provider_id`` is the Space name, ``path`` is space-relative."""
+
     provider_id: str
     path: str
 
@@ -52,16 +54,20 @@ class SeraphKnowledgeBase:
         for result in results:
             if min_score and result.score < min_score:
                 continue
-            documents.append(_result_to_document(result))
+            # Results are PHYSICAL (provider_id, path); the agent only ever sees Space coordinates.
+            location = to_space_location(scopes, result.provider_id, result.path)
+            if location is None:
+                continue
+            documents.append(_result_to_document(result, *location))
         return documents
 
 
-def _result_to_document(result: RetrievalResult) -> SeraphKnowledgeDocument:
+def _result_to_document(result: RetrievalResult, space: str, path: str) -> SeraphKnowledgeDocument:
     return SeraphKnowledgeDocument(
         id=result.chunk_id,
         score=result.score,
-        provenance=SeraphChunkProvenance(provider_id=result.provider_id, path=result.path),
-        content=_format_prompt_visible_content(result.path, result.content),
+        provenance=SeraphChunkProvenance(provider_id=space, path=path),
+        content=_format_prompt_visible_content(path, result.content),
         document_id=result.document_id,
         chunk_index=result.chunk_index,
         total_chunks=result.total_chunks,

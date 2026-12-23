@@ -25,23 +25,24 @@ class RetrievalRepository(Protocol):
     ) -> list[RetrievalResult]: ...
 
 
+def scope_clause(provider_id: str, path_prefix: str):
+    """SQL for documents of one PHYSICAL provider at or under ``path_prefix`` (a segment-boundary match)."""
+    if path_prefix == "/":
+        return IndexedDocument.provider_id == provider_id
+
+    normalized_prefix = path_prefix.rstrip("/") or "/"
+    return and_(
+        IndexedDocument.provider_id == provider_id,
+        or_(
+            IndexedDocument.path == normalized_prefix,
+            IndexedDocument.path.startswith(normalized_prefix + "/", autoescape=True),
+        ),
+    )
+
+
 class PgVectorRetrievalRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
-
-    @staticmethod
-    def _scope_clause(provider_id: str, path_prefix: str):
-        if path_prefix == "/":
-            return IndexedDocument.provider_id == provider_id
-
-        normalized_prefix = path_prefix.rstrip("/") or "/"
-        return and_(
-            IndexedDocument.provider_id == provider_id,
-            or_(
-                IndexedDocument.path == normalized_prefix,
-                IndexedDocument.path.like(f"{normalized_prefix}/%"),
-            ),
-        )
 
     @classmethod
     def _build_query(cls, embedding: list[float], scopes: list[tuple[str, str]], limit: int) -> Select:
@@ -49,7 +50,7 @@ class PgVectorRetrievalRepository:
         score = (1 - distance).label("score")
         total_chunks = func.count(DocumentChunk.id).over(partition_by=DocumentChunk.document_id).label("total_chunks")
 
-        scope_clauses = [cls._scope_clause(provider_id, path_prefix) for provider_id, path_prefix in scopes]
+        scope_clauses = [scope_clause(provider_id, path_prefix) for provider_id, path_prefix in scopes]
 
         return (
             select(

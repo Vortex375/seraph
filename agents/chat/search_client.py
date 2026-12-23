@@ -65,6 +65,7 @@ class AgentSearchClient:
                 if reply.get("type") != SEARCH_TYPE_FILES:
                     continue
                 data = reply.get("reply", {})
+                # By contract the reply's "providerId" carries the Space name, not the physical provider.
                 provider_id = str(data.get("providerId", "")).strip()
                 path_value = str(data.get("path", "")).strip()
                 if not provider_id or not path_value:
