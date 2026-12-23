@@ -1,7 +1,7 @@
 # Tasks: Refine an Image with AI
 
 **Input**: [spec.md](spec.md), [plan.md](plan.md), [research.md](research.md), [data-model.md](data-model.md),
-[contracts/http.md](contracts/http.md), [quickstart.md](quickstart.md)
+[contracts/http.md](contracts/http.md), [contracts/agent-tools.md](contracts/agent-tools.md), [quickstart.md](quickstart.md)
 
 **Tests**: included, because constitution principle IV requires them.
 
@@ -10,7 +10,7 @@ Paths are relative to the repository root. `APP` = `app/seraph_app/lib/src`.
 ## Phase 1: Setup
 
 - [ ] T001 [P] Add `pillow` and `python-multipart` as direct dependencies in `agents/pyproject.toml`, run `uv lock`, then `./scripts/generate_requirements.sh` (updates `agents/uv.lock`, `agents/requirements.txt`)
-- [ ] T002 [P] Add **Source Image** to `CONTEXT.md` (Chat agent section) and widen **Reference Photo** only if its wording conflicts; add a note to `docs/adr/0005-generated-images-live-with-the-chat.md` that Source Images are kept and deleted the same way
+- [ ] T002 [P] Add **Source Image** to `CONTEXT.md` (Chat agent section) and widen **Reference Photo** (any image the user confirmed, not only a library photo); add a note to `docs/adr/0005-generated-images-live-with-the-chat.md` that Source Images are kept and deleted the same way
 
 ## Phase 2: Foundational
 
@@ -20,7 +20,7 @@ Paths are relative to the repository root. `APP` = `app/seraph_app/lib/src`.
 
 **Checkpoint**: a sanitized Source Image can be stored and read by its owner only.
 
-## Phase 3: User Story 1 - Refine an image from a viewer (P1, MVP)
+## Phase 3: User Story 1 - Refine an image from a viewer (P1)
 
 **Goal**: button in both viewers, prompt, new chat, refined image.
 
@@ -44,37 +44,66 @@ Paths are relative to the repository root. `APP` = `app/seraph_app/lib/src`.
 - [ ] T016 [P] [US1] In `APP/gallery/gallery_photo_viewer.dart` add the button to the app bar; move the original-bytes loading of `_fetchBytes` (device copy, else server) into a function both use
 - [ ] T017 [P] [US1] In `APP/file_viewer/file_viewer_view.dart` add the button for image files only, following the current page, loading with `fetchFileBytes`
 
-**Checkpoint**: MVP works from both viewers.
+**Checkpoint**: refining works from both viewers.
 
-## Phase 4: User Story 2 - Carry on as with any generated image (P2)
+## Phase 4: User Story 3 - Pick any photo in the chat and use it (P1)
+
+**Goal**: the user or the agent chooses the exact images; the confirm button stays. The person-based picker is
+removed.
+
+**Independent test**: quickstart scenarios 12-17. Needs T002, not Phase 2 or 3.
+
+### Agents
+
+- [ ] T018 [US3] In `agents/images/references.py` delete `ReferencePhotoPipeline.pick`, `PORTRAIT_SEARCH`, `MAX_PHOTOS_PER_PERSON`, the `gallery` constructor argument, the `person` field and the imports only they used (`PhotoQueryDraft`, `PhotoQueryResolver`, `GalleryHit`, `PhotoSearchDirectory`); replace them with one check of the given images (image file type included) per research R9 and `data-model.md` `reference_proposals.photos`, reusing the access and Thumbnail code `load` uses. In `agents/tests/test_image_references.py` delete the `pick` tests, keep the `load` tests without `person`, and test the check (dedupe, order, limit, folder, foreign Space, audio or video file, missing Thumbnail, nothing partial)
+- [ ] T019 [US3] In `agents/chat/image_tools.py` give `propose_reference_photos` the single argument `images` per `contracts/agent-tools.md`, delete `_reference_prompt_line`, return `{provider_id, path}` as `references` from `generate_image`, and rewrite both docstrings (what, when, when not). Update the pipeline construction in `agents/app/main.py`
+- [ ] T020 [US3] In `agents/chat/prompts.py` replace the name-based proposal text: propose the images the user pointed out or choose from tool results, ask when unclear; for a named Person search first (one search per person), ask on `ambiguous`, never invent on `unresolved`; number references and say who is who (research R8, R10); a confirmed photo can be the picture to change (keep what was not asked for) or a reference (spec FR-018); keep asking which Person "me" is; a request only to see photos proposes nothing
+- [ ] T021 [US3] Remove `person` from `ReferencePhotoResponse` in `agents/api/models.py`; update the fixtures in `agents/tests/test_image_api.py`, `agents/tests/test_image_store.py` and `agents/tests/test_reference_photo_integration.py`, dropping the `gallery` argument where they build the pipeline, and keeping one old row with `person` that must still load (research R10)
+- [ ] T022 [US3] Rewrite the proposal tests in `agents/tests/test_image_tools.py` with a `FunctionModel`: only `images` in the tool schema, search then propose in one turn, `generate_image` blocked until confirmed, typed "yes" sends nothing, invented or foreign images refused, instructions cover ambiguous and unknown names
+- [ ] T023 [US3] Update `agents/scripts/eval_image_intent.py`, `agents/scripts/image_intent_eval.json` and `agents/tests/test_image_intent_eval.py`: a library-person case is `search_photos` then `propose_reference_photos(images)`, and that search is not a violation
+
+### App
+
+- [ ] T024 [P] [US3] Remove `person` from `ChatReferencePhoto` in `APP/chat/chat_models.dart` and label references with the file name in `APP/chat/chat_widgets.dart`; update `chat_service_test.dart`, `chat_widgets_test.dart` and `chat_controller_test.dart` in `app/seraph_app/test/chat/`
+- [ ] T025 [US3] Make a proposed or used image that is not a Gallery Item show a thumbnail and open in the file viewer on tap (`APP/chat/chat_widgets.dart`, `APP/chat/chat_navigation.dart`); widget test in `app/seraph_app/test/chat/chat_widgets_test.dart`
+
+**Checkpoint**: any accessible image can be proposed; nothing about people remains in the proposal path.
+
+## Phase 5: User Story 2 - Carry on as with any generated image (P2)
 
 **Goal**: further versions, "start again from the original", Save and reopening work in a refinement chat.
 
 **Independent test**: quickstart scenarios 4, 6, 9.
 
-- [ ] T018 [US2] Test a second turn in `agents/tests/test_chat_turns.py`: the instruction is still there, a change based on the last version and one based on the Source Image both work without a proposal, history still returns `source_image`; fix what fails
-- [ ] T019 [US2] In `APP/chat/chat_image_view.dart` title the preview "Original image" for the Source Image (pass it from `APP/chat/chat_widgets.dart`); test in `app/seraph_app/test/chat/chat_image_view_test.dart`
+- [ ] T026 [US2] Test a second turn in `agents/tests/test_chat_turns.py`: the instruction is still there, a change based on the last version and one based on the Source Image both work without a proposal, history still returns `source_image`; fix what fails
+- [ ] T027 [US2] In `APP/chat/chat_image_view.dart` title the preview "Original image" for the Source Image (pass it from `APP/chat/chat_widgets.dart`); test in `app/seraph_app/test/chat/chat_image_view_test.dart`
 
-## Phase 5: Polish
+## Phase 6: Polish
 
-- [ ] T020 [P] Document the endpoints, `images/source.py` and the Source Image behaviour in the agents section of `AGENTS.md`
-- [ ] T021 Run the gates: `uv run ruff check .`, `uv run mypy .`, `uv run pytest tests/` in `agents/`; `flutter analyze` (zero issues), `flutter test`, `flutter build web --release --base-href=/app/` in `app/seraph_app/`
-- [ ] T022 Walk through `specs/010-refine-image-with-ai/quickstart.md` on web and Android, including SC-002 to SC-004 (needs a real image model; costs money)
+- [ ] T028 [P] Document the endpoints, `images/source.py` and the Source Image behaviour in the agents section of `AGENTS.md`; rewrite its description of `images/references.py` (no picking) and of the proposal tool
+- [ ] T029 Confirm the cleanup: `grep -rnE "\.pick\(|PORTRAIT_SEARCH|MAX_PHOTOS_PER_PERSON|_reference_prompt_line" agents --include=*.py --exclude-dir=.venv` finds nothing, and no `propose_reference_photos` call with `people` or `exclude` remains in `agents/`
+- [ ] T030 Run the gates: `uv run ruff check .`, `uv run mypy .`, `uv run pytest tests/` in `agents/`; `flutter analyze` (zero issues), `flutter test`, `flutter build web --release --base-href=/app/` in `app/seraph_app/`
+- [ ] T031 Walk through `specs/010-refine-image-with-ai/quickstart.md` on web and Android, including SC-002 to SC-004 and SC-006 (needs a real image model; costs money)
 
 ## Dependencies
 
-- Phase 1 → Phase 2 → US1 → US2 → Polish. T003 before T005; T001 before T004.
-- Agents: T006 and T007 need T005; T008 and T009 need T005; T010 after T006-T009.
-- App: T013 needs T011 and T012; T015 needs T013; T016 and T017 need T015; T019 needs T012.
-- US2 builds on US1, since it needs a refinement chat to exist.
+- US1: Phase 1 → Phase 2 → Phase 3. T003 before T005; T001 before T004.
+- US1 agents: T006 and T007 need T005; T008 and T009 need T005; T010 after T006-T009.
+- US1 app: T013 needs T011 and T012; T015 needs T013; T016 and T017 need T015.
+- US3 needs only T002. T018 → T019 → T020 → T022, T023; T021 after T018; T025 after T024.
+- US1 and US3 both change `image_tools.py`, `prompts.py`, `api/models.py`, `test_image_api.py`,
+  `test_image_store.py`, `test_image_tools.py`, `chat_widgets.dart` and `chat_models.dart`: do them one after
+  the other.
+- US2 needs US1. Polish last.
 
 ## Parallel opportunities
 
 - T001 and T002.
-- The app tasks can be built beside the agents tasks, against `contracts/http.md`.
+- App tasks beside agents tasks, against `contracts/`.
 - T011 with T012; T016 with T017.
 
 ## Implementation strategy
 
-MVP is Phases 1-3. US2 is mostly verification of spec 007 behaviour. Deploy agents before the app; an older
-server answers 404 to the capability check, so the button stays hidden.
+Either P1 story can ship alone. US3 first is sensible: it fixes what is already released and needs no
+groundwork. Then US1 (Phases 1-3), then US2. (T001 is only needed for US1.) Deploy agents before the app; an older server answers 404 to the
+capability check, so the button stays hidden.

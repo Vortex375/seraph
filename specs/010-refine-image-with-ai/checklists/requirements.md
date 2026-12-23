@@ -28,3 +28,8 @@
 - [x] User scenarios cover primary flows
 - [x] Feature meets measurable outcomes defined in Success Criteria
 - [x] No implementation details leak into specification
+
+## Notes
+
+- 2026-12-23: rechecked after adding User Story 3 (FR-013 to FR-018, SC-006). plan.md, the design documents and
+  tasks.md cover it.

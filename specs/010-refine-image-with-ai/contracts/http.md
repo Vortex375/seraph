@@ -30,6 +30,10 @@ Also serves the chat's Source Image. Same headers and `404` rule.
 
 Every message gains `source_image` (default `null`), set on the first user message of a refinement chat.
 
+## Reference Photos (stream events and history)
+
+`images[].reference_photos[]` and `proposal.photos[]` are `{"provider_id", "path"}`; `person` is gone.
+
 ## `DELETE /sessions/{id}`
 
 Also deletes the Source Image.

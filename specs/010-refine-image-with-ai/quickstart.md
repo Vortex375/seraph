@@ -33,4 +33,17 @@ cd app/seraph_app && /home/vortex/Development/flutter/flutter/bin/flutter analyz
 | 10 | Unset `IMAGE_GENERATION_MODEL_NAME`, restart agents and app | No button |
 | 11 | Stop agents after opening the dialog, confirm | Error shown, prompt kept |
 
+## Choosing photos in the chat (User Story 3)
+
+| # | Do | Expect |
+|---|---|---|
+| 12 | "show me photos of the harbour", then "make the second one a watercolour" | Proposal shows that photo; result after the click |
+| 13 | "pick the best one and ..." | A proposal from the results; nothing sent before the click |
+| 14 | Type "yes" instead of clicking; then "no, the first one" | Nothing sent; new proposal replaces the old |
+| 15 | Ask to change an image file found by name that is not in the gallery; tap the proposed thumbnail | Proposed with a visible thumbnail; tapping opens it |
+| 16 | "Anna on the moon", with two Persons matching "Anna", then with an unknown name | Asks which one; says none was found; no invented person |
+| 17 | "Anna and Ben dancing in Paris" | One proposal covering both |
+
+SC-006 (19 of 20 proposals show the photo pointed out) is judged by hand.
+
 SC-004 (16 of 20 single-change edits recognisable) is judged by hand with real photos.

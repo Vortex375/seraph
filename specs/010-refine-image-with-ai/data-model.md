@@ -17,8 +17,13 @@
 ## `generated_images` (unchanged)
 
 `based_on_id` may now hold a `source_images.id`. A version made from the Source Image has no
-`reference_photos` unless Persons were added and confirmed.
+`reference_photos` unless further images were proposed and confirmed.
 
 ## Chat history
 
 The first user message of the chat carries `source_image` (derived, not stored on the message).
+
+## `reference_proposals.photos`, `generated_images.reference_photos` (changed JSON)
+
+Each entry is `{provider_id, path}`; `person` is no longer written (research R10). Entries are unique and kept
+in the proposed order. A proposal holds at least one and at most as many images as the model accepts.
