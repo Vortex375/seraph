@@ -305,13 +305,13 @@ void main() {
               content: 'Make the sky pink',
               createdAt: DateTime.parse('2026-12-23T10:00:00Z'),
               citations: const [],
-              sourceImage: ChatImage(
+              sourceImages: [ChatImage(
                 id: 'source-1',
                 sessionId: 'session-1',
                 mediaType: 'image/jpeg',
                 createdAt: DateTime.parse('2026-12-23T10:00:00Z'),
                 isSource: true,
-              ),
+              )],
             ),
             fetchImage: (sessionId, imageId) async => onePixelPng,
           ),
@@ -323,6 +323,39 @@ void main() {
     expect(find.text('Make the sky pink'), findsOneWidget);
     expect(find.text('Original image'), findsOneWidget);
     expect(find.text('Generated image'), findsNothing);
+  });
+
+  testWidgets('several source images are numbered in order', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: ChatMessageCard(
+            message: ChatMessage(
+              id: 'user-1',
+              role: 'user',
+              content: 'Combine them',
+              createdAt: DateTime.utc(2026, 12, 23),
+              citations: const [],
+              sourceImages: [
+                for (final id in ['source-1', 'source-2'])
+                  ChatImage(
+                    id: id,
+                    sessionId: 'session-1',
+                    mediaType: 'image/jpeg',
+                    createdAt: DateTime.utc(2026, 12, 23),
+                    isSource: true,
+                  ),
+              ],
+            ),
+            fetchImage: (sessionId, imageId) async => onePixelPng,
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    expect(find.text('Picture 1'), findsOneWidget);
+    expect(find.text('Picture 2'), findsOneWidget);
   });
 
   group('reference photo proposals', () {

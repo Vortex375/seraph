@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/chat/refine_image.dart';
 import 'package:seraph_app/src/app_bar/app_bar.dart';
 import 'package:seraph_app/src/gallery/gallery_grid_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_image_loader.dart';
@@ -262,6 +263,10 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
           _SelectionBar(
               controller: controller,
               onShare: _shareSelected,
+              refine: RefineImageButton(
+                sources: _refineSources,
+                onStarted: controller.clearSelection,
+              ),
               onFreeUp: _freeUpSelected,
               onErase: _eraseSelected,
               onBackUpAgain: _backUpAgainSelected),
@@ -384,6 +389,18 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
   /// selection keeps FR-015's existing-share behaviour. Rows the mirror no
   /// longer holds (erased and dropped elsewhere) resolve to nothing and are
   /// simply not shared.
+  /// The selection as pictures to refine, numbered as the tiles are.
+  Future<List<RefineSource>> _refineSources() async => [
+        for (final item in await controller.selectedItems())
+          galleryRefineSource(item, loader, localLoader,
+              preview: GalleryTile(
+                item: item,
+                loader: loader,
+                localLoader: localLoader,
+                decodeWidth: 192,
+              )),
+      ];
+
   Future<void> _shareSelected() async {
     final items = await controller.selectedItems();
     if (!mounted || items.isEmpty) {
@@ -709,8 +726,10 @@ class _GalleryViewState extends State<GalleryView> with WidgetsBindingObserver {
                         : () => controller.toggleSelected(item),
                     child: GalleryTile(
                       item: item,
-                      selected:
-                          item != null && controller.selected.contains(item.id),
+                      selectionNumber: item != null &&
+                              controller.selected.contains(item.id)
+                          ? controller.selected.toList().indexOf(item.id) + 1
+                          : null,
                       loader: loader,
                       localLoader: localLoader,
                       decodeWidth: decodeWidth,
@@ -916,6 +935,7 @@ class _SelectionBar extends StatelessWidget {
   const _SelectionBar({
     required this.controller,
     required this.onShare,
+    required this.refine,
     required this.onFreeUp,
     required this.onErase,
     required this.onBackUpAgain,
@@ -923,6 +943,7 @@ class _SelectionBar extends StatelessWidget {
 
   final GalleryGridController controller;
   final VoidCallback onShare;
+  final Widget refine;
   final VoidCallback onFreeUp;
   final VoidCallback onErase;
   final VoidCallback onBackUpAgain;
@@ -952,6 +973,7 @@ class _SelectionBar extends StatelessWidget {
               tooltip: 'Share',
               onPressed: onShare,
             ),
+            refine,
             if (controller.selectedErased.isNotEmpty)
               IconButton(
                 icon: const Icon(Icons.cloud_upload_outlined),

@@ -234,10 +234,18 @@ class GalleryGridController extends GetxController {
   /// the mirror by row id. The selection is keyed on the stable row id and
   /// outlives page loads and syncs - which drop the loaded-page cache - so
   /// the cache alone cannot answer this (T044's Share needs every chosen
-  /// photo, wherever its page currently sits). Order is the mirror's, not
-  /// the pick order; sharing does not care.
-  Future<List<GalleryItem>> selectedItems() =>
-      mirror.itemsByIds(selected.toList());
+  /// photo, wherever its page currently sits). In pick order, which the
+  /// refine button numbers its pictures by.
+  Future<List<GalleryItem>> selectedItems() async {
+    final ids = selected.toList();
+    final byId = {
+      for (final item in await mirror.itemsByIds(ids)) item.id: item
+    };
+    return [
+      for (final id in ids)
+        if (byId[id] case final item?) item
+    ];
+  }
 
   /// Ticket 27: erases the selection from Seraph and the device. See
   /// [GalleryEraseService.erase].

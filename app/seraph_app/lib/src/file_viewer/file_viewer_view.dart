@@ -52,8 +52,13 @@ class FileViewerView extends StatelessWidget{
               }
               final file = controller.files[page];
               return RefineImageButton(
-                filename: file.name ?? file.path!.split('/').last,
-                loadBytes: () => fileService.fetchFileBytes(file.path!),
+                sources: () async => [
+                  (
+                    filename: file.name ?? file.path!.split('/').last,
+                    loadBytes: () => fileService.fetchFileBytes(file.path!),
+                    preview: null,
+                  ),
+                ],
               );
             }),
           ),

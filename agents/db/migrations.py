@@ -80,6 +80,26 @@ _MIGRATIONS: list[tuple[str, str]] = [
         $$;
         """,
     ),
+    (
+        # A chat may have several Source Images (spec 011): number them; existing rows become picture 1.
+        "0005_source_images_position",
+        """
+        ALTER TABLE source_images ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE source_images DROP CONSTRAINT IF EXISTS source_images_session_id_key;
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conrelid = 'source_images'::regclass
+                  AND conname = 'uq_source_images_session_position'
+            ) THEN
+                ALTER TABLE source_images
+                ADD CONSTRAINT uq_source_images_session_position UNIQUE (session_id, position);
+            END IF;
+        END
+        $$;
+        """,
+    ),
 ]
 
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -187,7 +189,7 @@ class AgentFactory:
         user_id: str,
         history: list[ModelMessage],
         session_id: str,
-        source_image_id: str | None = None,
+        source_image_ids: Sequence[str] = (),
         confirmed_proposal_id: str | None = None,
     ) -> ChatAgent:
         file_access = self._file_access_factory() if self._file_access_factory is not None else None
@@ -208,8 +210,8 @@ class AgentFactory:
             return IMAGE_GENERATION_PROMPT if self._images is not None else IMAGE_GENERATION_DISABLED_PROMPT
 
         agent.instructions(name="image_generation")(image_generation_instructions)
-        if source_image_id is not None and self._images is not None:
-            refinement = source_image_instructions(source_image_id)
+        if source_image_ids and self._images is not None:
+            refinement = source_image_instructions(source_image_ids)
             agent.instructions(name="source_image")(lambda: refinement)
         if confirmed_proposal_id is not None and self._images is not None:
             confirmation = confirmed_proposal_instructions(confirmed_proposal_id)
@@ -233,6 +235,7 @@ class AgentFactory:
             image_store=self._image_store,
             references=references,
             confirmed_proposal_id=confirmed_proposal_id,
+            source_image_ids=tuple(source_image_ids),
             utc_offset=_server_utc_offset(),
         )
         return ChatAgent(agent=agent, deps=deps, history=history)

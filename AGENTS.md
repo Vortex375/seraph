@@ -191,12 +191,14 @@ Agents structure:
   `scripts/image_intent_eval.json`) is the opt-in search/generation intent eval: the real model needs
   `OPENAI_API_KEY` and reports SC-001/SC-002; `--offline` replays expected tool calls with a `FunctionModel`
   (wiring rehearsal only, no acceptance claim).
-- Source Images (spec 010, refine from a viewer): `GET /api/v1/chat/capabilities` says whether an image model that
-  takes input images is configured; `POST /api/v1/chat/refinements` (multipart part `image`, at most 40 MB; 409,
-  413, 415) creates a chat with its Source Image, and the prompt is then an ordinary first message. That one image
-  needs no proposal: the chat gets a per-chat instruction naming its id (`chat/prompts.py`), and
-  `generate_image(based_on=<id>)` accepts it. The image route also serves it, and history returns it as
-  `source_image` on the chat's first user message.
+- Source Images (specs 010 and 011, refine from a viewer or the gallery selection): `GET /api/v1/chat/capabilities`
+  says whether an image model that takes input images is configured; `POST /api/v1/chat/refinements` (multipart part
+  `image` repeated in picture order, at most 32 of 40 MB each; 409, 413, 415, the latter two naming the picture)
+  creates a chat with its numbered Source Images, all or none, and the prompt is then an ordinary first message. Those
+  pictures need no proposal: the chat gets a per-chat instruction listing "picture n = id" (`chat/prompts.py`), and
+  `generate_image(based_on=[ids])` accepts them, appending which reference is which picture when there are several.
+  The app never checks the model's input limit; the tool refuses and names it. The image route also serves them, and
+  history returns `source_images` (and the first as `source_image`) on the chat's first user message.
 - `music/`: the async NATS client for the music service's read-only Subsonic surface (`music/client.py`).
   It sends only the allowlisted methods from `specs/003-helpful-chat-agent/contracts/nats.md` and raises
   anything else before sending it, so no conversation can change the player's state or any playlist (SC-004).

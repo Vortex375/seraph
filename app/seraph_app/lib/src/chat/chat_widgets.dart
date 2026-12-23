@@ -444,8 +444,13 @@ class ChatMessageCard extends StatelessWidget {
                   )
                 else if (!isAssistant)
                   Text(message.content),
-                if (message.sourceImage case final source?) ...[
+                for (final (index, source) in message.sourceImages.indexed) ...[
                   const SizedBox(height: 8),
+                  if (message.sourceImages.length > 1) ...[
+                    Text('Picture ${index + 1}',
+                        style: Theme.of(context).textTheme.labelMedium),
+                    const SizedBox(height: 4),
+                  ],
                   ChatGeneratedImageCard(
                     image: source,
                     sessionId: sessionId ?? source.sessionId,

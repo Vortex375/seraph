@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response;
+import 'package:seraph_app/src/chat/chat_service.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_browser_view.dart';
 import 'package:seraph_app/src/file_viewer/file_viewer_view.dart';
@@ -980,7 +981,11 @@ void main() {
     await tester.longPress(find.byType(GalleryTile).first);
     await tester.pumpAndSettle();
     expect(find.text('1 selected'), findsOneWidget);
-    expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    expect(
+        tester
+            .widget<GalleryTile>(find.byType(GalleryTile).first)
+            .selectionNumber,
+        1);
 
     // While selecting, a tap adds to the selection instead of opening.
     await tester.tap(find.byType(GalleryTile).at(1));
@@ -996,6 +1001,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('selected'), findsNothing);
     expect(controller.isSelecting, isFalse);
+  });
+
+  testWidgets('selected tiles are numbered in pick order and close up',
+      (tester) async {
+    await setUpGallery(itemCount: 6);
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+    final tiles = find.byType(GalleryTile);
+    List<int?> numbers() => [
+          for (var index = 0; index < 3; index++)
+            tester.widget<GalleryTile>(tiles.at(index)).selectionNumber
+        ];
+
+    await tester.longPress(tiles.at(2));
+    await tester.pumpAndSettle();
+    await tester.tap(tiles.at(0));
+    await tester.tap(tiles.at(1));
+    await tester.pumpAndSettle();
+    expect(numbers(), [2, 3, 1]);
+    expect([for (final item in await controller.selectedItems()) item.id], [
+      for (final index in [2, 0, 1]) controller.itemAt(index)!.id
+    ]);
+
+    await tester.tap(tiles.at(0));
+    await tester.pumpAndSettle();
+    expect(numbers(), [null, 2, 1]);
   });
 
   testWidgets('Erase warns that the Seraph copy cannot be recovered, and '
@@ -1015,6 +1046,28 @@ void main() {
 
     expect(controller.totalCount.value, 6);
     expect(controller.selected.length, 1);
+  });
+
+  testWidgets('the selection bar refines the selected photos, numbered, and '
+      'cancelling keeps the selection', (tester) async {
+    await setUpGallery(itemCount: 6);
+    Get.put<ChatService>(_RefiningChatService());
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.byType(GalleryTile).first);
+    await tester.tap(find.byType(GalleryTile).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Refine this image with AI'));
+    await tester.pumpAndSettle();
+
+    final dialog = find.byType(AlertDialog);
+    expect(
+        find.descendant(of: dialog, matching: find.byType(GalleryTile)),
+        findsNWidgets(2));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 selected'), findsOneWidget);
   });
 
   testWidgets('the selection bar offers Share; it opens the sheet for the '
@@ -1894,3 +1947,11 @@ String _monthName(int month) => const [
       'November',
       'December',
     ][month - 1];
+
+class _RefiningChatService extends ChatService {
+  _RefiningChatService()
+      : super(FakeSettingsController(), FakeLoginController());
+
+  @override
+  Future<bool> canRefineImages() async => true;
+}

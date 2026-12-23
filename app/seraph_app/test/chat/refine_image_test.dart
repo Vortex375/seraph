@@ -35,6 +35,15 @@ void main() {
     Get.reset();
   });
 
+  late List<List<int>?> pictures;
+  late int started;
+  setUp(() {
+    pictures = [
+      [1, 2, 3]
+    ];
+    started = 0;
+  });
+
   final button = find.byTooltip('Refine this image with AI');
   final confirm = find.widgetWithText(FilledButton, 'Refine');
 
@@ -43,8 +52,16 @@ void main() {
       home: Scaffold(
         appBar: AppBar(actions: [
           RefineImageButton(
-            filename: 'cat.jpg',
-            loadBytes: () async => Uint8List.fromList([1, 2, 3]),
+            sources: () async => [
+              for (final bytes in pictures)
+                (
+                  filename: 'cat.jpg',
+                  loadBytes: () async =>
+                      bytes == null ? null : Uint8List.fromList(bytes),
+                  preview: null,
+                ),
+            ],
+            onStarted: () => started++,
           ),
         ]),
       ),
@@ -122,6 +139,56 @@ void main() {
     expect(Get.parameters['id'], 'session-9');
     expect(controller.activeSessionId.value, 'session-9');
     expect(service.sent, ['Pink sky']);
+    expect(started, 1);
+  });
+
+  testWidgets('several pictures are numbered, sent in order, all or nothing',
+      (tester) async {
+    pictures = [
+      [1],
+      null
+    ];
+    await pump(tester);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Combine');
+    await tester.pump();
+
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('Picture 2: Could not read this image.'), findsOneWidget);
+    expect(service.uploads, 0);
+
+    pictures = [
+      [1],
+      [2]
+    ];
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await pump(tester);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Combine');
+    await tester.pump();
+    service.failWith = 415;
+    service.detail = {'picture': 2};
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('Picture 2: This image format cannot be read.'),
+        findsOneWidget);
+    expect(started, 0);
+
+    service.failWith = null;
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(service.bytes, [
+      [1],
+      [2]
+    ]);
+    expect(started, 1);
   });
 }
 
@@ -131,6 +198,8 @@ class _RefineService extends ChatService {
   bool available = true;
   int? failWith;
   int uploads = 0;
+  Map<String, int>? detail;
+  List<List<int>> bytes = [];
   Completer<void>? gate;
   final List<String> sent = [];
 
@@ -138,16 +207,21 @@ class _RefineService extends ChatService {
   Future<bool> canRefineImages() async => available;
 
   @override
-  Future<({ChatSession session, ChatImage sourceImage})> createRefinement(
-      Uint8List bytes, String filename) async {
+  Future<({ChatSession session, List<ChatImage> sourceImages})>
+      createRefinement(
+          List<({String filename, Uint8List bytes})> images) async {
     uploads++;
+    bytes = [for (final image in images) image.bytes.toList()];
     await gate?.future;
     final status = failWith;
     if (status != null) {
       final request = RequestOptions(path: '/refinements');
       throw DioException(
         requestOptions: request,
-        response: Response(requestOptions: request, statusCode: status),
+        response: Response(
+            requestOptions: request,
+            statusCode: status,
+            data: detail == null ? null : {'detail': detail}),
       );
     }
     final now = DateTime.utc(2026, 12, 23);
@@ -163,13 +237,15 @@ class _RefineService extends ChatService {
         updatedAt: now,
         lastMessageAt: now,
       ),
-      sourceImage: ChatImage(
-        id: 'source-1',
-        sessionId: 'session-9',
-        mediaType: 'image/jpeg',
-        createdAt: now,
-        isSource: true,
-      ),
+      sourceImages: [
+        ChatImage(
+          id: 'source-1',
+          sessionId: 'session-9',
+          mediaType: 'image/jpeg',
+          createdAt: now,
+          isSource: true,
+        ),
+      ],
     );
   }
 

@@ -82,8 +82,12 @@ async def run_turn(
         _touch(chat_session)
         await db.commit()
 
-        source_image_id = await db.scalar(select(SourceImage.id).where(SourceImage.session_id == session_id))
-        agent = factory.create(user_id, history, session_id, source_image_id, confirmed_proposal_id)
+        source_image_ids = list(
+            await db.scalars(
+                select(SourceImage.id).where(SourceImage.session_id == session_id).order_by(SourceImage.position)
+            )
+        )
+        agent = factory.create(user_id, history, session_id, source_image_ids, confirmed_proposal_id)
         async for item in agent.stream(message, run_id=turn_id):
             images = _current_images(agent, images)
             proposal = _current_proposal(agent, proposal)

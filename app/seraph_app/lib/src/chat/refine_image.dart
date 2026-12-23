@@ -12,22 +12,33 @@ import 'package:seraph_app/src/share/share_controller.dart';
 
 typedef _Refinement = ({
   ChatSession session,
-  ChatImage sourceImage,
+  List<ChatImage> sourceImages,
   String prompt
 });
 
-/// The viewers' "Refine this image with AI" toolbar button. It is empty in
-/// share mode and unless the server says it can refine images.
+/// One picture to refine: [loadBytes] gives null when it cannot be read;
+/// [preview] is shown in the dialog when there are several pictures.
+typedef RefineSource = ({
+  String filename,
+  Future<Uint8List?> Function() loadBytes,
+  Widget? preview,
+});
+
+/// The "Refine this image with AI" button of the viewers and of the gallery
+/// selection. It is empty in share mode and unless the server says it can
+/// refine images.
 class RefineImageButton extends StatefulWidget {
   const RefineImageButton({
     super.key,
-    required this.loadBytes,
-    required this.filename,
+    required this.sources,
+    this.onStarted,
   });
 
-  /// The bytes of the image on screen; null when they cannot be read.
-  final Future<Uint8List?> Function() loadBytes;
-  final String filename;
+  /// The pictures to refine, in picture order, asked for on each press.
+  final Future<List<RefineSource>> Function() sources;
+
+  /// Called once the chat exists.
+  final VoidCallback? onStarted;
 
   @override
   State<RefineImageButton> createState() => _RefineImageButtonState();
@@ -46,19 +57,22 @@ class _RefineImageButtonState extends State<RefineImageButton> {
   }
 
   Future<void> _refine() async {
+    final sources = await widget.sources();
+    if (!mounted || sources.isEmpty) {
+      return;
+    }
+    final onStarted = widget.onStarted;
     final result = await showDialog<_Refinement>(
       context: context,
-      builder: (context) => _RefineImageDialog(
-        loadBytes: widget.loadBytes,
-        filename: widget.filename,
-      ),
+      builder: (context) => _RefineImageDialog(sources: sources),
     );
     if (result == null) {
       return;
     }
     // Not awaited: it completes only when the whole reply has arrived.
     unawaited(Get.find<ChatController>().startRefinement(
-        result.session, result.sourceImage, result.prompt));
+        result.session, result.sourceImages, result.prompt));
+    onStarted?.call();
     Get.toNamed('${ChatSessionView.routeName}?id=${result.session.id}');
   }
 
@@ -77,13 +91,12 @@ class _RefineImageButtonState extends State<RefineImageButton> {
   }
 }
 
-/// Asks for the prompt and hands the image over; it stays open, with the
+/// Asks for the prompt and hands the pictures over, all or none; it stays open, with the
 /// prompt, until that succeeded or the user cancels.
 class _RefineImageDialog extends StatefulWidget {
-  const _RefineImageDialog({required this.loadBytes, required this.filename});
+  const _RefineImageDialog({required this.sources});
 
-  final Future<Uint8List?> Function() loadBytes;
-  final String filename;
+  final List<RefineSource> sources;
 
   @override
   State<_RefineImageDialog> createState() => _RefineImageDialogState();
@@ -100,6 +113,27 @@ class _RefineImageDialogState extends State<_RefineImageDialog> {
     super.dispose();
   }
 
+  /// "Picture n" only means something when there are several.
+  String _naming(Object? picture, String message) =>
+      widget.sources.length > 1 && picture != null
+          ? 'Picture $picture: $message'
+          : message;
+
+  String _uploadError(Object error) {
+    final response = error is DioException ? error.response : null;
+    final data = response?.data;
+    final detail = data is Map ? data['detail'] : null;
+    final picture = detail is Map ? detail['picture'] : null;
+    final limit = detail is Map ? detail['limit'] : null;
+    return switch (response?.statusCode) {
+      409 => 'Image refinement is not available on this server.',
+      413 when limit != null => 'At most $limit pictures can be sent at once.',
+      413 => _naming(picture, 'This image is too large to be refined.'),
+      415 => _naming(picture, 'This image format cannot be read.'),
+      _ => 'Could not send the image. Check your connection and try again.',
+    };
+  }
+
   Future<void> _submit() async {
     final prompt = _prompt.text.trim();
     if (prompt.isEmpty || _sending) {
@@ -111,27 +145,29 @@ class _RefineImageDialogState extends State<_RefineImageDialog> {
     });
     String error;
     try {
-      final bytes = await widget.loadBytes();
-      if (bytes != null && bytes.isNotEmpty) {
-        final created = await Get.find<ChatService>()
-            .createRefinement(bytes, widget.filename);
+      final images = <({String filename, Uint8List bytes})>[];
+      for (final source in widget.sources) {
+        final bytes = await source.loadBytes();
+        if (bytes == null || bytes.isEmpty) {
+          break;
+        }
+        images.add((filename: source.filename, bytes: bytes));
+      }
+      if (images.length == widget.sources.length) {
+        final created =
+            await Get.find<ChatService>().createRefinement(images);
         if (mounted) {
           Navigator.of(context).pop<_Refinement>((
             session: created.session,
-            sourceImage: created.sourceImage,
+            sourceImages: created.sourceImages,
             prompt: prompt,
           ));
         }
         return;
       }
-      error = 'Could not read this image.';
+      error = _naming(images.length + 1, 'Could not read this image.');
     } catch (e) {
-      error = switch (e is DioException ? e.response?.statusCode : null) {
-        409 => 'Image refinement is not available on this server.',
-        413 => 'This image is too large to be refined.',
-        415 => 'This image format cannot be read.',
-        _ => 'Could not send the image. Check your connection and try again.',
-      };
+      error = _uploadError(e);
     }
     if (mounted) {
       setState(() {
@@ -154,8 +190,35 @@ class _RefineImageDialogState extends State<_RefineImageDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('The image will be sent to an external image service.'),
+            Text(widget.sources.length > 1
+                ? 'The pictures will be sent to an external image service.'
+                : 'The image will be sent to an external image service.'),
             const SizedBox(height: 12),
+            if (widget.sources.length > 1) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (index, source) in widget.sources.indexed)
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox.square(
+                          dimension: 64,
+                          // The grid behind shows the same pictures: no second
+                          // Hero for them.
+                          child: HeroMode(
+                              enabled: false,
+                              child: source.preview ??
+                                  const Icon(Icons.image_outlined)),
+                        ),
+                        Text('${index + 1}'),
+                      ],
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             TextField(
               controller: _prompt,
               autofocus: true,

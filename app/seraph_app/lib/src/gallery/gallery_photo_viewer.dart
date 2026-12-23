@@ -325,11 +325,9 @@ class _GalleryPhotoViewerViewState extends State<GalleryPhotoViewerView> {
                         return const SizedBox.shrink();
                       }
                       return RefineImageButton(
-                        filename: item.localDisplayName ??
-                            item.path?.split('/').last ??
-                            'image',
-                        loadBytes: () =>
-                            fetchGalleryOriginal(item, loader, localLoader),
+                        sources: () async => [
+                          galleryRefineSource(item, loader, localLoader),
+                        ],
                       );
                     }),
                   ),
@@ -438,6 +436,17 @@ Future<Uint8List?> fetchGalleryOriginal(GalleryItem item,
   }
   return bytes;
 }
+
+/// [item] as a picture to refine with AI.
+RefineSource galleryRefineSource(
+        GalleryItem item, GalleryImageLoader loader, LocalImageLoader localLoader,
+        {Widget? preview}) =>
+    (
+      filename:
+          item.localDisplayName ?? item.path?.split('/').last ?? 'image',
+      loadBytes: () => fetchGalleryOriginal(item, loader, localLoader),
+      preview: preview,
+    );
 
 /// One full-screen photo: the original file, at full resolution, with the
 /// thumbnail already on screen behind it so the frame is never empty while

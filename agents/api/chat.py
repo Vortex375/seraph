@@ -30,6 +30,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 KEEP_ALIVE_SECONDS = 15.0
 MAX_UPLOAD_BYTES = 40 * 1024 * 1024
+# A guard against accidental bulk uploads, not the image model's limit (spec 011 research R3).
+MAX_UPLOAD_IMAGES = 32
 
 
 def get_agent_factory(request: Request) -> AgentFactory:
@@ -60,25 +62,33 @@ async def get_capabilities(
 
 @router.post("/refinements", response_model=RefinementResponse, status_code=status.HTTP_201_CREATED)
 async def create_refinement(
-    image: UploadFile,
+    image: list[UploadFile],
     user: CurrentUser,
     factory: Annotated[AgentFactory, Depends(get_agent_factory)],
     session_factory: Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)],
 ) -> RefinementResponse:
-    """Start a chat from an uploaded image; the app then sends the prompt as its first message."""
+    """Start a chat from uploaded images, in picture order; the app then sends the prompt as its first message."""
     if not await factory.image_refinement_available():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="image refinement is unavailable")
-    data = await image.read(MAX_UPLOAD_BYTES + 1)
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="the image is too large")
-    try:
-        media_type, sanitized = await asyncio.to_thread(sanitize, data)
-    except SourceImageError as exc:
-        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)) from None
-    chat_session, source = await ImageStore(session_factory).create_source_chat(user.user_id, media_type, sanitized)
+    if len(image) > MAX_UPLOAD_IMAGES:
+        raise HTTPException(status_code=413, detail={"limit": MAX_UPLOAD_IMAGES})
+    sanitized: list[tuple[str, bytes]] = []
+    for picture, upload in enumerate(image, start=1):
+        data = await upload.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail={"picture": picture})
+        try:
+            sanitized.append(await asyncio.to_thread(sanitize, data))
+        except SourceImageError:
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail={"picture": picture}
+            ) from None
+    chat_session, sources = await ImageStore(session_factory).create_source_chat(user.user_id, sanitized)
+    metadata = [SourceImageResponse.model_validate(source_image_metadata(source)) for source in sources]
     return RefinementResponse(
         session=SessionResponse.model_validate(session_summary(chat_session)),
-        source_image=SourceImageResponse.model_validate(source_image_metadata(source)),
+        source_image=metadata[0],
+        source_images=metadata,
     )
 
 

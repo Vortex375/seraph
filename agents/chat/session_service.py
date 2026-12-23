@@ -31,6 +31,7 @@ class ChatHistoryMessage:
     images: list[dict[str, Any]] = field(default_factory=list)
     proposal: dict[str, Any] | None = None
     source_image: dict[str, Any] | None = None
+    source_images: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -257,11 +258,15 @@ class SessionService:
             )
 
         messages.sort(key=lambda message: _normalize_created_at(message.created_at))
-        source = await self._session.scalar(select(SourceImage).where(SourceImage.session_id == session_id))
-        if source is not None:
-            first_user = next((i for i, message in enumerate(messages) if message.role == "user"), None)
-            if first_user is not None:
-                messages[first_user] = replace(messages[first_user], source_image=source_image_metadata(source))
+        sources = [
+            source_image_metadata(source)
+            for source in await self._session.scalars(
+                select(SourceImage).where(SourceImage.session_id == session_id).order_by(SourceImage.position)
+            )
+        ]
+        first_user = next((i for i, message in enumerate(messages) if message.role == "user"), None)
+        if sources and first_user is not None:
+            messages[first_user] = replace(messages[first_user], source_image=sources[0], source_images=sources)
         return messages
 
     async def _get_session_with_state(

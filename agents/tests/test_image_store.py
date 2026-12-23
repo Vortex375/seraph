@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from chat.session_service import SessionService
 from db import db_url
 from db.session import _build_async_db_url
-from documents.models import ChatSession, GeneratedImage, ReferenceProposal, SourceImage
+from db.migrations import apply_migrations
+from documents.models import Base, ChatSession, GeneratedImage, ReferenceProposal, SourceImage
 from images.store import ImageStore
 
 PAYLOAD = b"\x89PNG\r\n\x1a\n\x00binary\xffpayload"
@@ -183,7 +184,7 @@ async def test_a_source_chat_is_readable_by_its_owner_only_and_deleted_with_the_
     await _seed_session(session_factory, "session-1", "alice")
     store = ImageStore(session_factory)
 
-    chat_session, source = await store.create_source_chat("alice", "image/jpeg", PAYLOAD)
+    chat_session, (source,) = await store.create_source_chat("alice", [("image/jpeg", PAYLOAD)])
 
     assert (chat_session.user_id, chat_session.title, source.session_id) == ("alice", "New chat", chat_session.id)
     loaded = await store.get_source_image("alice", chat_session.id, source.id)
@@ -203,7 +204,9 @@ async def test_a_failed_source_insert_leaves_no_chat(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     with pytest.raises(IntegrityError):
-        await ImageStore(session_factory).create_source_chat("alice", "image/jpeg", cast(bytes, None))
+        await ImageStore(session_factory).create_source_chat(
+            "alice", [("image/jpeg", PAYLOAD), ("image/jpeg", cast(bytes, None))]
+        )
 
     async with session_factory() as db:
         assert (await db.scalars(select(ChatSession))).all() == []
@@ -221,9 +224,12 @@ async def test_postgres_creates_a_source_chat_and_cascades_its_deletion() -> Non
     try:
         async with async_engine.begin() as conn:
             await conn.run_sync(cast(Table, ChatSession.__table__).create, checkfirst=True)
-            await conn.run_sync(cast(Table, SourceImage.__table__).create, checkfirst=True)
+            await conn.run_sync(cast(Table, SourceImage.__table__).drop, checkfirst=True)
+            await conn.run_sync(cast(Table, SourceImage.__table__).create)
 
-        chat_session, source = await ImageStore(session_factory).create_source_chat("source-owner", "image/png", b"png")
+        chat_session, (source,) = await ImageStore(session_factory).create_source_chat(
+            "source-owner", [("image/png", b"png")]
+        )
         session_id = chat_session.id
         async with session_factory() as db:
             await db.execute(delete(ChatSession).where(ChatSession.id == session_id))
@@ -543,3 +549,53 @@ async def test_postgres_concurrent_creation_leaves_one_open_and_one_declined() -
             await db.execute(delete(ChatSession).where(ChatSession.id.in_(session_ids)))
             await db.commit()
         await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_upgrades_a_single_source_image_table_to_numbered_pictures() -> None:
+    """Spec 011 T001: the 010 table keeps its row as picture 1 and takes a second one; running twice is harmless."""
+    if not _can_connect_db():
+        pytest.skip("Postgres not available for the source image migration test")
+
+    engine = create_async_engine(_build_async_db_url(db_url))
+    insert = "INSERT INTO source_images (id, session_id, {}media_type, data, created_at) VALUES ({}, 'x', now())"
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+            await conn.run_sync(Base.metadata.create_all)
+            await conn.execute(text("DROP TABLE source_images"))
+            await conn.execute(text(
+                "CREATE TABLE source_images (id VARCHAR(36) PRIMARY KEY, session_id VARCHAR(36) NOT NULL UNIQUE "
+                "REFERENCES chat_sessions(id) ON DELETE CASCADE, media_type VARCHAR(64) NOT NULL, "
+                "data BYTEA NOT NULL, created_at TIMESTAMPTZ NOT NULL)"
+            ))
+            await conn.execute(text(
+                "INSERT INTO chat_sessions (id, user_id, title, agent_state, created_at, updated_at, last_message_at) "
+                "VALUES ('chat', 'alice', 't', '{}', now(), now(), now())"
+            ))
+            await conn.execute(text(insert.format("", "'one', 'chat', 'image/png'")))
+        for _ in range(2):
+            async with engine.begin() as conn:
+                await apply_migrations(conn)
+        async with engine.begin() as conn:
+            await conn.execute(text(insert.format("position, ", "'two', 'chat', 2, 'image/png'")))
+            rows = await conn.execute(text("SELECT id, position FROM source_images ORDER BY position"))
+            assert [tuple(row) for row in rows] == [("one", 1), ("two", 2)]
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_source_images_keep_the_picked_order_and_go_with_their_chat(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    chat_session, sources = await ImageStore(session_factory).create_source_chat(
+        "alice", [("image/png", b"cat"), ("image/png", b"lake"), ("image/png", b"dog")]
+    )
+    assert [source.position for source in sources] == [1, 2, 3]
+    async with session_factory() as db:
+        assert await SessionService(db).delete_session("alice", chat_session.id) is True
+    async with session_factory() as db:
+        assert (await db.scalars(select(SourceImage))).all() == []

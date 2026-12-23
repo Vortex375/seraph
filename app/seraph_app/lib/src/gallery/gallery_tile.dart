@@ -28,14 +28,15 @@ class GalleryTile extends StatelessWidget {
     required this.loader,
     required this.localLoader,
     this.decodeWidth,
-    this.selected = false,
+    this.selectionNumber,
   });
 
   final GalleryItem? item;
 
-  /// Whether the tile is part of the grid's multi-selection: dimmed, with a
-  /// check mark. Purely visual - never changes the tile's size.
-  final bool selected;
+  /// The tile's place in the grid's multi-selection, from 1 in pick order:
+  /// dimmed, with that number. Null when it is not selected. Purely visual -
+  /// never changes the tile's size.
+  final int? selectionNumber;
   final GalleryImageLoader loader;
 
   /// Ticket 28: loads a device photo's actual pixels through the Local
@@ -65,7 +66,7 @@ class GalleryTile extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         Hero(tag: galleryHeroTag(current), child: _content(context, current)),
-        if (selected) ...[
+        if (selectionNumber != null) ...[
           ColoredBox(
             color:
                 Theme.of(context).colorScheme.primary.withValues(alpha: 0.35),
@@ -73,10 +74,16 @@ class GalleryTile extends StatelessWidget {
           Positioned(
             top: 4,
             right: 4,
-            child: Icon(
-              Icons.check_circle,
-              size: 22,
-              color: Theme.of(context).colorScheme.onPrimary,
+            child: CircleAvatar(
+              radius: 11,
+              backgroundColor: Theme.of(context).colorScheme.primary,
+              child: Text(
+                '$selectionNumber',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onPrimary,
+                ),
+              ),
             ),
           ),
         ],
