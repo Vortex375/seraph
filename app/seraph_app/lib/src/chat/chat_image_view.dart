@@ -13,6 +13,8 @@ import 'package:seraph_app/src/gallery/hdr_photo_view.dart';
 import 'package:seraph_app/src/gallery/mirror/gallery_upload_backend.dart';
 import 'package:seraph_app/src/gallery/mirror/webdav_gallery_upload_backend.dart';
 import 'package:seraph_app/src/gallery/web_photo_view.dart';
+import 'package:seraph_app/src/share/android_share_bridge.dart';
+import 'package:seraph_app/src/share/send_files.dart';
 
 typedef ChatImageFolderPicker = Future<PickedFolder?> Function(
     BuildContext context);
@@ -31,6 +33,7 @@ class ChatImageView extends StatefulWidget {
     this.fetchImage,
     this.uploadBackend,
     this.pickFolder,
+    this.sendFiles,
   });
 
   static const routeName = '/chat/image';
@@ -41,6 +44,9 @@ class ChatImageView extends StatefulWidget {
   final ChatImageFetcher? fetchImage;
   final GalleryUploadBackend? uploadBackend;
   final ChatImageFolderPicker? pickFolder;
+
+  /// The Send seam; null uses the real one, on Android only.
+  final SendFiles? sendFiles;
 
   @override
   State<ChatImageView> createState() => _ChatImageViewState();
@@ -269,6 +275,33 @@ class _ChatImageViewState extends State<ChatImageView> {
     }
   }
 
+  /// Hands the image to another app without saving it to a Space. There is
+  /// no Share link: a link needs a file in a Space.
+  Future<void> _send() async {
+    final bytes = _bytes;
+    if (bytes == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final image = _image;
+      if (image == null) {
+        throw const GalleryUploadException(
+          'Image details are unavailable. Reopen the image from its chat and try again.',
+        );
+      }
+      final sendFiles = widget.sendFiles ?? SendFiles();
+      await sendFiles.cleanupOldSendSessions();
+      await sendFiles.sendBytes(
+          bytes, generatedImageFileName(image), image.mediaType);
+    } catch (error) {
+      final message = error is GalleryUploadException
+          ? error.message
+          : 'Send failed: $error';
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
   bool _isMissing(Object error) =>
       error is DioException && error.response?.statusCode == 404;
 
@@ -297,6 +330,14 @@ class _ChatImageViewState extends State<ChatImageView> {
                     ? 'Original image'
                     : 'Generated image'),
                 actions: [
+                  if (widget.sendFiles != null || AndroidShareBridge.isSupported)
+                    IconButton(
+                      key: const Key('chat-image-send-button'),
+                      tooltip: 'Send',
+                      onPressed:
+                          _bytes == null ? null : () => unawaited(_send()),
+                      icon: const Icon(Icons.share),
+                    ),
                   IconButton(
                     key: const Key('chat-image-save-button'),
                     tooltip: 'Save',
