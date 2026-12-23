@@ -1,6 +1,6 @@
 import base64
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any, cast
 
 import pytest
@@ -24,11 +24,11 @@ class _RecordingFactory(AgentFactory):
         self.created_session_ids: list[str] = []
 
     def create(
-        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None,
+        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_ids: Sequence[str] = (),
         confirmed_proposal_id: str | None = None,
     ) -> ChatAgent:
         self.created_session_ids.append(session_id)
-        return super().create(user_id, history, session_id, source_image_id, confirmed_proposal_id)
+        return super().create(user_id, history, session_id, source_image_ids, confirmed_proposal_id)
 
 
 async def _seed_session(
@@ -307,7 +307,7 @@ async def test_a_refinement_chat_keeps_its_source_image_on_later_turns(
 ) -> None:
     """Spec 010 US2: further versions and "start again from the original" need no proposal."""
     store = ImageStore(session_factory)
-    chat_session, source = await store.create_source_chat("alice", "image/jpeg", b"source-bytes")
+    chat_session, (source,) = await store.create_source_chat("alice", [("image/jpeg", b"source-bytes")])
     images = _Images()
     instructions: list[str] = []
 
@@ -319,7 +319,7 @@ async def test_a_refinement_chat_keeps_its_source_image_on_later_turns(
         returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
         prompt = next(part.content for part in messages[-1].parts if isinstance(part, UserPromptPart))
         based_on = cast(dict[str, Any], returns[-1].content)["image_id"] if prompt == "less orange" else source.id
-        yield {0: DeltaToolCall(name="generate_image", json_args=json.dumps({"prompt": prompt, "based_on": based_on}))}
+        yield {0: DeltaToolCall(name="generate_image", json_args=json.dumps({"prompt": prompt, "based_on": [based_on]}))}
 
     factory = AgentFactory(
         model=FunctionModel(stream_function=script),

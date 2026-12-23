@@ -44,9 +44,12 @@ class SourceImage(Base):
     """The sanitized copy of the image a refinement chat started from; see CONTEXT.md "Source Image"."""
 
     __tablename__ = "source_images"
+    __table_args__ = (UniqueConstraint("session_id", "position", name="uq_source_images_session_position"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
-    session_id: Mapped[str] = mapped_column(ForeignKey("chat_sessions.id", ondelete="CASCADE"), unique=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("chat_sessions.id", ondelete="CASCADE"))
+    # 1 upwards: the order the user picked the pictures in; it never changes.
+    position: Mapped[int] = mapped_column(Integer, default=1)
     media_type: Mapped[str] = mapped_column(String(64))
     data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

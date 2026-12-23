@@ -13,8 +13,8 @@ Nothing to set up: no new dependency, module or setting.
 
 ## Phase 2: Foundational
 
-- [ ] T001 Add `position` to `SourceImage` in `agents/documents/models.py` (`data-model.md` `source_images.position`, `source_images.session_id`: unique `(session_id, position)`) and migration `0005_source_images_position` in `agents/db/migrations.py`. Test in `agents/tests/test_image_store.py` against real Postgres: a filled 010 table upgrades (row becomes picture 1, a second picture can be added), running twice is harmless
-- [ ] T002 In `agents/images/store.py`, make `create_source_chat` take an ordered list of `(media_type, data)` and add an ordered "Source Images of this chat" read; tests in `agents/tests/test_image_store.py`: order kept, nothing left after a failed insert, all deleted with the chat (depends on T001)
+- [X] T001 Add `position` to `SourceImage` in `agents/documents/models.py` (`data-model.md` `source_images.position`, `source_images.session_id`: unique `(session_id, position)`) and migration `0005_source_images_position` in `agents/db/migrations.py`. Test in `agents/tests/test_image_store.py` against real Postgres: a filled 010 table upgrades (row becomes picture 1, a second picture can be added), running twice is harmless
+- [X] T002 In `agents/images/store.py`, make `create_source_chat` take an ordered list of `(media_type, data)` and add an ordered "Source Images of this chat" read; tests in `agents/tests/test_image_store.py`: order kept, nothing left after a failed insert, all deleted with the chat (depends on T001)
 
 **Checkpoint**: a chat can hold several numbered Source Images.
 
@@ -26,10 +26,10 @@ Nothing to set up: no new dependency, module or setting.
 
 ### Agents
 
-- [ ] T003 [US1] Accept the repeated `image` part in `agents/api/chat.py` and return `source_images` plus `source_image` in `agents/api/models.py`, per contracts/http.md and research R2, R3. Tests in `agents/tests/test_image_api.py`: order kept, one part still works, 33 parts and one bad or oversized picture give the documented status and `detail` and leave no chat (depends on T002)
-- [ ] T004 [US1] Return the ordered `source_images` (and `source_image`) on the first user message in `agents/chat/session_service.py`; test in `agents/tests/test_image_api.py` (depends on T002)
-- [ ] T005 [US1] Change `based_on` to a list in `agents/chat/image_tools.py` per contracts/agent-tools.md and research R5-R7. Tests in `agents/tests/test_image_tools.py` (update the existing `based_on` calls): order sent, foreign id refuses all, duplicate sent once, "Reference n" line only with several Source Images, over the limit names both numbers and sends nothing
-- [ ] T006 [US1] Pass the ordered ids from `agents/chat/turns.py` through `agents/chat/agent_factory.py` and write the numbered instruction in `agents/chat/prompts.py` (contracts/agent-tools.md "Per-chat instruction"); update the factory overrides in `agents/tests/` and add a test in `agents/tests/test_chat_turns.py` that the instruction lists picture n = id (depends on T005)
+- [X] T003 [US1] Accept the repeated `image` part in `agents/api/chat.py` and return `source_images` plus `source_image` in `agents/api/models.py`, per contracts/http.md and research R2, R3. Tests in `agents/tests/test_image_api.py`: order kept, one part still works, 33 parts and one bad or oversized picture give the documented status and `detail` and leave no chat (depends on T002)
+- [X] T004 [US1] Return the ordered `source_images` (and `source_image`) on the first user message in `agents/chat/session_service.py`; test in `agents/tests/test_image_api.py` (depends on T002)
+- [X] T005 [US1] Change `based_on` to a list in `agents/chat/image_tools.py` per contracts/agent-tools.md and research R5-R7. Tests in `agents/tests/test_image_tools.py` (update the existing `based_on` calls): order sent, foreign id refuses all, duplicate sent once, "Reference n" line only with several Source Images, over the limit names both numbers and sends nothing
+- [X] T006 [US1] Pass the ordered ids from `agents/chat/turns.py` through `agents/chat/agent_factory.py` and write the numbered instruction in `agents/chat/prompts.py` (contracts/agent-tools.md "Per-chat instruction"); update the factory overrides in `agents/tests/` and add a test in `agents/tests/test_chat_turns.py` that the instruction lists picture n = id (depends on T005)
 
 ### App
 
@@ -50,7 +50,7 @@ Nothing to set up: no new dependency, module or setting.
 
 The behaviour comes from T004-T006 and T010; this phase proves it.
 
-- [ ] T013 [US2] Tests in `agents/tests/test_image_tools.py`: a later turn sends result plus picture 3 without a button press and the line maps reference 2 to picture 3; `reference_photos` of the listed Generated Images are carried; history after a reload keeps the numbers
+- [X] T013 [US2] Tests in `agents/tests/test_image_tools.py`: a later turn sends result plus picture 3 without a button press and the line maps reference 2 to picture 3; `reference_photos` of the listed Generated Images are carried; history after a reload keeps the numbers
 
 ## Phase 5: Polish
 

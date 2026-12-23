@@ -33,13 +33,13 @@ async def generate_image(
     prompt: str,
     aspect_ratio: AspectRatio | None = None,
     proposal_id: str | None = None,
-    based_on: str | None = None,
+    based_on: list[str] | None = None,
 ) -> dict[str, Any]:
     """Create one Generated Image from a text description; the user's pictures go only through a confirmed proposal.
 
     Use only when the user's own message asks to create, generate, draw or change an image, and only once per turn.
-    To change a Generated Image or the Source Image of this chat, pass its id as `based_on`: it and its confirmed
-    Reference Photos carry over without a new confirmation, unless the change adds new pictures.
+    To change or combine Generated Images and Source Images of this chat, pass their ids as `based_on`: they and
+    their confirmed Reference Photos carry over without a new confirmation, unless the change adds new pictures.
     Do not use to find existing photos (use search_photos), after a photo search or a proposal in this turn, for an
     unclear request, or to retry a failed request.
 
@@ -47,7 +47,7 @@ async def generate_image(
         prompt: Full description of the image to create.
         aspect_ratio: Requested shape, only when the user names one; unsupported values are omitted.
         proposal_id: The proposal the user confirmed with the button for this turn; no earlier one is accepted.
-        based_on: Id of the Generated Image or Source Image in this chat to change; it is sent first.
+        based_on: Ids of this chat's Generated or Source Images to use; they are sent first, in this order.
     """
     # There is deliberately no await between this check and assignment: parallel tool calls in one turn
     # cannot both pass the guard, and a failed first attempt still consumes the turn's single attempt.
@@ -92,38 +92,37 @@ async def generate_image(
         # the session and checks the user, so an unknown or foreign id gets the same refusal; the
         # earlier row is only read, never changed, and its confirmed photos stay confirmed for the
         # version chain (FR-013), so a change needs no new confirmation (research.md R9).
-        earlier: GeneratedImage | SourceImage | None = None
-        if based_on is not None:
-            earlier = await store.get_image(
-                ctx.deps.user_id, ctx.deps.session_id, based_on
-            ) or await store.get_source_image(ctx.deps.user_id, ctx.deps.session_id, based_on)
-            if earlier is None:
+        earlier: list[GeneratedImage | SourceImage] = []
+        for image_id in dict.fromkeys(based_on or []):
+            found = await store.get_image(
+                ctx.deps.user_id, ctx.deps.session_id, image_id
+            ) or await store.get_source_image(ctx.deps.user_id, ctx.deps.session_id, image_id)
+            if found is None:
                 raise ToolFailed("The image to change is not in this chat; ask which Generated Image to change.")
+            earlier.append(found)
 
         capabilities = await images.capabilities()
-        # Contract check 5: the model must accept the number of references, and the earlier image
-        # counts as one of them (T040).
+        # Contract check 5: the model must accept the number of references, and each image of this
+        # chat counts as one of them (T040). Nothing is dropped to make a request fit (spec 011 FR-009).
         limit = capabilities.input_references_max
-        sent_count = len(reference_photos) + (1 if earlier is not None else 0)
+        sent_count = len(reference_photos) + len(earlier)
         if sent_count > limit:
             if limit == 0:
                 raise ToolFailed(
                     "The image model takes no input images, so it cannot change a Generated Image."
-                    if earlier is not None
+                    if earlier
                     else "The image model takes no input images; generate from the description only."
                 )
             detail = (
                 f"the confirmed proposal has {len(reference_photos)}"
-                if earlier is None
-                else f"this request sends {sent_count} references, including the earlier image"
+                if not earlier
+                else f"this request sends {sent_count} references, including images of this chat"
             )
             raise ToolFailed(f"The image model accepts at most {limit} input images, but {detail}.")
 
-        references: list[dict[str, Any]] = []
-        if earlier is not None:
-            # R9: the earlier Generated Image goes first; its own bytes are the reference, its
-            # photos are neither sent again nor dropped from the new row.
-            references.append(_image_reference(earlier.media_type, earlier.data))
+        # R9: images of this chat go first; their own bytes are the references, the photos they were
+        # made from are neither sent again nor dropped from the new row.
+        references = [_image_reference(found.media_type, found.data) for found in earlier]
         if reference_photos:
             # Contract check 6: every photo is resolved for this user again (FR-015) and loaded
             # as a sanitized Thumbnail (FR-018); one failure means nothing is sent.
@@ -132,6 +131,18 @@ async def generate_image(
                 raise ToolFailed("File access is not configured; the confirmed photos cannot be sent.")
             loaded = await pipeline.load(ctx.deps.user_id, reference_photos)
             references.extend(_image_reference(photo.media_type, photo.data) for photo in loaded)
+
+        # With several Source Images a reference number need not be the picture number, so the server
+        # says which is which instead of relying on the chat model (spec 011 research R6).
+        sources = ctx.deps.source_image_ids
+        if len(sources) > 1 and earlier:
+            labels = [
+                f"Reference {number} is picture {sources.index(found.id) + 1}."
+                if found.id in sources
+                else f"Reference {number} is an earlier result."
+                for number, found in enumerate(earlier, start=1)
+            ]
+            prompt = f"{prompt}\n\n{' '.join(labels)}"
 
         ratio_applied = aspect_ratio is not None and aspect_ratio in capabilities.aspect_ratios
         result = await images.generate(
@@ -144,7 +155,7 @@ async def generate_image(
         # the earlier row is retained untouched.
         combined_photos: list[dict[str, str]] = []
         seen_keys: set[tuple[str, str]] = set()
-        carried = earlier.reference_photos if isinstance(earlier, GeneratedImage) else []
+        carried = [photo for found in earlier if isinstance(found, GeneratedImage) for photo in found.reference_photos]
         for photo in [*carried, *reference_photos]:
             key = (photo.get("provider_id", ""), photo.get("path", ""))
             if key in seen_keys:
@@ -158,7 +169,7 @@ async def generate_image(
             media_type=result.media_type,
             data=result.data,
             reference_photos=combined_photos,
-            based_on_id=earlier.id if earlier is not None else None,
+            based_on_id=earlier[0].id if earlier else None,
         )
     except ToolFailed:
         raise

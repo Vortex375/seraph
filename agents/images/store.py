@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import defer, undefer
@@ -55,18 +57,21 @@ class ImageStore:
             return result.scalar_one_or_none()
 
     async def create_source_chat(
-        self, user_id: str, media_type: str, data: bytes
-    ) -> tuple[ChatSession, SourceImage]:
-        """A new chat and its Source Image in one transaction; a failure leaves neither."""
+        self, user_id: str, images: Sequence[tuple[str, bytes]]
+    ) -> tuple[ChatSession, list[SourceImage]]:
+        """A new chat and its Source Images, as ``(media_type, data)`` in picture order; all or nothing."""
         async with self._session_factory() as db:
             # A placeholder title, so the chat is named after its first turn.
             chat_session = ChatSession(user_id=user_id, title="New chat")
             db.add(chat_session)
             await db.flush()
-            source = SourceImage(session_id=chat_session.id, media_type=media_type, data=data)
-            db.add(source)
+            sources = [
+                SourceImage(session_id=chat_session.id, position=position, media_type=media_type, data=data)
+                for position, (media_type, data) in enumerate(images, start=1)
+            ]
+            db.add_all(sources)
             await db.commit()
-            return chat_session, source
+            return chat_session, sources
 
     async def get_source_image(self, user_id: str, session_id: str, image_id: str) -> SourceImage | None:
         async with self._session_factory() as db:

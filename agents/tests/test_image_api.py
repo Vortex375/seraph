@@ -1,8 +1,8 @@
 import asyncio
 import json
 from io import BytesIO
-from collections.abc import AsyncIterator
-from typing import Any
+from collections.abc import AsyncIterator, Sequence
+from typing import Any, cast
 
 import pytest
 import httpx
@@ -82,11 +82,11 @@ class _CountingFactory(AgentFactory):
         self.proposal = proposal
 
     def create(
-        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None,
+        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_ids: Sequence[str] = (),
         confirmed_proposal_id: str | None = None,
     ) -> ChatAgent:
         self.create_calls += 1
-        chat = super().create(user_id, history, session_id, source_image_id, confirmed_proposal_id)
+        chat = super().create(user_id, history, session_id, source_image_ids, confirmed_proposal_id)
         chat.deps.proposal = self.proposal
         return chat
 
@@ -588,6 +588,63 @@ async def test_a_refinement_creates_a_chat_that_shows_its_source_image_to_its_ow
 
     assert client.delete(f"/api/v1/chat/sessions/{session_id}").status_code == 204
     assert client.get(url).status_code == 404
+    assert await _row_counts(session_factory) == (0, 0)
+
+
+def _upload_many(client: TestClient, *images: bytes) -> httpx.Response:
+    files = [("image", (f"{number}.png", data, "image/png")) for number, data in enumerate(images)]
+    return client.post("/api/v1/chat/refinements", files=files)
+
+
+def _png_of(color: str) -> bytes:
+    output = BytesIO()
+    Image.new("RGB", (4, 4), color).save(output, "PNG")
+    return output.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_several_pictures_keep_their_order_in_the_chat_and_its_history(
+    app: FastAPI, client: TestClient, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    app.state.factory = _refinement_factory(session_factory, _EditingImageClient())
+
+    created = _upload_many(client, _png_of("red"), _png_of("blue"))
+
+    assert created.status_code == 201
+    session_id = created.json()["session"]["id"]
+    sources = created.json()["source_images"]
+    assert len(sources) == 2 and created.json()["source_image"] == sources[0]
+    reds = []
+    for source in sources:
+        served = client.get(f"/api/v1/chat/sessions/{session_id}/images/{source['id']}")
+        reds.append(cast(tuple[int, ...], Image.open(BytesIO(served.content)).getpixel((0, 0)))[0] > 128)
+    assert reds == [True, False]
+    client.post(f"/api/v1/chat/sessions/{session_id}/messages/stream", json={"message": "combine them"})
+    messages = client.get(f"/api/v1/chat/sessions/{session_id}/messages").json()
+    assert [message["source_images"] for message in messages] == [sources, []]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("second", "status_code", "detail"),
+    [(b"not an image", 415, {"picture": 2}), (b"x" * 1001, 413, {"picture": 2}), (None, 413, {"limit": 32})],
+)
+async def test_one_bad_picture_or_too_many_leaves_no_chat(
+    app: FastAPI,
+    client: TestClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    second: bytes | None,
+    status_code: int,
+    detail: dict[str, int],
+) -> None:
+    app.state.factory = _refinement_factory(session_factory, _EditingImageClient())
+    monkeypatch.setattr(chat_api, "MAX_UPLOAD_BYTES", 1000)
+    images = [_png()] * 33 if second is None else [_png(), second]
+
+    response = _upload_many(client, *images)
+
+    assert (response.status_code, response.json()["detail"]) == (status_code, detail)
     assert await _row_counts(session_factory) == (0, 0)
 
 

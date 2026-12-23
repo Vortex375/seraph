@@ -47,6 +47,8 @@ class ChatDeps:
     references: ReferencePhotoPipeline | None = None
     # The proposal whose button press started this turn; the only one whose photos may be sent.
     confirmed_proposal_id: str | None = None
+    # This chat's Source Images in picture order.
+    source_image_ids: tuple[str, ...] = ()
     photo_search_used: bool = False
     generation_attempted: bool = False
     # Set before the first await of `propose_reference_photos`, so parallel calls in one turn

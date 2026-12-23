@@ -70,7 +70,8 @@ class ChatCapabilitiesResponse(BaseModel):
 
 class RefinementResponse(BaseModel):
     session: SessionResponse
-    source_image: SourceImageResponse
+    source_image: SourceImageResponse  # the first one, for apps older than spec 011
+    source_images: list[SourceImageResponse]
 
 
 class ChatMessageResponse(BaseModel):
@@ -86,6 +87,7 @@ class ChatMessageResponse(BaseModel):
     images: list[ChatImageResponse] = Field(default_factory=list)
     proposal: ChatReferenceProposalResponse | None = None
     source_image: SourceImageResponse | None = None
+    source_images: list[SourceImageResponse] = Field(default_factory=list)
 
 
 class DocumentStatusResponse(BaseModel):

@@ -232,7 +232,7 @@ def _content(part: ToolReturnPart) -> dict[str, Any]:
 
 def _call(
     prompt: str = PROMPT, aspect_ratio: str | None = "16:9", proposal_id: str | None = None,
-    based_on: str | None = None,
+    based_on: str | list[str] | None = None,
 ) -> dict[int, DeltaToolCall]:
     args: dict[str, Any] = {"prompt": prompt}
     if aspect_ratio is not None:
@@ -240,7 +240,7 @@ def _call(
     if proposal_id is not None:
         args["proposal_id"] = proposal_id
     if based_on is not None:
-        args["based_on"] = based_on
+        args["based_on"] = [based_on] if isinstance(based_on, str) else based_on
     return {0: DeltaToolCall(name="generate_image", json_args=json.dumps(args))}
 
 
@@ -1360,7 +1360,7 @@ async def test_the_instruction_names_the_source_image_and_based_on_sends_its_byt
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     store = ImageStore(session_factory)
-    chat_session, source = await store.create_source_chat("alice", "image/jpeg", EARLIER_BYTES)
+    chat_session, (source,) = await store.create_source_chat("alice", [("image/jpeg", EARLIER_BYTES)])
     client = FakeImageClient()
     client.capabilities_result = ImageCapabilities(input_references_max=1)
     instructions: list[str] = []
@@ -1388,7 +1388,7 @@ async def test_the_instruction_names_the_source_image_and_based_on_sends_its_byt
         ]
 
     assert events[-1].type == "done"
-    assert f"`based_on` set to `{source.id}`" in instructions[0]
+    assert f"picture 1 = `{source.id}`" in instructions[0]
     assert "keep everything the message does not ask to change" in instructions[0]
     assert "ask for no confirmation" in instructions[0]
     assert "create no image" in instructions[0]
@@ -1404,7 +1404,7 @@ async def test_another_chats_source_image_is_refused_and_named_in_no_instruction
 ) -> None:
     await _seed_session(session_factory)
     store = ImageStore(session_factory)
-    _, source = await store.create_source_chat("alice", "image/jpeg", EARLIER_BYTES)
+    _, (source,) = await store.create_source_chat("alice", [("image/jpeg", EARLIER_BYTES)])
     client = FakeImageClient()
     client.capabilities_result = ImageCapabilities(input_references_max=1)
     instructions: list[str] = []
@@ -1425,3 +1425,75 @@ async def test_another_chats_source_image_is_refused_and_named_in_no_instruction
     assert returned[0].outcome == "failed"
     assert "not in this chat" in str(returned[0].content)
     assert client.generate_calls == []
+
+
+@pytest.mark.asyncio
+async def test_several_pictures_are_sent_in_the_asked_order_and_labelled(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Spec 011 US1/US2: all pictures first; later the result plus picture 3, without any button."""
+    store = ImageStore(session_factory)
+    chat_session, (cat, lake, dog) = await store.create_source_chat(
+        "alice", [("image/jpeg", b"cat"), ("image/jpeg", b"lake"), ("image/jpeg", b"dog")]
+    )
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=3)
+    returned: list[ToolReturnPart] = []
+    instructions: list[str] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        instructions.append(info.instructions or "")
+        parts = _returns(messages)
+        if isinstance(messages[-1].parts[0], ToolReturnPart):
+            returned.append(parts[-1])
+            yield "Done."
+        elif not parts:
+            yield _call(prompt="Combine", based_on=[cat.id, lake.id, cat.id])
+        else:
+            yield _call(prompt="Use the dog", based_on=[_content(parts[-1])["image_id"], dog.id])
+
+    factory = _factory(script, client, store)
+    for message in ("combine", "use the dog from picture 3"):
+        async with session_factory() as db:
+            async for _ in run_turn(db, factory, session_id=chat_session.id, user_id="alice", message=message):
+                pass
+
+    assert f"picture 1 = `{cat.id}`\npicture 2 = `{lake.id}`\npicture 3 = `{dog.id}`" in instructions[0]
+    first, second = client.generate_calls
+    assert first["references"] == [_image_url(b"cat", "image/jpeg"), _image_url(b"lake", "image/jpeg")]
+    assert first["prompt"] == "Combine\n\nReference 1 is picture 1. Reference 2 is picture 2."
+    assert second["references"][1] == _image_url(b"dog", "image/jpeg")
+    assert second["prompt"] == "Use the dog\n\nReference 1 is an earlier result. Reference 2 is picture 3."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("limit", "foreign", "expected"), [(1, False, "at most 1"), (3, True, "not in this chat")])
+async def test_too_many_or_foreign_pictures_send_nothing(
+    session_factory: async_sessionmaker[AsyncSession], limit: int, foreign: bool, expected: str
+) -> None:
+    store = ImageStore(session_factory)
+    pictures = [("image/jpeg", b"cat"), ("image/jpeg", b"lake")]
+    chat_session, sources = await store.create_source_chat("alice", pictures)
+    _, (other, _) = await store.create_source_chat("alice", pictures)
+    client = FakeImageClient()
+    client.capabilities_result = ImageCapabilities(input_references_max=limit)
+    returned: list[ToolReturnPart] = []
+    based_on = [sources[0].id, other.id if foreign else sources[1].id]
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        del info
+        parts = _returns(messages)
+        if not parts:
+            yield _call(based_on=based_on)
+            return
+        returned.extend(parts)
+        yield "No."
+
+    async with session_factory() as db:
+        async for _ in run_turn(
+            db, _factory(script, client, store), session_id=chat_session.id, user_id="alice", message="combine"
+        ):
+            pass
+
+    assert client.generate_calls == []
+    assert expected in str(returned[0].content)
