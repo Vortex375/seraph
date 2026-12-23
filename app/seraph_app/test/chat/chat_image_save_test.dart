@@ -186,6 +186,17 @@ void main() {
       expect(backend.unconditionalPutCalls, isEmpty);
     });
 
+    test('a server that never accepts a name ends the save with an error',
+        () async {
+      final backend = FakeSaveBackend();
+      backend.onCreateOnly =
+          (path) => backend.seed('space-a', path, Uint8List.fromList(bytes));
+
+      await expectLater(save(backend), throwsA(isA<GalleryUploadException>()));
+      expect(backend.createOnlyAttempts, hasLength(maxChatImageSaveAttempts));
+      expect(backend.putCalls, isEmpty);
+    });
+
     test('the next free suffix is used and repeated saves keep both copies',
         () async {
       final backend = FakeSaveBackend();

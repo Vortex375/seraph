@@ -63,6 +63,10 @@ String _targetPath(PickedFolder folder, String name) {
   return directory == '/' ? '/$name' : '$directory/$name';
 }
 
+/// How many candidate names Save tries before giving up, so a server that
+/// keeps answering 412/423 (e.g. a stuck lock) cannot keep it busy forever.
+const maxChatImageSaveAttempts = 100;
+
 /// Saves a complete copy without replacing an existing file.
 ///
 /// Every occupied name is skipped regardless of its size. Conditional
@@ -88,7 +92,7 @@ Future<ChatImageSaveResult> saveChatImage({
     );
   }
 
-  for (var attempt = 0; ; attempt++) {
+  for (var attempt = 0; attempt < maxChatImageSaveAttempts; attempt++) {
     final name = generatedImageFileName(image, attempt);
     final path = _targetPath(folder, name);
     final created = await backend.putIfAbsent(
@@ -112,4 +116,8 @@ Future<ChatImageSaveResult> saveChatImage({
       name: name,
     );
   }
+  throw const GalleryUploadException(
+    'No free file name was found in this folder. Please pick another folder '
+    'or try again later.',
+  );
 }
