@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:get/get.dart' hide Response;
+import 'package:get/get.dart' hide Response, FormData, MultipartFile;
 import 'package:http/http.dart' as http;
 import 'package:oidc/oidc.dart';
 import 'package:seraph_app/src/chat/chat_models.dart';
@@ -78,8 +78,8 @@ void main() {
         'id': 'proposal-1',
         'status': 'open',
         'photos': [
-          {'person': 'Anna', 'provider_id': 'photos', 'path': '/2024/a.jpg'},
-          {'person': 'Anna', 'provider_id': 'photos', 'path': '/2024/b.jpg'},
+          {'provider_id': 'photos', 'path': '/2024/a.jpg'},
+          {'provider_id': 'photos', 'path': '/2024/b.jpg'},
         ],
       },
     });
@@ -89,7 +89,6 @@ void main() {
     expect(proposal!.id, 'proposal-1');
     expect(proposal.status, ChatReferenceProposalStatus.open);
     expect(proposal.photos, hasLength(2));
-    expect(proposal.photos[0].person, 'Anna');
     expect(proposal.photos[0].providerId, 'photos');
     expect(proposal.photos[0].path, '/2024/a.jpg');
     expect(proposal.photos[1].path, '/2024/b.jpg');
@@ -110,7 +109,7 @@ void main() {
           'created_at': '2026-04-12T00:00:04Z',
           'based_on_id': null,
           'reference_photos': [
-            {'person': 'Anna', 'provider_id': 'photos', 'path': '/2024/a.jpg'},
+            {'provider_id': 'photos', 'path': '/2024/a.jpg'},
           ],
         },
       ],
@@ -123,7 +122,6 @@ void main() {
     expect(image.mediaType, 'image/png');
     expect(image.createdAt, DateTime.parse('2026-04-12T00:00:04Z'));
     expect(image.basedOnId, isNull);
-    expect(image.referencePhotos.single.person, 'Anna');
     expect(image.referencePhotos.single.providerId, 'photos');
     expect(image.referencePhotos.single.path, '/2024/a.jpg');
   });
@@ -279,6 +277,87 @@ void main() {
       );
       expect(attempts, 1);
       expect(loginController.refreshTokenIfNeededCalls, isEmpty);
+    });
+
+    test('canRefineImages caches an answer but not a failure', () async {
+      var requests = 0;
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        expect(options.path, '/api/v1/chat/capabilities');
+        expect(options.headers['Authorization'], 'Bearer access-token');
+        if (++requests == 1) {
+          handler.reject(DioException(requestOptions: options));
+          return;
+        }
+        handler.resolve(Response<Map<String, dynamic>>(
+          requestOptions: options,
+          data: {'image_refinement': true},
+        ));
+      }));
+
+      expect(await service.canRefineImages(), isFalse);
+      expect(await service.canRefineImages(), isTrue);
+      expect(await service.canRefineImages(), isTrue);
+      expect(requests, 2);
+    });
+
+    test('createRefinement uploads the image and decodes the new chat', () async {
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        expect(options.method, 'POST');
+        expect(options.path, '/api/v1/chat/refinements');
+        final file = (options.data as FormData).files.single;
+        expect(file.key, 'image');
+        expect(file.value.filename, 'cat.jpg');
+        expect(file.value.length, 3);
+        handler.resolve(Response<Map<String, dynamic>>(
+          requestOptions: options,
+          statusCode: 201,
+          data: {
+            'session': {
+              'id': 'session-9',
+              'title': 'New chat',
+              'headline': 'New chat',
+              'preview': '',
+              'status': 'finished',
+              'user_id': 'alice',
+              'created_at': '2026-12-23T10:00:00Z',
+              'updated_at': '2026-12-23T10:00:00Z',
+              'last_message_at': '2026-12-23T10:00:00Z',
+            },
+            'source_image': {
+              'id': 'source-1',
+              'media_type': 'image/jpeg',
+              'created_at': '2026-12-23T10:00:00Z',
+            },
+          },
+        ));
+      }));
+
+      final created = await service.createRefinement(
+          Uint8List.fromList([1, 2, 3]), 'cat.jpg');
+
+      expect(created.session.id, 'session-9');
+      expect(created.sourceImage.id, 'source-1');
+      expect(created.sourceImage.sessionId, 'session-9');
+      expect(created.sourceImage.isSource, isTrue);
+    });
+
+    test('history decodes the source image on a user message', () {
+      final message = ChatMessage.fromJson({
+        'id': 'user-1',
+        'role': 'user',
+        'content': 'Make the sky pink',
+        'created_at': '2026-12-23T10:00:01Z',
+        'citations': [],
+        'source_image': {
+          'id': 'source-1',
+          'media_type': 'image/jpeg',
+          'created_at': '2026-12-23T10:00:00Z',
+        },
+      }, sessionId: 'session-9');
+
+      expect(message.sourceImage!.isSource, isTrue);
+      expect(message.sourceImage!.sessionId, 'session-9');
+      expect(message.copyWith(content: 'x').sourceImage, message.sourceImage);
     });
 
     test('sendMessageAndStreamReply posts a streamed backend request', () async {

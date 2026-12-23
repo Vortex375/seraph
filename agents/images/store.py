@@ -2,11 +2,11 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import defer, undefer
 
-from documents.models import ChatSession, GeneratedImage, ReferenceProposal
+from documents.models import ChatSession, GeneratedImage, ReferenceProposal, SourceImage
 
 
 class ImageStore:
-    """Generated Image and Reference Proposal persistence; each operation uses its own DB transaction."""
+    """Source Image, Generated Image and Reference Proposal persistence; each operation uses its own DB transaction."""
 
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
@@ -51,6 +51,34 @@ class ImageStore:
                     ChatSession.user_id == user_id,
                 )
                 .options(undefer(GeneratedImage.data))
+            )
+            return result.scalar_one_or_none()
+
+    async def create_source_chat(
+        self, user_id: str, media_type: str, data: bytes
+    ) -> tuple[ChatSession, SourceImage]:
+        """A new chat and its Source Image in one transaction; a failure leaves neither."""
+        async with self._session_factory() as db:
+            # A placeholder title, so the chat is named after its first turn.
+            chat_session = ChatSession(user_id=user_id, title="New chat")
+            db.add(chat_session)
+            await db.flush()
+            source = SourceImage(session_id=chat_session.id, media_type=media_type, data=data)
+            db.add(source)
+            await db.commit()
+            return chat_session, source
+
+    async def get_source_image(self, user_id: str, session_id: str, image_id: str) -> SourceImage | None:
+        async with self._session_factory() as db:
+            result = await db.execute(
+                select(SourceImage)
+                .join(ChatSession, ChatSession.id == SourceImage.session_id)
+                .where(
+                    SourceImage.id == image_id,
+                    SourceImage.session_id == session_id,
+                    ChatSession.user_id == user_id,
+                )
+                .options(undefer(SourceImage.data))
             )
             return result.scalar_one_or_none()
 

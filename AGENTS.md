@@ -176,16 +176,25 @@ Agents structure:
   `IMAGE_GENERATION_MODEL_NAME=google/gemini-nano-banana-3`). `images/client.py` is that API's client
   (capabilities from `GET {base}/images/models`, generation via `POST {base}/images` with
   `provider.data_collection: "deny"`; failures become `ImageServiceError`s the model explains);
-  `images/references.py` picks Reference Photos and loads metadata-free Thumbnails; `images/store.py` persists
-  Generated Images and Reference Proposals in the agents' own Postgres (`generated_images`,
-  `reference_proposals`), owned by their chat and deleted with it (ADR 0005) — never in a Space, never indexed by
-  file search or Gallery Mode. `chat/image_tools.py` registers `generate_image` and `propose_reference_photos`
-  only when the model is configured. Confirmation rule: photos of a Person from the user's life reach the provider
-  only after the user confirms the proposal with the "Use these photos" button (the app sends
+  `images/references.py` checks the images the agent proposes (access, image file type, Thumbnail, model limit;
+  all or nothing, it picks nothing itself) and loads their metadata-free Thumbnails; `images/source.py` sanitizes
+  an uploaded Source Image (upright, long edge at most 2048 px, no metadata but the colour profile);
+  `images/store.py` persists Source Images, Generated Images and Reference Proposals in the agents' own Postgres
+  (`source_images`, `generated_images`, `reference_proposals`), owned by their chat and deleted with it (ADR 0005)
+  — never in a Space, never indexed by file search or Gallery Mode. `chat/image_tools.py` registers
+  `generate_image` and `propose_reference_photos(images)` (exact `{provider_id, path}` entries from search or file
+  tool results; no names) only when the model is configured. Confirmation rule: the user's files and library photos
+  reach the provider only after the user confirms the proposal with the "Use these photos" button (the app sends
   `confirm_proposal_id`; a typed "yes" is never a confirmation). `scripts/eval_image_intent.py` (with
   `scripts/image_intent_eval.json`) is the opt-in search/generation intent eval: the real model needs
   `OPENAI_API_KEY` and reports SC-001/SC-002; `--offline` replays expected tool calls with a `FunctionModel`
   (wiring rehearsal only, no acceptance claim).
+- Source Images (spec 010, refine from a viewer): `GET /api/v1/chat/capabilities` says whether an image model that
+  takes input images is configured; `POST /api/v1/chat/refinements` (multipart part `image`, at most 40 MB; 409,
+  413, 415) creates a chat with its Source Image, and the prompt is then an ordinary first message. That one image
+  needs no proposal: the chat gets a per-chat instruction naming its id (`chat/prompts.py`), and
+  `generate_image(based_on=<id>)` accepts it. The image route also serves it, and history returns it as
+  `source_image` on the chat's first user message.
 - `music/`: the async NATS client for the music service's read-only Subsonic surface (`music/client.py`).
   It sends only the allowlisted methods from `specs/003-helpful-chat-agent/contracts/nats.md` and raises
   anything else before sending it, so no conversation can change the player's state or any playlist (SC-004).

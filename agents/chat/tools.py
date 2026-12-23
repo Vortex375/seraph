@@ -42,8 +42,8 @@ class ChatDeps:
     utc_offset: int = 0
     images: ImageService | None = None
     image_store: ImageStore | None = None
-    # The turn's Reference Photo pipeline (pick and safe Thumbnail load); None when photo search
-    # or file access is not configured, which makes the image tools fail with an explicit reason.
+    # The turn's Reference Photo pipeline (check and safe Thumbnail load); None when file access
+    # is not configured, which makes the image tools fail with an explicit reason.
     references: ReferencePhotoPipeline | None = None
     photo_search_used: bool = False
     generation_attempted: bool = False

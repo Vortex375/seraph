@@ -11,11 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from chat.session_service import SessionService
 from db import db_url
 from db.session import _build_async_db_url
-from documents.models import ChatSession, GeneratedImage, ReferenceProposal
+from documents.models import ChatSession, GeneratedImage, ReferenceProposal, SourceImage
 from images.store import ImageStore
 
 PAYLOAD = b"\x89PNG\r\n\x1a\n\x00binary\xffpayload"
-REFERENCE_PHOTOS = [{"person": "Anna", "provider_id": "photos", "path": "/2026/anna.jpg"}]
+REFERENCE_PHOTOS = [{"provider_id": "photos", "path": "/2026/anna.jpg"}]
 
 
 async def _seed_session(
@@ -177,6 +177,67 @@ async def test_delete_session_explicitly_removes_only_its_images(
 
 
 @pytest.mark.asyncio
+async def test_a_source_chat_is_readable_by_its_owner_only_and_deleted_with_the_chat(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await _seed_session(session_factory, "session-1", "alice")
+    store = ImageStore(session_factory)
+
+    chat_session, source = await store.create_source_chat("alice", "image/jpeg", PAYLOAD)
+
+    assert (chat_session.user_id, chat_session.title, source.session_id) == ("alice", "New chat", chat_session.id)
+    loaded = await store.get_source_image("alice", chat_session.id, source.id)
+    assert loaded is not None and (loaded.media_type, loaded.data) == ("image/jpeg", PAYLOAD)
+    assert await store.get_source_image("bob", chat_session.id, source.id) is None
+    assert await store.get_source_image("alice", "session-1", source.id) is None
+    assert await store.get_image("alice", chat_session.id, source.id) is None, "not a Generated Image"
+
+    async with session_factory() as db:
+        assert await SessionService(db).delete_session("alice", chat_session.id) is True
+    async with session_factory() as db:
+        assert (await db.scalars(select(SourceImage))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_source_insert_leaves_no_chat(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    with pytest.raises(IntegrityError):
+        await ImageStore(session_factory).create_source_chat("alice", "image/jpeg", cast(bytes, None))
+
+    async with session_factory() as db:
+        assert (await db.scalars(select(ChatSession))).all() == []
+        assert (await db.scalars(select(SourceImage))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_postgres_creates_a_source_chat_and_cascades_its_deletion() -> None:
+    if not _can_connect_db():
+        pytest.skip("Postgres not available for source image test")
+
+    async_engine = create_async_engine(_build_async_db_url(db_url))
+    session_factory = async_sessionmaker(async_engine, expire_on_commit=False)
+    session_id = ""
+    try:
+        async with async_engine.begin() as conn:
+            await conn.run_sync(cast(Table, ChatSession.__table__).create, checkfirst=True)
+            await conn.run_sync(cast(Table, SourceImage.__table__).create, checkfirst=True)
+
+        chat_session, source = await ImageStore(session_factory).create_source_chat("source-owner", "image/png", b"png")
+        session_id = chat_session.id
+        async with session_factory() as db:
+            await db.execute(delete(ChatSession).where(ChatSession.id == session_id))
+            await db.commit()
+        async with session_factory() as db:
+            assert await db.get(SourceImage, source.id) is None
+    finally:
+        async with session_factory() as db:
+            await db.execute(delete(ChatSession).where(ChatSession.id == session_id))
+            await db.commit()
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_delete_session_leaves_a_saved_space_copy(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
@@ -287,7 +348,7 @@ async def test_duplicate_assistant_message_id_rolls_back_the_whole_create(
         await _create_proposal(
             store,
             assistant_message_id="message-1",
-            photos=[{"person": "Ben", "provider_id": "photos", "path": "/2026/ben.jpg"}],
+            photos=[{"provider_id": "photos", "path": "/2026/ben.jpg"}],
         )
 
     assert await _proposal_status(session_factory, original.id) == "open"

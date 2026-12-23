@@ -31,9 +31,10 @@ from chat.prompts import (
     IMAGE_GENERATION_PROMPT,
     TITLE_PROMPT,
     current_datetime,
+    source_image_instructions,
 )
 from chat.tools import BASE_TOOLS, FILE_TOOLS, ChatDeps
-from images.client import ImageService
+from images.client import ImageService, ImageServiceError
 from images.references import ReferencePhotoPipeline
 from images.store import ImageStore
 from knowledge.seraph_knowledge import Retriever, ScopeProvider, SeraphKnowledgeBase
@@ -167,11 +168,22 @@ class AgentFactory:
         """The typed photo query parser, or None when no gallery client is configured."""
         return self._photo_query_parser
 
+    async def image_refinement_available(self) -> bool:
+        """Whether an image model is configured and takes an input image (spec 010 research R6)."""
+        if self._images is None or self._image_store is None:
+            return False
+        try:
+            return (await self._images.capabilities()).input_references_max > 0
+        except ImageServiceError:
+            return False
+
     async def title(self, first_message: str) -> str:
         """A short title for a chat, from its first user message."""
         return (await self._title_agent.run(first_message)).output
 
-    def create(self, user_id: str, history: list[ModelMessage], session_id: str) -> ChatAgent:
+    def create(
+        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None
+    ) -> ChatAgent:
         file_access = self._file_access_factory() if self._file_access_factory is not None else None
         agent = Agent(
             self._model,
@@ -190,6 +202,9 @@ class AgentFactory:
             return IMAGE_GENERATION_PROMPT if self._images is not None else IMAGE_GENERATION_DISABLED_PROMPT
 
         agent.instructions(name="image_generation")(image_generation_instructions)
+        if source_image_id is not None and self._images is not None:
+            refinement = source_image_instructions(source_image_id)
+            agent.instructions(name="source_image")(lambda: refinement)
         # Appended to history when it changes, so the time stays current without invalidating the cached prefix.
         agent.instructions(name="current_datetime", on_change="append")(current_datetime)
         knowledge = SeraphKnowledgeBase(self._retrieval_service, self._spaces_client, user_id)

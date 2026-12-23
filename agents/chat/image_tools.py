@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from pydantic_ai import RunContext, ToolFailed
 
 from chat.tools import ChatDeps, _errors_to_model
-from documents.models import GeneratedImage
+from documents.models import GeneratedImage, SourceImage
 from images.client import ImageServiceError
-from images.references import LoadedReferencePhoto, ReferencePhotoError
+from images.references import ReferencePhotoError
 
 AspectRatio = Literal["1:1", "4:3", "3:4", "16:9", "9:16", "21:9"]
 
@@ -22,25 +21,11 @@ def _image_reference(media_type: str, data: bytes) -> dict[str, Any]:
     }
 
 
-def _reference_prompt_line(loaded: Sequence[LoadedReferencePhoto], start: int = 1) -> str:
-    """The generated prompt line naming which reference shows whom, by number (contracts/image-api.md).
+class ImageRef(TypedDict):
+    """One image in Space coordinates, the form `search_photos` returns."""
 
-    Photos arrive grouped by person (the picker's order); consecutive numbers of one person become
-    one range so the line stays short. ``start`` is the 1-based reference number of the first
-    photo, so a refinement keeps the earlier image's number (research.md R9).
-    """
-    groups: list[tuple[str, int, int]] = []
-    for offset, photo in enumerate(loaded):
-        number = start + offset
-        if groups and groups[-1][0] == photo.person:
-            groups[-1] = (photo.person, groups[-1][1], number)
-        else:
-            groups.append((photo.person, number, number))
-    parts = [
-        f"reference {first} shows {person}" if first == last else f"references {first}-{last} show {person}"
-        for person, first, last in groups
-    ]
-    return "Reference photos: " + "; ".join(parts) + "."
+    provider_id: str
+    path: str
 
 
 async def generate_image(
@@ -50,19 +35,19 @@ async def generate_image(
     proposal_id: str | None = None,
     based_on: str | None = None,
 ) -> dict[str, Any]:
-    """Create one Generated Image from an explicit text description; library photos go only through a confirmed proposal.
+    """Create one Generated Image from a text description; the user's pictures go only through a confirmed proposal.
 
     Use only when the user's own message asks to create, generate, draw or change an image, and only once per turn.
-    To change a Generated Image of this chat, pass its id as `based_on`: the earlier image and its confirmed
-    Reference Photos carry over without a new confirmation, unless the change adds new photos.
+    To change a Generated Image or the Source Image of this chat, pass its id as `based_on`: it and its confirmed
+    Reference Photos carry over without a new confirmation, unless the change adds new pictures.
     Do not use to find existing photos (use search_photos), after a photo search or a proposal in this turn, for an
     unclear request, or to retry a failed request.
 
     Args:
         prompt: Full description of the image to create.
         aspect_ratio: Requested shape, only when the user names one; unsupported values are omitted.
-        proposal_id: A proposal the user confirmed with the button; only its exact photos are sent as references.
-        based_on: Id of the Generated Image in this chat to change; it is sent first as the reference.
+        proposal_id: A proposal the user confirmed with the button; only its exact images are sent as references.
+        based_on: Id of the Generated Image or Source Image in this chat to change; it is sent first.
     """
     # There is deliberately no await between this check and assignment: parallel tool calls in one turn
     # cannot both pass the guard, and a failed first attempt still consumes the turn's single attempt.
@@ -100,9 +85,11 @@ async def generate_image(
         # the session and checks the user, so an unknown or foreign id gets the same refusal; the
         # earlier row is only read, never changed, and its confirmed photos stay confirmed for the
         # version chain (FR-013), so a change needs no new confirmation (research.md R9).
-        earlier: GeneratedImage | None = None
+        earlier: GeneratedImage | SourceImage | None = None
         if based_on is not None:
-            earlier = await store.get_image(ctx.deps.user_id, ctx.deps.session_id, based_on)
+            earlier = await store.get_image(
+                ctx.deps.user_id, ctx.deps.session_id, based_on
+            ) or await store.get_source_image(ctx.deps.user_id, ctx.deps.session_id, based_on)
             if earlier is None:
                 raise ToolFailed("The image to change is not in this chat; ask which Generated Image to change.")
 
@@ -126,7 +113,6 @@ async def generate_image(
             raise ToolFailed(f"The image model accepts at most {limit} input images, but {detail}.")
 
         references: list[dict[str, Any]] = []
-        sent_prompt = prompt
         if earlier is not None:
             # R9: the earlier Generated Image goes first; its own bytes are the reference, its
             # photos are neither sent again nor dropped from the new row.
@@ -136,15 +122,13 @@ async def generate_image(
             # as a sanitized Thumbnail (FR-018); one failure means nothing is sent.
             pipeline = ctx.deps.references
             if pipeline is None:
-                raise ToolFailed("Photo search is unavailable; the confirmed photos cannot be sent.")
+                raise ToolFailed("File access is not configured; the confirmed photos cannot be sent.")
             loaded = await pipeline.load(ctx.deps.user_id, reference_photos)
-            first_photo_number = len(references) + 1
             references.extend(_image_reference(photo.media_type, photo.data) for photo in loaded)
-            sent_prompt = f"{prompt}\n\n{_reference_prompt_line(loaded, start=first_photo_number)}"
 
         ratio_applied = aspect_ratio is not None and aspect_ratio in capabilities.aspect_ratios
         result = await images.generate(
-            sent_prompt,
+            prompt,
             aspect_ratio=aspect_ratio if ratio_applied else None,
             references=references,
         )
@@ -153,16 +137,17 @@ async def generate_image(
         # the earlier row is retained untouched.
         combined_photos: list[dict[str, str]] = []
         seen_keys: set[tuple[str, str]] = set()
-        for photo in [*(earlier.reference_photos if earlier is not None else []), *reference_photos]:
+        carried = earlier.reference_photos if isinstance(earlier, GeneratedImage) else []
+        for photo in [*carried, *reference_photos]:
             key = (photo.get("provider_id", ""), photo.get("path", ""))
             if key in seen_keys:
                 continue
             seen_keys.add(key)
-            combined_photos.append(dict(photo))
+            combined_photos.append({"provider_id": key[0], "path": key[1]})
         image = await store.save_image(
             session_id=ctx.deps.session_id,
             assistant_message_id=ctx.run_id,
-            prompt=sent_prompt,
+            prompt=prompt,
             media_type=result.media_type,
             data=result.data,
             reference_photos=combined_photos,
@@ -171,7 +156,7 @@ async def generate_image(
     except ToolFailed:
         raise
     except ReferencePhotoError as exc:
-        # The picker's and loader's messages are safe to return to the model as-is.
+        # The check's and loader's messages are safe to return to the model as-is.
         raise ToolFailed(str(exc)) from None
     except ImageServiceError as exc:
         # Expected provider failures go to the model without being logged; provider text can echo user input.
@@ -183,25 +168,19 @@ async def generate_image(
     ctx.deps.generated_image = image
     return {
         "image_id": image.id,
-        "references": list(dict.fromkeys(photo["person"] for photo in combined_photos)),
+        "references": combined_photos,
         "aspect_ratio_applied": ratio_applied,
     }
 
 
-async def propose_reference_photos(
-    ctx: RunContext[ChatDeps],
-    people: list[str],
-    exclude: list[str] | None = None,
-) -> dict[str, Any]:
-    """Propose Reference Photos of named People from the user's photo library for the user to confirm.
+async def propose_reference_photos(ctx: RunContext[ChatDeps], images: list[ImageRef]) -> dict[str, Any]:
+    """Propose exact images of the user's files or photo library as input, for the user to confirm with a button.
 
-    Use when the user asks to create an image of someone from their own photo library, before anything is generated.
-    Do not use for famous people or fictional characters (describe them in generate_image), to find photos to show
-    (use search_photos), or a second time in one turn.
+    Use before an existing picture is changed or used as a reference, with images from search or folder results.
+    Do not use to only show pictures (use search_photos), for famous people or fictional characters, or twice a turn.
 
     Args:
-        people: Names from the user's request, at least one.
-        exclude: "provider_id:path" strings of photos the user rejected, as an earlier proposal returned.
+        images: The chosen images, each with the `provider_id` (the file tools' `space`) and `path` a tool returned.
     """
     # Set before the first await: a proposal is one per turn, and like a photo search it blocks
     # generate_image for the rest of this turn (R6), even when the proposal itself fails.
@@ -211,28 +190,28 @@ async def propose_reference_photos(
     ctx.deps.photo_search_used = True
 
     try:
-        images = ctx.deps.images
+        client = ctx.deps.images
         store = ctx.deps.image_store
         pipeline = ctx.deps.references
-        if images is None:
+        if client is None:
             raise ToolFailed("Image generation is not set up on this server.")
         if store is None:
             raise ToolFailed("Image storage is not configured on this server.")
         if pipeline is None:
-            raise ToolFailed("Photo search is not configured on this server.")
+            raise ToolFailed("File access is not configured on this server.")
         if not ctx.run_id:
             raise ToolFailed("Image generation has no assistant message id.")
 
-        capabilities = await images.capabilities()
-        # Unknown, ambiguous and photo-less names, an unavailable search and a limit below the
-        # number of people all fail here with a safe reason the agent passes on (FR-017).
-        picked = await pipeline.pick(
-            ctx.deps.user_id, people, exclude or [], capabilities.input_references_max
+        capabilities = await client.capabilities()
+        # All or nothing: anything the user may not open, or that is no image, refuses the whole set (FR-016).
+        chosen = await pipeline.check(
+            ctx.deps.user_id, [{"provider_id": image["provider_id"], "path": image["path"]} for image in images],
+            capabilities.input_references_max,
         )
         proposal = await store.create_proposal(
             session_id=ctx.deps.session_id,
             assistant_message_id=ctx.run_id,
-            photos=[photo.to_dict() for photo in picked],
+            photos=[photo.to_dict() for photo in chosen],
         )
     except ToolFailed:
         raise
@@ -249,7 +228,7 @@ async def propose_reference_photos(
     ctx.deps.proposal = proposal
     return {
         "proposal_id": proposal.id,
-        "photos": [{"person": photo.person, "photo": photo.key} for photo in picked],
+        "photos": [photo.to_dict() for photo in chosen],
     }
 
 

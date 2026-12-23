@@ -40,7 +40,6 @@ class FileCitationResponse(BaseModel):
 
 
 class ReferencePhotoResponse(BaseModel):
-    person: str
     provider_id: str
     path: str
 
@@ -59,6 +58,21 @@ class ChatReferenceProposalResponse(BaseModel):
     photos: list[ReferencePhotoResponse] = Field(default_factory=list)
 
 
+class SourceImageResponse(BaseModel):
+    id: str
+    media_type: str
+    created_at: datetime
+
+
+class ChatCapabilitiesResponse(BaseModel):
+    image_refinement: bool
+
+
+class RefinementResponse(BaseModel):
+    session: SessionResponse
+    source_image: SourceImageResponse
+
+
 class ChatMessageResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -71,6 +85,7 @@ class ChatMessageResponse(BaseModel):
     error: str | None = None
     images: list[ChatImageResponse] = Field(default_factory=list)
     proposal: ChatReferenceProposalResponse | None = None
+    source_image: SourceImageResponse | None = None
 
 
 class DocumentStatusResponse(BaseModel):

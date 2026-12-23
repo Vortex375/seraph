@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from chat.agent_factory import AgentFactory, ChatAgent, ImageGenerationStarted, dump_history, load_history
 from chat.links import LinkCollector
 from chat.session_service import PLACEHOLDER_TITLES, image_metadata, proposal_metadata
-from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState
+from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState, SourceImage
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +76,8 @@ async def run_turn(
         _touch(chat_session)
         await db.commit()
 
-        agent = factory.create(user_id, history, session_id)
+        source_image_id = await db.scalar(select(SourceImage.id).where(SourceImage.session_id == session_id))
+        agent = factory.create(user_id, history, session_id, source_image_id)
         async for item in agent.stream(message, run_id=turn_id):
             images = _current_images(agent, images)
             proposal = _current_proposal(agent, proposal)

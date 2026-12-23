@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:seraph_app/src/chat/refine_image.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_viewer/file_viewer_controller.dart';
 import 'package:seraph_app/src/gallery/gallery_tile.dart'
@@ -35,6 +36,27 @@ class FileViewerView extends StatelessWidget{
         leading: videoPlayerController.open.value ? IconButton(onPressed: videoPlayerController.stop, icon: const Icon(Icons.arrow_back)) : null,
         backgroundColor: Colors.transparent,
         actions: [
+          // Follows the current page: image files only.
+          AnimatedBuilder(
+            animation: controller.pageController,
+            builder: (context, _) => Obx(() {
+              final pages = controller.pageController;
+              final page = pages.hasClients &&
+                      pages.position.hasContentDimensions
+                  ? pages.page!.round()
+                  : controller.initialIndex;
+              if (page < 0 ||
+                  page >= controller.files.length ||
+                  !fileService.isImageFile(controller.files[page])) {
+                return const SizedBox.shrink();
+              }
+              final file = controller.files[page];
+              return RefineImageButton(
+                filename: file.name ?? file.path!.split('/').last,
+                loadBytes: () => fileService.fetchFileBytes(file.path!),
+              );
+            }),
+          ),
           // FR-004: the Share button replaced the standalone Open with
           // button; the sheet carries Open with for the open file.
           IconButton(

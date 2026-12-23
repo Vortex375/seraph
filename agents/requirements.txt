@@ -45,6 +45,7 @@ opentelemetry-semantic-conventions==0.60b1
 opentelemetry-util-http==0.60b1
 packaging==26.0
 pgvector==0.4.2
+pillow==13.0.0
 psycopg==3.3.2
 psycopg-binary==3.3.2
 pydantic==2.12.5

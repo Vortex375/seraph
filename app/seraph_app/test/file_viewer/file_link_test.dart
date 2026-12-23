@@ -16,6 +16,7 @@ import 'package:get/get.dart' hide Response;
 import 'package:seraph_app/src/app_bar/app_bar.dart';
 import 'package:seraph_app/src/chat/chat_models.dart';
 import 'package:seraph_app/src/chat/chat_navigation.dart';
+import 'package:seraph_app/src/chat/chat_service.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_browser_view.dart';
 import 'package:seraph_app/src/file_browser/file_service.dart';
@@ -69,6 +70,10 @@ class _StubFileService extends FileService {
   }
 
   @override
+  Image getImage(String path, [ImageLoadingBuilder? loadingBuilder]) =>
+      Image.memory(onePixelPng);
+
+  @override
   Future<List<File>> readDir(String path) async {
     readDirPaths.add(path);
     if (readDirError != null) {
@@ -82,6 +87,13 @@ class _StubFileService extends FileService {
 class _NoSharesShareController extends FakeShareController {
   @override
   bool isShared(String path) => false;
+}
+
+class _RefiningChatService extends ChatService {
+  _RefiningChatService() : super(FakeSettingsController(), FakeLoginController());
+
+  @override
+  Future<bool> canRefineImages() async => true;
 }
 
 void main() {
@@ -214,6 +226,23 @@ void main() {
       expect(controller.files.single.path, 'space-a$kSpecialPath');
       expect(find.text('No longer available'), findsNothing);
       expect(find.textContaining('invoice #3'), findsWidgets);
+    });
+
+    testWidgets('the refine button follows the page, for images only',
+        (tester) async {
+      Get.put<ChatService>(_RefiningChatService());
+      fileService.statFile = File(name: 'notes.txt', mimeType: 'text/plain');
+      await pumpViewer(tester, 'space-a/notes.txt');
+      final button = find.byTooltip('Refine this image with AI');
+      expect(button, findsNothing);
+
+      final controller = Get.find<FileViewerController>();
+      controller.files.add(File(
+          name: 'cat.jpg', path: 'space-a/cat.jpg', mimeType: 'image/jpeg'));
+      await tester.pumpAndSettle();
+      controller.pageController.jumpToPage(1);
+      await tester.pumpAndSettle();
+      expect(button, findsOneWidget);
     });
 
     testWidgets('a missing file shows "No longer available"', (tester) async {

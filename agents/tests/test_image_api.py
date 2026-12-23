@@ -1,10 +1,12 @@
 import asyncio
 import json
+from io import BytesIO
 from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
 import httpx
+from PIL import Image
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic_ai import (
@@ -22,8 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api import chat as chat_api
 from chat.agent_factory import AgentFactory, ChatAgent
-from documents.models import ChatSession, ChatTurnState, ReferenceProposal
-from images.client import ImageCapabilities, ImageResult
+from documents.models import ChatSession, ChatTurnState, ReferenceProposal, SourceImage
+from images.client import ImageCapabilities, ImageResult, ImageServiceError
 from images.store import ImageStore
 from tests.support import StubRetrieval, StubSpaces
 
@@ -79,9 +81,11 @@ class _CountingFactory(AgentFactory):
         self.create_calls = 0
         self.proposal = proposal
 
-    def create(self, user_id: str, history: list[ModelMessage], session_id: str) -> ChatAgent:
+    def create(
+        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None
+    ) -> ChatAgent:
         self.create_calls += 1
-        chat = super().create(user_id, history, session_id)
+        chat = super().create(user_id, history, session_id, source_image_id)
         chat.deps.proposal = self.proposal
         return chat
 
@@ -94,7 +98,7 @@ async def _create_proposal(
     return await store.create_proposal(
         session_id=session_id,
         assistant_message_id=assistant_message_id,
-        photos=[{"person": "Anna", "provider_id": "photos", "path": "/2026/anna.jpg"}],
+        photos=[{"provider_id": "photos", "path": "/2026/anna.jpg"}],
     )
 
 
@@ -368,7 +372,7 @@ async def test_messages_include_the_proposal_and_old_messages_default_to_null(
     assert assistant["proposal"] == {
         "id": proposal.id,
         "status": "open",
-        "photos": [{"person": "Anna", "provider_id": "photos", "path": "/2026/anna.jpg"}],
+        "photos": [{"provider_id": "photos", "path": "/2026/anna.jpg"}],
     }
     assert user["proposal"] is None
     assert all("images" in message for message in messages)
@@ -426,7 +430,7 @@ async def test_stream_events_carry_the_turn_proposal_cumulatively(
     expected = {
         "id": proposal.id,
         "status": "open",
-        "photos": [{"person": "Anna", "provider_id": "photos", "path": "/2026/anna.jpg"}],
+        "photos": [{"provider_id": "photos", "path": "/2026/anna.jpg"}],
     }
     assert [event["type"] for event in events] == ["delta", "delta", "done"]
     assert all(event["proposal"] == expected for event in events)
@@ -450,3 +454,117 @@ async def test_successful_confirmation_is_visible_after_reload(
     confirmed = await store.load_confirmed_proposal("alice", session_id, proposal.id)
     assert confirmed is not None and confirmed.status == "confirmed"
     assert all(event.get("proposal") is None for event in _events(response.text))
+
+
+class _EditingImageClient(FakeImageClient):
+    def __init__(self, inputs: int = 1, error: Exception | None = None) -> None:
+        self.inputs = inputs
+        self.error = error
+
+    async def capabilities(self) -> ImageCapabilities:
+        if self.error is not None:
+            raise self.error
+        return ImageCapabilities(input_references_max=self.inputs)
+
+
+def _refinement_factory(
+    session_factory: async_sessionmaker[AsyncSession], images: FakeImageClient | None
+) -> AgentFactory:
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        del messages, info
+        yield "Here it is."
+
+    return AgentFactory(
+        model=FunctionModel(stream_function=reply),
+        retrieval_service=StubRetrieval(),
+        spaces_client=StubSpaces(),
+        images=images,
+        image_store=ImageStore(session_factory),
+    )
+
+
+def _png() -> bytes:
+    output = BytesIO()
+    Image.new("RGB", (4, 4), "blue").save(output, "PNG")
+    return output.getvalue()
+
+
+def _upload(client: TestClient, data: bytes) -> httpx.Response:
+    return client.post("/api/v1/chat/refinements", files={"image": ("photo.png", data, "image/png")})
+
+
+async def _row_counts(session_factory: async_sessionmaker[AsyncSession]) -> tuple[int, int]:
+    async with session_factory() as db:
+        return len((await db.scalars(select(ChatSession))).all()), len((await db.scalars(select(SourceImage))).all())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("images", "available"),
+    [
+        (_EditingImageClient(), True),
+        (_EditingImageClient(inputs=0), False),
+        (_EditingImageClient(error=ImageServiceError("no answer")), False),
+        (None, False),
+    ],
+)
+async def test_capabilities_and_refinement_follow_the_image_model(
+    app: FastAPI,
+    client: TestClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    images: FakeImageClient | None,
+    available: bool,
+) -> None:
+    app.state.factory = _refinement_factory(session_factory, images)
+
+    assert client.get("/api/v1/chat/capabilities").json() == {"image_refinement": available}
+    assert _upload(client, _png()).status_code == (201 if available else 409)
+    assert await _row_counts(session_factory) == ((1, 1) if available else (0, 0))
+
+
+@pytest.mark.asyncio
+async def test_a_refinement_creates_a_chat_that_shows_its_source_image_to_its_owner(
+    app: FastAPI, client: TestClient, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    app.state.factory = _refinement_factory(session_factory, _EditingImageClient())
+
+    created = _upload(client, _png())
+
+    assert created.status_code == 201
+    session_id = created.json()["session"]["id"]
+    source = created.json()["source_image"]
+    assert created.json()["session"]["title"] == "New chat"
+    assert source["media_type"] == "image/jpeg"
+    url = f"/api/v1/chat/sessions/{session_id}/images/{source['id']}"
+    served = client.get(url)
+    assert served.status_code == 200
+    assert served.headers["Content-Type"] == "image/jpeg"
+    assert served.headers["Cache-Control"] == "private, no-store"
+    assert client.get(url, headers={"X-Seraph-User": "bob"}).status_code == 404
+
+    for message in ("make it warmer", "thanks"):
+        stream = client.post(f"/api/v1/chat/sessions/{session_id}/messages/stream", json={"message": message})
+        assert stream.status_code == 200
+    messages = client.get(f"/api/v1/chat/sessions/{session_id}/messages").json()
+    assert [message["source_image"] for message in messages] == [source, None, None, None]
+
+    assert client.delete(f"/api/v1/chat/sessions/{session_id}").status_code == 204
+    assert client.get(url).status_code == 404
+    assert await _row_counts(session_factory) == (0, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("data", "status_code"), [(b"not an image", 415), (b"x" * 101, 413)])
+async def test_a_refused_upload_creates_nothing(
+    app: FastAPI,
+    client: TestClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    data: bytes,
+    status_code: int,
+) -> None:
+    app.state.factory = _refinement_factory(session_factory, _EditingImageClient())
+    monkeypatch.setattr(chat_api, "MAX_UPLOAD_BYTES", 100)
+
+    assert _upload(client, data).status_code == status_code
+    assert await _row_counts(session_factory) == (0, 0)

@@ -101,7 +101,6 @@ def build_agent_factory(settings: Settings, nc: NatsClient) -> AgentFactory:
     def new_references(file_access: AgentFileAccessService) -> ReferencePhotoPipeline:
         # Per turn, with that turn's file access, so its Space-resolution cache lives one turn.
         return ReferencePhotoPipeline(
-            gallery=gallery,
             file_access=file_access,
             nc=nc,
             file_provider_factory=file_provider,

@@ -47,26 +47,52 @@ nothing or fails. A new explicit request in a later turn is evaluated afresh.
 Create at most one image per user request. Never retry or reword after a failure or refusal; explain the failure
 and let the user ask again. Pass `aspect_ratio` only when the user names a shape. If the tool reports that the
 ratio was not applied, say so. The app displays the returned image id itself; do not write a link to the image.
-For someone from the user's own life — a Person in their photo library — use `propose_reference_photos` with the
-names from the request, and never send library photos to the image service yourself. After a proposal, tell the
-user to check the proposed photos and tap the confirm button, say that the photos go to an external image service,
-and end your answer; generate nothing in that turn. Only the button confirms a proposal:
-a typed "yes" is not a confirmation, and `generate_image` may use a proposal's photos only through its
-`proposal_id` after the user confirmed. When the user's next message confirms with the button, continue the request by calling
-`generate_image` with that `proposal_id`. For "me", ask which Person in the library that is. Famous people and
-fictional characters are described in the `generate_image` prompt; never propose library photos for them. If a
-name is ambiguous, unknown or has no usable photos, the tool says so; pass the reason on and do not generate an
-image of a made-up person under that name.
+To use an existing picture from the user's files or photo library as input — to change it, or as a reference for a
+new image — use `propose_reference_photos` with the exact images, each as `{provider_id, path}` taken from a
+`search_photos`, `search_files` or `list_folder` result (`provider_id` is the file tools' `space`). Never invent one,
+and never send the user's pictures to the image service yourself. Propose the images the user pointed out ("the second
+one", "the one from the harbour folder"), or choose from the results when the user leaves the choice to you. When it
+is unclear which picture they mean, ask and propose nothing. You cannot see pictures, so choose by ranking, file names
+and folders. A request only to see or find pictures proposes nothing.
+For someone from the user's own life — a Person in their photo library — first call `search_photos`, one search per
+person, then propose images from the results. When a name comes back in `ambiguous`, ask which Person is meant before
+proposing. When it comes back in `unresolved` or has no usable photos, say so, and do not generate an image of a
+made-up person under that name. For "me", ask which Person in the library that is. Famous people and fictional
+characters are described in the `generate_image` prompt; never propose library photos for them.
+After a proposal, tell the user to check the proposed photos and tap the confirm button, say that the photos go to an
+external image service, and end your answer; generate nothing in that turn. Only the button confirms a proposal:
+a typed "yes" is not a confirmation, and `generate_image` may use a proposal's photos only through its `proposal_id`
+after the user confirmed. When the user's next message confirms with the button, continue the request by calling
+`generate_image` with that `proposal_id`.
+The image service receives the references numbered in order: the image named by `based_on` first, if any, then the
+proposal's images. Say in `prompt` who is in which reference, and whether a reference is the picture to change (then
+keep everything the user did not ask to change) or only a reference for a new image.
 For a verbal "save it" or "save the image to ..." request, point to the Save button in the full-screen preview
 and let the user pick the folder there. Never write, change or delete the file through the agent, and never claim
 you saved it.
 When the user asks to change a Generated Image of this chat ("make it night-time", "same, but in portrait"), call
 `generate_image` with `based_on` set to that image's id — the `image_id` its earlier `generate_image` result
 returned — and the change described in `prompt`. The earlier image and its confirmed Reference Photos carry
-over, so no new confirmation is needed; only a change that adds another Person needs `propose_reference_photos`
+over, so no new confirmation is needed; only a change that adds another picture needs `propose_reference_photos`
 first, then the confirm button, before you generate. Pass `based_on` only for a Generated Image this tool
-returned in this chat; never for a library photo.
+returned in this chat or the chat's Source Image; never for a library photo.
 """
+
+SOURCE_IMAGE_PROMPT = """This chat refines the user's Source Image `{image_id}`. The first message of this chat is an
+explicit request to change that picture as the message says: call `generate_image` with `based_on` set to `{image_id}`,
+describe the change in `prompt`, and say there to keep everything the message does not ask to change. The user agreed
+to send this one image when they entered that message, so ask for no confirmation; any other picture still needs
+`propose_reference_photos` and the confirm button.
+Later changes are based on the latest Generated Image; use `{image_id}` again only when the user asks to start from the
+original. You cannot see the picture: for a question about it, or a message that asks for no change, create no image,
+say so and ask what to change.
+"""
+
+
+def source_image_instructions(image_id: str) -> str:
+    """The per-chat instruction of a chat that has a Source Image (spec 010 research R5)."""
+    return SOURCE_IMAGE_PROMPT.format(image_id=image_id)
+
 
 IMAGE_GENERATION_DISABLED_PROMPT = """Image generation is not set up on this server. If the user asks to create,
 generate or draw an image, say that image generation is not set up; all other chat features remain available.

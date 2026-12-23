@@ -40,6 +40,18 @@ class GeneratedImage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+class SourceImage(Base):
+    """The sanitized copy of the image a refinement chat started from; see CONTEXT.md "Source Image"."""
+
+    __tablename__ = "source_images"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    session_id: Mapped[str] = mapped_column(ForeignKey("chat_sessions.id", ondelete="CASCADE"), unique=True)
+    media_type: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class ReferenceProposal(Base):
     __tablename__ = "reference_proposals"
 

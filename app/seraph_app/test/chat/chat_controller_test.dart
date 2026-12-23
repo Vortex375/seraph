@@ -34,6 +34,39 @@ void main() {
       controller.onClose();
     });
 
+    test('startRefinement lists and selects the chat and sends the prompt', () async {
+      final reply = StreamController<Map<String, dynamic>>();
+      chatService.replyStreams['session-2'] = reply.stream;
+      final source = _sourceImage();
+
+      final done = controller.startRefinement(
+          _session(id: 'session-2', title: 'New chat'), source, 'Pink sky');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(controller.sessions.first.id, 'session-2');
+      expect(controller.activeSessionId.value, 'session-2');
+      expect(chatService.sentMessages,
+          [const _SentMessage('session-2', 'Pink sky')]);
+      expect(controller.messages.first.sourceImage, source);
+      expect(controller.draftController.text, isEmpty);
+
+      await reply.close();
+      await done;
+    });
+
+    test('a failed refinement send leaves the prompt in the composer', () async {
+      chatService.sendError = StateError('offline');
+
+      await controller.startRefinement(
+          _session(id: 'session-2', title: 'New chat'),
+          _sourceImage(),
+          'Pink sky');
+
+      expect(controller.draftController.text, 'Pink sky');
+      expect(controller.messages, isEmpty);
+      expect(controller.sending.value, isFalse);
+    });
+
     test('sendCurrentMessage adds optimistic user message and streams assistant updates', () async {
       final streamController = StreamController<Map<String, dynamic>>();
       chatService.replyStreams['session-1'] = streamController.stream;
@@ -647,7 +680,6 @@ void main() {
           'status': 'confirmed',
           'photos': [
             {
-              'person': 'Anna',
               'provider_id': 'photos',
               'path': '/2024/a.jpg',
             },
@@ -695,7 +727,6 @@ void main() {
             status: ChatReferenceProposalStatus.declined,
             photos: [
               ChatReferencePhoto(
-                person: 'Anna',
                 providerId: 'photos',
                 path: '/2024/a.jpg',
               ),
@@ -924,6 +955,14 @@ void main() {
     });
   });
 }
+
+ChatImage _sourceImage() => ChatImage(
+      id: 'source-1',
+      sessionId: 'session-2',
+      mediaType: 'image/jpeg',
+      createdAt: DateTime.parse('2026-12-23T10:00:00Z'),
+      isSource: true,
+    );
 
 class _FakeChatService extends ChatService {
   _FakeChatService({

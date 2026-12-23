@@ -1,7 +1,8 @@
-"""Reference Photo selection and metadata-free Thumbnail loading (research R7/R8)."""
+"""Reference Photo checks and metadata-free Thumbnail loading (spec 010 research R9)."""
 
 from __future__ import annotations
 
+import mimetypes
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -11,16 +12,13 @@ from typing import Any, cast
 from fastavro import parse_schema, schemaless_reader, schemaless_writer
 
 from chat.file_access import AgentFileAccessService, ResolvedFile
-from chat.gallery_client import GalleryHit
-from chat.photo_query import PhotoQueryDraft, PhotoQueryResolver, PhotoSearchDirectory
 from fileprovider.trace_context import inject_trace_context
+from spaces.access import _normalize_path
 from spaces.client import NoSpaceAccess
 
 THUMBNAIL_REQUEST_TOPIC = "seraph.thumbnail.request"
 THUMBNAIL_SIZE = 1024
 DEFAULT_TIMEOUT = 30.0
-PORTRAIT_SEARCH = "portrait photo of one person, face clearly visible"
-MAX_PHOTOS_PER_PERSON = 3
 
 # Keep in sync with thumbnailer/thumbnailer/messages_schema.avsc. The agents
 # container receives only agents/, so the contract is embedded like the file
@@ -61,24 +59,22 @@ class ReferencePhotoError(RuntimeError):
 class ReferencePhoto:
     """One proposed Reference Photo in Space coordinates."""
 
-    person: str
     provider_id: str
     path: str
 
     @property
     def key(self) -> str:
-        """The opaque string a later ``exclude`` argument uses for this photo."""
+        """How error messages name this photo."""
         return f"{self.provider_id}:{self.path}"
 
     def to_dict(self) -> dict[str, str]:
-        return {"person": self.person, "provider_id": self.provider_id, "path": self.path}
+        return {"provider_id": self.provider_id, "path": self.path}
 
 
 @dataclass(frozen=True)
 class LoadedReferencePhoto:
     """A Reference Photo's original coordinates and sanitized JPEG bytes."""
 
-    person: str
     provider_id: str
     path: str
     data: bytes
@@ -96,98 +92,56 @@ def _decode(schema: Any, payload: bytes) -> dict[str, Any]:
 
 
 class ReferencePhotoPipeline:
-    """Pick Reference Photos and load their sanitized Thumbnails for one chat turn."""
+    """Check chosen Reference Photos and load their sanitized Thumbnails for one chat turn."""
 
     def __init__(
         self,
         *,
-        gallery: PhotoSearchDirectory | None,
         file_access: AgentFileAccessService,
         nc: Any,
         file_provider_factory: Callable[[str], Any],
         timeout: float = DEFAULT_TIMEOUT,
     ) -> None:
-        self._gallery = gallery
         self._file_access = file_access
         self._nc = nc
         self._file_provider_factory = file_provider_factory
         self._timeout = timeout
 
-    async def pick(
-        self,
-        user_id: str,
-        people: Sequence[str],
-        exclude: Sequence[str],
-        limit: int,
-    ) -> list[ReferencePhoto]:
-        """Pick up to three usable photos per named Person, within the model's total limit."""
-        draft = PhotoQueryDraft(people=list(people))
-        if not draft.people:
-            raise ReferencePhotoError("Name at least one Person from the photo library.")
-        if limit < len(draft.people):
+    async def check(self, user_id: str, images: Sequence[Mapping[str, str]], limit: int) -> list[ReferencePhoto]:
+        """The given images, deduplicated in order, if every one can be used as a reference; else nothing."""
+        unique: dict[ReferencePhoto, None] = {}
+        for image in images:
+            photo = self._photo(image)
+            try:
+                path = _normalize_path(photo.path)
+            except ValueError:
+                raise ReferencePhotoError(f"'{photo.key}' is missing or inaccessible.") from None
+            unique[ReferencePhoto(photo.provider_id, path)] = None
+        photos = list(unique)
+        if not photos:
+            raise ReferencePhotoError("Choose at least one image.")
+        if limit == 0:
+            raise ReferencePhotoError("The image model takes no input images; generate from the description only.")
+        if len(photos) > limit:
             raise ReferencePhotoError(
-                f"The image model's reference limit is {limit}, below the {len(draft.people)} named people; "
-                "at least one photo per person is required."
+                f"The image model accepts at most {limit} input images, but {len(photos)} were chosen; "
+                "ask which to keep."
             )
-
-        gallery = self._gallery
-        if gallery is None:
-            raise ReferencePhotoError("Photo search is not configured on this server.")
-        try:
-            resolved = await PhotoQueryResolver(gallery).resolve(user_id, draft)
-        except Exception:
-            raise ReferencePhotoError("Photo search is unavailable; no Reference Photos were proposed.") from None
-        if resolved.ambiguous:
-            ambiguity = resolved.ambiguous[0]
-            names = ", ".join(person.name for person in ambiguity.persons)
-            raise ReferencePhotoError(
-                f"'{ambiguity.name}' is ambiguous; it matches {names}. Ask which Person is meant."
-            )
-        if resolved.unresolved.people:
-            names = ", ".join(resolved.unresolved.people)
-            raise ReferencePhotoError(f"No Person named {names} was found in the user's photo library.")
-
-        per_person = min(MAX_PHOTOS_PER_PERSON, limit // len(resolved.persons))
-        excluded = set(exclude)
-        picked: list[ReferencePhoto] = []
-        for person in resolved.persons:
-            person_picks = 0
-            seen: set[str] = set()
-            for text in (PORTRAIT_SEARCH, ""):
-                if person_picks == per_person:
-                    break
-                try:
-                    hits = await gallery.search(
-                        user_id,
-                        text=text,
-                        person_ids=[person.id],
-                        limit=50,
-                    )
-                except Exception:
-                    raise ReferencePhotoError(
-                        "Photo search is unavailable; no Reference Photos were proposed."
-                    ) from None
-                for hit in hits:
-                    candidate = ReferencePhoto(person=person.name, provider_id=hit.provider_id, path=hit.path)
-                    if candidate.key in seen:
-                        continue
-                    seen.add(candidate.key)
-                    if candidate.key in excluded:
-                        continue
-                    try:
-                        thumbnail = await self._thumbnail(user_id, hit)
-                    except (FileNotFoundError, PermissionError, NoSpaceAccess):
-                        # Gallery hits can be stale or can outlive a Space assignment.
-                        continue
-                    if thumbnail is None:
-                        continue
-                    picked.append(candidate)
-                    person_picks += 1
-                    if person_picks == per_person:
-                        break
-            if person_picks == 0:
-                raise ReferencePhotoError(f"No usable photos were found for '{person.name}'.")
-        return picked
+        for photo in photos:
+            # By file type: the thumbnailer also answers for audio files (their album art).
+            if not (mimetypes.guess_type(photo.path)[0] or "").startswith("image/"):
+                raise ReferencePhotoError(f"'{photo.key}' is not an image.")
+            try:
+                resolved = await self._file_access.resolve_file(
+                    user_id=user_id, space=photo.provider_id, path=photo.path
+                )
+            except (FileNotFoundError, PermissionError, NoSpaceAccess, ValueError):
+                raise ReferencePhotoError(f"'{photo.key}' is missing or inaccessible.") from None
+            if resolved.info.is_dir:
+                raise ReferencePhotoError(f"'{photo.key}' is a folder, not an image.")
+            if await self._request_thumbnail(resolved) is None:
+                raise ReferencePhotoError(f"No Thumbnail is available for '{photo.key}'.")
+        return photos
 
     async def load(
         self,
@@ -232,7 +186,6 @@ class ReferencePhotoPipeline:
                 ) from None
             loaded.append(
                 LoadedReferencePhoto(
-                    person=photo.person,
                     provider_id=photo.provider_id,
                     path=photo.path,
                     data=data,
@@ -244,12 +197,12 @@ class ReferencePhotoPipeline:
     def _photo(value: ReferencePhoto | Mapping[str, str]) -> ReferencePhoto:
         if isinstance(value, ReferencePhoto):
             return value
-        person = value.get("person", "")
+        # Rows written before spec 010 also carry a "person" key; it is ignored.
         provider_id = value.get("provider_id", "")
         path = value.get("path", "")
-        if not person or not provider_id or not path:
-            raise ReferencePhotoError("A Reference Photo needs a person, provider_id and path.")
-        return ReferencePhoto(person=person, provider_id=provider_id, path=path)
+        if not provider_id or not path:
+            raise ReferencePhotoError("A Reference Photo needs a provider_id and path.")
+        return ReferencePhoto(provider_id=provider_id, path=path)
 
     async def _read_thumbnail(self, response: dict[str, Any]) -> bytes:
         provider_id = str(response.get("providerId") or "")
@@ -274,15 +227,6 @@ class ReferencePhotoPipeline:
         if not data:
             raise ReferencePhotoError("The thumbnailer returned an empty Thumbnail.")
         return data
-
-    async def _thumbnail(self, user_id: str, hit: GalleryHit) -> dict[str, Any] | None:
-        """Resolve a hit as this user and request its 1024 px Thumbnail."""
-        resolved = await self._file_access.resolve_file(
-            user_id=user_id,
-            space=hit.provider_id,
-            path=hit.path,
-        )
-        return await self._request_thumbnail(resolved)
 
     async def _request_thumbnail(self, resolved: ResolvedFile) -> dict[str, Any] | None:
         request = {

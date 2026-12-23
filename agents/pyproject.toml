@@ -20,6 +20,10 @@ dependencies = [
   "aiosqlite",
   # Document parsing
   "pypdf",
+  # Source Image sanitizing
+  "pillow",
+  # Multipart uploads
+  "python-multipart",
   # Messaging
   "nats-py",
   # Serialization

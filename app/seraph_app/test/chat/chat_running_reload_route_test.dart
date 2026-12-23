@@ -63,6 +63,23 @@ void main() {
         reason: 'reopening the conversation must restart polling');
   });
 
+  for (final size in const [Size(420, 900), Size(1200, 900)]) {
+    testWidgets('opening the active chat keeps its running reply (${size.width})',
+        (tester) async {
+      await controller.selectSession('session-1');
+      controller.sending.value = true;
+      final readsBefore = service.messageReads;
+
+      await tester.pumpWidget(_routeApp(size: size));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(service.messageReads, readsBefore,
+          reason: 'reselecting would cancel the reply stream');
+      expect(controller.sending.value, isTrue);
+    });
+  }
+
   testWidgets('leaving and returning to large ChatView controls polling', (tester) async {
     await tester.pumpWidget(_routeApp(
       initialRoute: ChatView.routeName,

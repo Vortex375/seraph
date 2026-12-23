@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:seraph_app/src/chat/refine_image.dart';
 import 'package:seraph_app/src/file_browser/file_browser_controller.dart';
 import 'package:seraph_app/src/file_browser/file_browser_view.dart';
 import 'package:seraph_app/src/file_viewer/file_viewer_view.dart';
@@ -320,6 +321,23 @@ class _GalleryPhotoViewerViewState extends State<GalleryPhotoViewerView> {
                     builder: (context, index, _) => Obx(() {
                       controller.revision.value;
                       final item = _itemAt(index);
+                      if (item == null || item.isUnsupported) {
+                        return const SizedBox.shrink();
+                      }
+                      return RefineImageButton(
+                        filename: item.localDisplayName ??
+                            item.path?.split('/').last ??
+                            'image',
+                        loadBytes: () =>
+                            fetchGalleryOriginal(item, loader, localLoader),
+                      );
+                    }),
+                  ),
+                  ValueListenableBuilder<int>(
+                    valueListenable: _currentIndex,
+                    builder: (context, index, _) => Obx(() {
+                      controller.revision.value;
+                      final item = _itemAt(index);
                       return IconButton(
                         icon: const Icon(Icons.share),
                         tooltip: 'Share',
@@ -390,6 +408,35 @@ class _GalleryPhotoViewerViewState extends State<GalleryPhotoViewerView> {
       ),
     );
   }
+}
+
+/// The original bytes of [item]: device copy first, cloud stack as the
+/// fallback - the same preference order the Flutter rendering uses, with the
+/// Local Source's quiet-null-on-failure contract and the cloud loader's
+/// [GalleryImageUnavailable] flattened into one null = failed outcome.
+Future<Uint8List?> fetchGalleryOriginal(GalleryItem item,
+    GalleryImageLoader loader, LocalImageLoader localLoader) async {
+  Uint8List? bytes;
+  try {
+    if (item.hasLocalCopy) {
+      bytes = await localLoader.original(
+        item.localRelativePath!,
+        item.localDisplayName!,
+      );
+    }
+    if (bytes == null || bytes.isEmpty) {
+      final providerId = item.providerId;
+      final path = item.path;
+      bytes = (providerId == null || path == null)
+          ? null
+          : await loader.fullResolution(providerId, path);
+    }
+  } catch (_) {
+    // Any failure - offline, 404, an expired token the retry could not
+    // save - is the existing error state, not a crash.
+    return null;
+  }
+  return bytes;
 }
 
 /// One full-screen photo: the original file, at full resolution, with the
@@ -525,33 +572,8 @@ class _GalleryPhotoPageState extends State<GalleryPhotoPage> {
     ]);
   }
 
-  /// Device copy first, cloud stack as the fallback - the same preference
-  /// order the Flutter rendering below uses, with the Local Source's
-  /// quiet-null-on-failure contract and the cloud loader's
-  /// [GalleryImageUnavailable] flattened into one null = failed outcome.
-  Future<Uint8List?> _fetchBytes() async {
-    Uint8List? bytes;
-    try {
-      if (widget.item.hasLocalCopy) {
-        bytes = await widget.localLoader.original(
-          widget.item.localRelativePath!,
-          widget.item.localDisplayName!,
-        );
-      }
-      if (bytes == null || bytes.isEmpty) {
-        final providerId = widget.item.providerId;
-        final path = widget.item.path;
-        bytes = (providerId == null || path == null)
-            ? null
-            : await widget.loader.fullResolution(providerId, path);
-      }
-    } catch (_) {
-      // Any failure - offline, 404, an expired token the retry could not
-      // save - is the existing error state, not a crash.
-      return null;
-    }
-    return bytes;
-  }
+  Future<Uint8List?> _fetchBytes() => fetchGalleryOriginal(
+      widget.item, widget.loader, widget.localLoader);
 
   /// The existing Flutter rendering, unchanged - the NON-Android path of
   /// the gallery viewer. On Android, [HdrPhotoPage]'s failure states cover

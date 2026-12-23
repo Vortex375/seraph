@@ -59,17 +59,14 @@ class _ChatSessionViewState extends State<ChatSessionView> {
       if (!mounted) {
         return;
       }
-      if (isLargeLayout) {
-        if (_hasSessionId(sessionId)) {
-          // selectSession sets activeSessionId synchronously, so the
-          // replacement ChatView builds with the session already selected.
-          unawaited(controller.selectSession(sessionId!));
-        }
-        Get.offNamed(ChatView.routeName);
-        return;
-      }
+      // Never reselect the active chat: that would cancel its running reply.
       if (_hasSessionId(sessionId) && sessionId != controller.activeSessionId.value) {
+        // selectSession sets activeSessionId synchronously, so a replacement
+        // ChatView builds with the session already selected.
         unawaited(controller.selectSession(sessionId!));
+      }
+      if (isLargeLayout) {
+        Get.offNamed(ChatView.routeName);
       }
     });
   }

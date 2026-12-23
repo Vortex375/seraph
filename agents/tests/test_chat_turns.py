@@ -1,5 +1,7 @@
+import base64
+import json
 from collections.abc import AsyncIterator, Callable
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic_ai import ModelAuthenticationError, ModelMessage, ModelResponse, TextPart, ToolReturnPart, UserPromptPart
@@ -10,7 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from chat.agent_factory import AgentFactory, ChatAgent, load_history
 from chat.session_service import SessionService
 from chat.turns import MISSING_CREDENTIALS_MESSAGE, TurnEvent, run_turn
-from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState
+from documents.models import ChatSession, ChatTurnFailure, ChatTurnSource, ChatTurnState, ReferenceProposal
+from images.client import ImageCapabilities, ImageResult
+from images.store import ImageStore
 from tests.support import SPEC_CITATION, StubRetrieval, StubSpaces, search_then_answer
 
 
@@ -19,9 +23,11 @@ class _RecordingFactory(AgentFactory):
         super().__init__(*args, **kwargs)
         self.created_session_ids: list[str] = []
 
-    def create(self, user_id: str, history: list[ModelMessage], session_id: str) -> ChatAgent:
+    def create(
+        self, user_id: str, history: list[ModelMessage], session_id: str, source_image_id: str | None = None
+    ) -> ChatAgent:
         self.created_session_ids.append(session_id)
-        return super().create(user_id, history, session_id)
+        return super().create(user_id, history, session_id, source_image_id)
 
 
 async def _seed_session(
@@ -292,3 +298,63 @@ async def test_knowledge_hits_carry_the_ref_of_their_persisted_link(
         source = await db.scalar(select(ChatTurnSource))
     assert source is not None
     assert (source.ref, source.path) == ("L1", "/team/spec.md")
+
+
+@pytest.mark.asyncio
+async def test_a_refinement_chat_keeps_its_source_image_on_later_turns(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Spec 010 US2: further versions and "start again from the original" need no proposal."""
+    store = ImageStore(session_factory)
+    chat_session, source = await store.create_source_chat("alice", "image/jpeg", b"source-bytes")
+    images = _Images()
+    instructions: list[str] = []
+
+    async def script(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        instructions.append(info.instructions or "")
+        if isinstance(messages[-1].parts[0], ToolReturnPart):
+            yield "Done."
+            return
+        returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
+        prompt = next(part.content for part in messages[-1].parts if isinstance(part, UserPromptPart))
+        based_on = cast(dict[str, Any], returns[-1].content)["image_id"] if prompt == "less orange" else source.id
+        yield {0: DeltaToolCall(name="generate_image", json_args=json.dumps({"prompt": prompt, "based_on": based_on}))}
+
+    factory = AgentFactory(
+        model=FunctionModel(stream_function=script),
+        retrieval_service=StubRetrieval(),
+        spaces_client=StubSpaces(),
+        images=images,
+        image_store=store,
+    )
+    for message in ("warmer", "less orange", "start again from the original"):
+        async with session_factory() as db:
+            events = [
+                event
+                async for event in run_turn(db, factory, session_id=chat_session.id, user_id="alice", message=message)
+            ]
+        assert events[-1].type == "done"
+
+    assert all(source.id in text for text in instructions)
+    assert [references[0]["image_url"]["url"].split(",")[1] for references in images.references] == [
+        base64.b64encode(data).decode() for data in (b"source-bytes", b"version-1", b"source-bytes")
+    ]
+    async with session_factory() as db:
+        history = await SessionService(db).list_messages("alice", chat_session.id)
+        assert (await db.scalars(select(ReferenceProposal))).all() == []
+    assert [message.source_image is not None for message in history] == [True] + [False] * 5
+    assert [len(message.images) for message in history] == [0, 1, 0, 1, 0, 1]
+
+
+class _Images:
+    def __init__(self) -> None:
+        self.references: list[list[dict[str, Any]]] = []
+
+    async def capabilities(self) -> ImageCapabilities:
+        return ImageCapabilities(input_references_max=1)
+
+    async def generate(
+        self, prompt: str, aspect_ratio: str | None = None, references: list[dict[str, Any]] | None = None
+    ) -> ImageResult:
+        self.references.append(references or [])
+        return ImageResult(media_type="image/png", data=f"version-{len(self.references)}".encode())
