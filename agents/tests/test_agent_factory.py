@@ -1,9 +1,10 @@
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any
 
 import pytest
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from chat.agent_factory import AgentFactory, build_chat_model
 from chat.prompts import DOCUMENT_CHAT_PROMPT, current_datetime
@@ -113,3 +114,21 @@ async def test_every_tool_says_what_it_does_when_to_use_it_and_when_not() -> Non
     for tool in info.function_tools:
         description = tool.description or ""
         assert "Use " in description and "Do not use" in description, tool.name
+
+
+@pytest.mark.asyncio
+async def test_text_before_and_after_a_tool_call_streams_as_separate_paragraphs() -> None:
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        del info
+        if len(messages) == 1:
+            yield "I'll look that up."
+            yield {0: DeltaToolCall(name="search_knowledge_base", json_args='{"query": "lighthouse"}')}
+        else:
+            yield "Here's "
+            yield "what I found."
+
+    chat_agent = _factory().create("alice", [], session_id="session-1")
+    with chat_agent.agent.override(model=FunctionModel(stream_function=stream)):
+        chunks = [item async for item in chat_agent.stream("hi", run_id="run-1") if isinstance(item, str)]
+
+    assert "".join(chunks) == "I'll look that up.\n\nHere's what I found."

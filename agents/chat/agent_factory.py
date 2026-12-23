@@ -91,6 +91,19 @@ class ChatAgent:
             user_input, message_history=self.history, deps=self.deps, run_id=run_id
         ) as events:
             image_status_sent = False
+            # Text parts from separate model responses (e.g. before and after a tool call) arrive without any
+            # separator; a paragraph break keeps "…landscape." and "Here's…" from running together.
+            text_sent = False
+            pending_break = False
+
+            def text(chunk: str) -> str:
+                nonlocal text_sent, pending_break
+                if pending_break:
+                    pending_break = False
+                    chunk = "\n\n" + chunk
+                text_sent = True
+                return chunk
+
             async for event in events:
                 if (
                     isinstance(event, FunctionToolCallEvent)
@@ -100,10 +113,13 @@ class ChatAgent:
                 ):
                     image_status_sent = True
                     yield ImageGenerationStarted()
-                elif isinstance(event, PartStartEvent) and isinstance(event.part, TextPart) and event.part.content:
-                    yield event.part.content
+                elif isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+                    pending_break = text_sent
+                    if event.part.content:
+                        yield text(event.part.content)
                 elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
-                    yield event.delta.content_delta
+                    if event.delta.content_delta:
+                        yield text(event.delta.content_delta)
                 elif isinstance(event, AgentRunResultEvent):
                     self.history = event.result.all_messages()
 
