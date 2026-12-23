@@ -447,8 +447,8 @@ func init() {
 				"OpenFileRequest",
 				"RemoveAllRequest",
 				"RenameRequest",
-				"RenameNoReplaceRequest",
-				"StatRequest"
+				"StatRequest",
+				"RenameNoReplaceRequest"
 			]}
 		]
 	}`)
@@ -464,8 +464,8 @@ func init() {
 				"OpenFileResponse",
 				"RemoveAllResponse",
 				"RenameResponse",
-				"RenameNoReplaceResponse",
-				"FileInfoResponse"
+				"FileInfoResponse",
+				"RenameNoReplaceResponse"
 			]}
 		]
 	}`)

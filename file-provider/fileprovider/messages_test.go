@@ -300,3 +300,26 @@ func doTestFileProviderFileResponse(t *testing.T, api avro.API, input FileProvid
 	}
 	assert.Equal(t, input, output)
 }
+
+// Avro identifies a union member by its position, so older peers (the Python
+// agents client, providers or gateways from an earlier release) decode a
+// message by index. New members may only be appended.
+func TestMessageUnionOrderIsStable(t *testing.T) {
+	unionNames := func(schema avro.Schema) []string {
+		union := schema.(*avro.RecordSchema).Fields()[1].Type().(*avro.UnionSchema)
+		names := []string{}
+		for _, member := range union.Types() {
+			names = append(names, member.(avro.NamedSchema).Name())
+		}
+		return names
+	}
+
+	assert.Equal(t, []string{
+		"MkdirRequest", "OpenFileRequest", "RemoveAllRequest", "RenameRequest", "StatRequest",
+		"RenameNoReplaceRequest",
+	}, unionNames(FileProviderRequestSchema))
+	assert.Equal(t, []string{
+		"MkdirResponse", "OpenFileResponse", "RemoveAllResponse", "RenameResponse", "FileInfoResponse",
+		"RenameNoReplaceResponse",
+	}, unionNames(FileProviderResponseSchema))
+}
