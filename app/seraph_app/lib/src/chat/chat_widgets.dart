@@ -706,6 +706,7 @@ class ChatGeneratedImageCard extends StatefulWidget {
 
 class _ChatGeneratedImageCardState extends State<ChatGeneratedImageCard> {
   static const double _imageHeight = 240;
+  static const double _placeholderWidth = 320;
   late Future<Uint8List> _future;
 
   String get _sessionId =>
@@ -767,109 +768,124 @@ class _ChatGeneratedImageCardState extends State<ChatGeneratedImageCard> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        border: Border.all(color: colorScheme.primary, width: 1.5),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.auto_awesome_outlined,
-                    size: 18, color: colorScheme.primary),
-                const SizedBox(width: 6),
-                Text(
-                  'Generated image',
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: colorScheme.primary,
-                        fontWeight: FontWeight.bold,
+    // The card shrinks to the image's own width, so a wide or narrow image
+    // sits evenly inside it instead of being letterboxed in a full-width box.
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: IntrinsicWidth(
+        child: Container(
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            border: Border.all(color: colorScheme.primary, width: 1.5),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.auto_awesome_outlined,
+                        size: 18, color: colorScheme.primary),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Generated image',
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            color: colorScheme.primary,
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: FutureBuilder<Uint8List>(
+                  future: _future,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const SizedBox(
+                        width: _placeholderWidth,
+                        height: _imageHeight,
+                        child: Center(child: CircularProgressIndicator()),
+                      );
+                    }
+                    if (snapshot.hasError) {
+                      return _errorPlaceholder(context, snapshot.error!);
+                    }
+                    final bytes = snapshot.data;
+                    if (bytes == null || bytes.isEmpty) {
+                      return _errorPlaceholder(
+                          context, StateError('Empty image response'));
+                    }
+                    return GestureDetector(
+                      onTap: _open,
+                      behavior: HitTestBehavior.opaque,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.memory(
+                          bytes,
+                          height: _imageHeight,
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                          errorBuilder: (context, error, stackTrace) =>
+                              _errorPlaceholder(context, error),
+                        ),
                       ),
+                    );
+                  },
+                ),
+              ),
+              if (widget.image.referencePhotos.isNotEmpty) ...[
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: ChatReferencePhotoRow(
+                    key: ValueKey(widget.image.id),
+                    photos: widget.image.referencePhotos,
+                    heading: 'Based on these photos',
+                  ),
                 ),
               ],
-            ),
+            ],
           ),
-          SizedBox(
-            width: double.infinity,
-            height: _imageHeight,
-            child: FutureBuilder<Uint8List>(
-              future: _future,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return _errorPlaceholder(context, snapshot.error!);
-                }
-                final bytes = snapshot.data;
-                if (bytes == null || bytes.isEmpty) {
-                  return _errorPlaceholder(
-                      context, StateError('Empty image response'));
-                }
-                return GestureDetector(
-                  onTap: _open,
-                  behavior: HitTestBehavior.opaque,
-                  child: Image.memory(
-                    bytes,
-                    width: double.infinity,
-                    height: _imageHeight,
-                    fit: BoxFit.contain,
-                    gaplessPlayback: true,
-                    errorBuilder: (context, error, stackTrace) =>
-                        _errorPlaceholder(context, error),
-                  ),
-                );
-              },
-            ),
-          ),
-          if (widget.image.referencePhotos.isNotEmpty) ...[
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: ChatReferencePhotoRow(
-                key: ValueKey(widget.image.id),
-                photos: widget.image.referencePhotos,
-                heading: 'Based on these photos',
-              ),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
 
   Widget _errorPlaceholder(BuildContext context, Object error) {
     final missing = _isMissing(error);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              missing ? Icons.image_not_supported_outlined : Icons.broken_image_outlined,
-              size: 36,
-              color: Theme.of(context).colorScheme.outline,
-            ),
-            const SizedBox(height: 8),
-            Text(missing ? 'No longer available' : 'Failed to load image'),
-            if (!missing) ...[
-              const SizedBox(height: 8),
-              TextButton.icon(
-                onPressed: _retry,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Retry'),
+    return SizedBox(
+      width: _placeholderWidth,
+      height: _imageHeight,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                missing ? Icons.image_not_supported_outlined : Icons.broken_image_outlined,
+                size: 36,
+                color: Theme.of(context).colorScheme.outline,
               ),
+              const SizedBox(height: 8),
+              Text(missing ? 'No longer available' : 'Failed to load image'),
+              if (!missing) ...[
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: _retry,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry'),
+                ),
+              ],
             ],
-          ],
-        ),
+          ),
+      ),
       ),
     );
   }

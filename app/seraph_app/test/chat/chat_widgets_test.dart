@@ -206,9 +206,19 @@ void main() {
       expect(find.text('Generated image'), findsOneWidget);
       expect(find.byType(ChatPhotoThumbnail), findsOneWidget,
           reason: 'library citations keep their separate small photo strip');
-      final cardSize = tester.getSize(find.byType(ChatGeneratedImageCard));
+      await decodeGeneratedImages(tester);
+      final cardBox = find.descendant(
+          of: find.byType(ChatGeneratedImageCard),
+          matching: find.byType(IntrinsicWidth));
+      final cardSize = tester.getSize(cardBox);
       expect(cardSize.width, greaterThan(88));
       expect(cardSize.height, greaterThan(88));
+      // The card hugs the 1:1 image (240 high, 12 px inset) instead of
+      // letterboxing it across the whole message bubble.
+      expect(cardSize.width, lessThan(300));
+      expect(
+          tester.getSize(find.byType(ChatGeneratedImageCard)).width,
+          greaterThan(cardSize.width));
     });
 
     testWidgets('a failed image load offers retry and a 404 says no longer available',
@@ -266,7 +276,10 @@ void main() {
       ));
       await tester.pump();
       await tester.pump();
-      await tester.tap(find.byType(ChatGeneratedImageCard));
+      await decodeGeneratedImages(tester);
+      await tester.tap(find.descendant(
+          of: find.byType(ChatGeneratedImageCard),
+          matching: find.byType(Image)));
       await tester.pumpAndSettle();
 
       expect(Get.currentRoute, startsWith(ChatImageView.routeName));
@@ -839,4 +852,14 @@ class _RecordingObserver extends NavigatorObserver {
     super.didPush(route, previousRoute);
     pushedRoutes.add(route.settings.name);
   }
+}
+
+/// Image.memory decodes outside the fake-async zone; the card only takes the
+/// image's width once it has, so wait for the real decode before measuring
+/// or tapping.
+Future<void> decodeGeneratedImages(WidgetTester tester) async {
+  final element = tester.element(find.byType(ChatGeneratedImageCard).first);
+  await tester.runAsync(
+      () => precacheImage(MemoryImage(onePixelPng), element));
+  await tester.pump();
 }
