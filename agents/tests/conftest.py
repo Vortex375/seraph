@@ -1,3 +1,40 @@
+"""Shared fixtures. The prelude below runs before anything imports ``db``, whose ``db_url`` is fixed at import."""
+
+import os
+
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
+
+# Several tests drop and recreate every table. Point them at their own database next to the configured one, so a
+# test run can never wipe the dev stack's chats (the dev agents-db answers on the same localhost:5432).
+_configured_database = os.environ.get("DB_DATABASE", "ai")
+TEST_DATABASE = _configured_database if _configured_database.endswith("_test") else f"{_configured_database}_test"
+os.environ["DB_DATABASE"] = TEST_DATABASE
+
+
+def _ensure_test_database() -> None:
+    """Create the test database (with pgvector) if Postgres is up; tests that need it skip themselves otherwise."""
+    conninfo = make_conninfo(
+        host=os.environ.get("DB_HOST", "localhost"),
+        port=os.environ.get("DB_PORT", "5432"),
+        user=os.environ.get("DB_USER", "ai"),
+        password=os.environ.get("DB_PASS", "ai"),
+        connect_timeout="2",
+    )
+    try:
+        with psycopg.connect(make_conninfo(conninfo, dbname="postgres"), autocommit=True) as admin:
+            exists = admin.execute("SELECT 1 FROM pg_database WHERE datname = %s", (TEST_DATABASE,)).fetchone()
+            if not exists:
+                admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEST_DATABASE)))
+        with psycopg.connect(make_conninfo(conninfo, dbname=TEST_DATABASE), autocommit=True) as conn:
+            conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    except psycopg.OperationalError:
+        pass
+
+
+_ensure_test_database()
+
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any

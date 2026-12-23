@@ -229,10 +229,11 @@ Notes:
 - `test_ingestion_integration.py` and `test_fileprovider_client_integration.py` start the Go
   `file-provider/cmd/fileprovider-testserver` via `go run`, so a Go toolchain must be on `PATH`.
 - `test_retrieval_repository.py` skips itself when Postgres is unreachable.
-- Postgres-backed tests (`test_retrieval_repository.py`, `test_links.py`'s migration test) run
-  against the same dev `agents-db` a running `agents-api` container serves, and drop/recreate tables;
-  a test that leaves a table dropped makes the live container 500. Recreate the schema
-  (`Base.metadata.create_all` against the dev DB) after such a run, and restore in test cleanup.
+- Postgres-backed tests (`test_retrieval_repository.py`, `test_ingestion_integration.py`, `test_links.py`'s
+  migration test, `test_image_store.py`) drop and recreate every table. They never touch the dev stack's
+  data: `tests/conftest.py` sets `DB_DATABASE` to `<DB_DATABASE>_test` (so `ai_test`) before anything imports
+  `db`, and creates that database with pgvector in the same `agents-db` if it is missing. Keep that prelude
+  first in `conftest.py`; `db.db_url` is fixed at import time.
 - The DB credentials above match the defaults defined in
   `docker-compose.dev.yml` under the `agents-db` service.
 
