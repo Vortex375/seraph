@@ -262,7 +262,6 @@ async def test_real_thumbnailer_returns_a_small_jpeg_without_exif_location_or_ca
         space_id = await _create_space(dev_nats, user_id, space_name, root)
 
         pipeline = ReferencePhotoPipeline(
-            gallery=None,
             file_access=AgentFileAccessService(
                 spaces_client=SpacesClient(dev_nats),
                 file_provider_factory=provider,
@@ -271,6 +270,7 @@ async def test_real_thumbnailer_returns_a_small_jpeg_without_exif_location_or_ca
             nc=dev_nats,
             file_provider_factory=provider,
         )
+        # A row written before spec 010 still carries "person"; it must keep loading (research R10).
         loaded = await pipeline.load(
             user_id,
             [{"person": "Anna", "provider_id": space_name, "path": "/photo.jpg"}],

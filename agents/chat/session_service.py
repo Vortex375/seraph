@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,6 +15,7 @@ from documents.models import (
     ChatTurnState,
     GeneratedImage,
     ReferenceProposal,
+    SourceImage,
 )
 
 
@@ -29,6 +30,7 @@ class ChatHistoryMessage:
     error: str | None = None
     images: list[dict[str, Any]] = field(default_factory=list)
     proposal: dict[str, Any] | None = None
+    source_image: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,29 @@ def proposal_metadata(proposal: ReferenceProposal) -> dict[str, Any]:
     }
 
 
+def source_image_metadata(source: SourceImage) -> dict[str, Any]:
+    return {
+        "id": source.id,
+        "media_type": source.media_type,
+        "created_at": _normalize_created_at(source.created_at).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def session_summary(chat_session: ChatSession) -> ChatSessionSummary:
+    """The summary of a chat that has no turns yet."""
+    return ChatSessionSummary(
+        id=chat_session.id,
+        user_id=chat_session.user_id,
+        title=chat_session.title,
+        headline=chat_session.title,
+        preview="",
+        status="finished",
+        created_at=chat_session.created_at,
+        updated_at=chat_session.updated_at,
+        last_message_at=chat_session.last_message_at,
+    )
+
+
 def image_metadata(image: GeneratedImage) -> dict[str, Any]:
     """The public Generated Image metadata; deliberately excludes the prompt and deferred byte column."""
     return {
@@ -99,17 +124,7 @@ class SessionService:
         self._session.add(chat_session)
         await self._session.commit()
         await self._session.refresh(chat_session)
-        return ChatSessionSummary(
-            id=chat_session.id,
-            user_id=chat_session.user_id,
-            title=chat_session.title,
-            headline=chat_session.title,
-            preview="",
-            status="finished",
-            created_at=chat_session.created_at,
-            updated_at=chat_session.updated_at,
-            last_message_at=chat_session.last_message_at,
-        )
+        return session_summary(chat_session)
 
     async def list_sessions(self, user_id: str) -> list[ChatSessionSummary]:
         result = await self._session.execute(
@@ -164,6 +179,7 @@ class SessionService:
 
         await self._session.execute(delete(ReferenceProposal).where(ReferenceProposal.session_id == session_id))
         await self._session.execute(delete(GeneratedImage).where(GeneratedImage.session_id == session_id))
+        await self._session.execute(delete(SourceImage).where(SourceImage.session_id == session_id))
         await self._session.execute(delete(ChatTurnSource).where(ChatTurnSource.session_id == session_id))
         await self._session.execute(delete(ChatTurnFailure).where(ChatTurnFailure.session_id == session_id))
         await self._session.execute(delete(ChatTurnState).where(ChatTurnState.session_id == session_id))
@@ -240,7 +256,13 @@ class SessionService:
                 )
             )
 
-        return sorted(messages, key=lambda message: _normalize_created_at(message.created_at))
+        messages.sort(key=lambda message: _normalize_created_at(message.created_at))
+        source = await self._session.scalar(select(SourceImage).where(SourceImage.session_id == session_id))
+        if source is not None:
+            first_user = next((i for i, message in enumerate(messages) if message.role == "user"), None)
+            if first_user is not None:
+                messages[first_user] = replace(messages[first_user], source_image=source_image_metadata(source))
+        return messages
 
     async def _get_session_with_state(
         self, user_id: str, session_id: str

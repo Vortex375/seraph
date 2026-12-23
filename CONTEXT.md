@@ -175,8 +175,14 @@ refined from, if any. Not a Gallery Item unless the user saves it into a Gallery
 _Avoid_: generated photo, AI image, image (unqualified)
 
 **Reference Photo**:
-A photo from the user's library that the user confirmed as input for a Generated Image.
+Any image the user confirmed as input for a Generated Image, chosen by the user or the agent. It need not
+show a person or be a Gallery Item.
 _Avoid_: reference image, input photo, source photo
+
+**Source Image**:
+The image the user chose to refine from a viewer. Its chat keeps a sanitized copy, the starting point of that
+chat's chain of Generated Images; it may be a device-only photo. Not a Gallery Item and in no Space.
+_Avoid_: original photo, input image
 
 ### Operations
 

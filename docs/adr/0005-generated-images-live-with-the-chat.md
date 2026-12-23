@@ -51,3 +51,8 @@ other devices.
 - The database grows by an estimated 1 to 2 MB per image, about 1 to 2 GB per 1,000
   images. That is fine for a household; if it stops being fine, the bytes can move
   to files behind the same endpoint.
+
+## Note (spec 010)
+
+Source Images (the sanitized copy of an image the user chose to refine, table `source_images`) are kept the same
+way: in `agents-db`, owned by their chat, readable only by its owner and deleted with it, never in a Space.

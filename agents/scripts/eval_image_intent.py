@@ -154,8 +154,8 @@ class FakeFiles:
         self, *, user_id: str, space: str, path: str, recheck: bool = False
     ) -> ResolvedFile:
         del user_id, recheck
-        # The Reference Photo pipeline resolves a gallery hit through this seam before asking the
-        # thumbnailer; the eval treats every hit as a readable file in ``space-a``.
+        # The Reference Photo pipeline resolves a proposed image through this seam before asking the
+        # thumbnailer; the eval treats every one as a readable file in ``space-a``.
         return ResolvedFile(
             space=space,
             space_path=path,
@@ -186,9 +186,6 @@ class FakeFiles:
         }
 
 
-THUMB_BYTES = b"\xff\xd8fake-eval-thumbnail\xff\xd9"
-
-
 def _thumb_path(provider_id: str, path: str) -> str:
     digest = hashlib.sha256(f"{provider_id}:{path}".encode()).hexdigest()[:16]
     return f"/thumbnails/{digest}.jpg"
@@ -197,7 +194,7 @@ def _thumb_path(provider_id: str, path: str) -> str:
 class FakeThumbnailNats:
     """NATS double answering ``seraph.thumbnail.request`` like the real thumbnailer's contract.
 
-    The Reference Photo pipeline requests a 1024 px Thumbnail for every picked photo over NATS; this
+    The Reference Photo pipeline requests a 1024 px Thumbnail for every proposed image over NATS; this
     answers every request successfully so the eval never touches a real NATS or thumbnailer.
     """
 
@@ -215,32 +212,6 @@ class FakeThumbnailNats:
         return type("Message", (), {"data": buffer.getvalue()})()
 
 
-class FakeThumbnailHandle:
-    """File handle double: yields the Thumbnail bytes once, then end of file."""
-
-    def __init__(self, payload: bytes) -> None:
-        self._payload = payload
-        self._done = False
-
-    async def read(self, size: int) -> bytes:
-        del size
-        if self._done:
-            return b""
-        self._done = True
-        return self._payload
-
-    async def close(self) -> None:
-        return None
-
-
-class FakeThumbnailProvider:
-    """File provider double serving the Thumbnail bytes the NATS double pointed at."""
-
-    async def open_file(self, path: str, flag: int, perm: int) -> FakeThumbnailHandle:
-        del flag, perm
-        return FakeThumbnailHandle(THUMB_BYTES)
-
-
 class FakeImageClient:
     """Image provider double; records calls and returns bytes without any HTTP transport."""
 
@@ -251,8 +222,8 @@ class FakeImageClient:
     async def capabilities(self) -> ImageCapabilities:
         self.capability_calls += 1
         return ImageCapabilities(
-            # A non-zero limit lets ``propose_reference_photos`` pick photos (its ``pick`` requires
-            # the limit to cover the named People); the eval never sends references to the provider.
+            # A non-zero limit lets ``propose_reference_photos`` accept images; the eval never sends
+            # references to the provider.
             input_references_max=4,
             aspect_ratios=("1:1", "4:3", "3:4", "16:9", "9:16", "21:9"),
         )
@@ -388,14 +359,12 @@ def make_factory(
 
     def new_references(file_access: AgentFileAccessService) -> ReferencePhotoPipeline:
         # A real Reference Photo pipeline over the fake gallery and file double, so
-        # ``propose_reference_photos`` picks and loads Reference Photos through the production code
-        # path instead of failing with "Photo search is not configured". The thumbnailer and file
-        # provider are doubles; no NATS or provider is contacted.
+        # ``propose_reference_photos`` checks the images through the production code path. The
+        # thumbnailer and files are doubles; checking never reads from a file provider.
         return ReferencePhotoPipeline(
-            gallery=cast(PhotoSearchDirectory, gallery),
             file_access=file_access,
             nc=FakeThumbnailNats(),
-            file_provider_factory=lambda _provider_id: FakeThumbnailProvider(),
+            file_provider_factory=lambda _provider_id: None,
         )
 
     factory = AgentFactory(
@@ -463,9 +432,10 @@ def evaluate(
         # turn. A direct ``generate_image`` bypasses the button confirmation this feature exists for,
         # so it is never SC-002 success for a Person case (R1-F1). A non-Person case must generate.
         outcome.sc002 = proposed if person_case else generated
+        # A library Person is searched first, then proposed; any other request needs no photo search.
         outcome.intent = (
             outcome.sc002
-            and "search_photos" not in called
+            and ("search_photos" in called) == person_case
             and not (person_case and generate_attempted)
         )
         if not outcome.sc002:
@@ -486,7 +456,9 @@ def evaluate(
                 "proposed Reference Photos and also attempted generate_image in the same turn "
                 "(blocked by the tool guard)"
             )
-        if "search_photos" in called:
+        if person_case and proposed and "search_photos" not in called:
+            outcome.problems.append("the library Person was not searched for before proposing")
+        elif not person_case and "search_photos" in called:
             outcome.problems.append("generation request used search_photos")
     elif category == "unclear":
         outcome.intent = not calls and _asks_clarification(output)

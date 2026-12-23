@@ -5,21 +5,31 @@ import logging
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from api.models import ChatMessageResponse, MessageCreateRequest, SessionCreateRequest, SessionResponse
+from api.models import (
+    ChatCapabilitiesResponse,
+    ChatMessageResponse,
+    MessageCreateRequest,
+    RefinementResponse,
+    SessionCreateRequest,
+    SessionResponse,
+    SourceImageResponse,
+)
 from auth.current_user import AuthenticatedUser, get_current_user
 from chat.agent_factory import AgentFactory
-from chat.session_service import SessionService
+from chat.session_service import SessionService, session_summary, source_image_metadata
 from chat.turns import TurnEvent, run_turn
 from db.session import get_db_session, get_session_factory
+from images.source import SourceImageError, sanitize
 from images.store import ImageStore
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 KEEP_ALIVE_SECONDS = 15.0
+MAX_UPLOAD_BYTES = 40 * 1024 * 1024
 
 
 def get_agent_factory(request: Request) -> AgentFactory:
@@ -38,6 +48,38 @@ _running_turns: set[asyncio.Task[None]] = set()
 async def _require_session(db: AsyncSession, user_id: str, session_id: str) -> None:
     if await SessionService(db).get_session(user_id, session_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="chat session not found")
+
+
+@router.get("/capabilities", response_model=ChatCapabilitiesResponse)
+async def get_capabilities(
+    user: CurrentUser, factory: Annotated[AgentFactory, Depends(get_agent_factory)]
+) -> ChatCapabilitiesResponse:
+    del user  # signed-in users only, as for the other routes
+    return ChatCapabilitiesResponse(image_refinement=await factory.image_refinement_available())
+
+
+@router.post("/refinements", response_model=RefinementResponse, status_code=status.HTTP_201_CREATED)
+async def create_refinement(
+    image: UploadFile,
+    user: CurrentUser,
+    factory: Annotated[AgentFactory, Depends(get_agent_factory)],
+    session_factory: Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)],
+) -> RefinementResponse:
+    """Start a chat from an uploaded image; the app then sends the prompt as its first message."""
+    if not await factory.image_refinement_available():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="image refinement is unavailable")
+    data = await image.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="the image is too large")
+    try:
+        media_type, sanitized = await asyncio.to_thread(sanitize, data)
+    except SourceImageError as exc:
+        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)) from None
+    chat_session, source = await ImageStore(session_factory).create_source_chat(user.user_id, media_type, sanitized)
+    return RefinementResponse(
+        session=SessionResponse.model_validate(session_summary(chat_session)),
+        source_image=SourceImageResponse.model_validate(source_image_metadata(source)),
+    )
 
 
 @router.get("/sessions", response_model=list[SessionResponse])
@@ -72,7 +114,10 @@ async def get_generated_image(
     user: CurrentUser,
     session_factory: Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)],
 ) -> Response:
-    image = await ImageStore(session_factory).get_image(user.user_id, session_id, image_id)
+    store = ImageStore(session_factory)
+    image = await store.get_image(user.user_id, session_id, image_id) or await store.get_source_image(
+        user.user_id, session_id, image_id
+    )
     if image is None:
         # Missing chats, missing images, wrong sessions and wrong owners are deliberately indistinguishable.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="chat session or image not found")

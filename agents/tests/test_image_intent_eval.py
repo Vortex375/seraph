@@ -108,6 +108,7 @@ def test_unclear_scorer_rejects_an_unrelated_clarification_question() -> None:
 
 def test_proposal_only_answer_does_not_satisfy_a_non_person_generation() -> None:
     cases = {case["id"]: case for case in load_cases()}
+    search = ModelResponse(parts=[ToolCallPart(tool_name="search_photos", args={"people": ["Anna"]})])
     messages: list[ModelMessage] = [
         ModelRequest(
             parts=[
@@ -116,11 +117,11 @@ def test_proposal_only_answer_does_not_satisfy_a_non_person_generation() -> None
                     content={"proposal_id": "proposal-1", "photos": []},
                 )
             ]
-        )
+        ),
     ]
 
     non_person = evaluate(cases["generation-01"], messages, "Photos proposed.", FakeImageClient())
-    person = evaluate(cases["generation-06"], messages, "Photos proposed.", FakeImageClient())
+    person = evaluate(cases["generation-06"], [search, *messages], "Photos proposed.", FakeImageClient())
 
     assert non_person.sc002 is False
     assert non_person.intent is False
@@ -167,7 +168,8 @@ def test_library_person_case_reports_propose_then_generate_attempt() -> None:
     messages: list[ModelMessage] = [
         ModelResponse(
             parts=[
-                ToolCallPart(tool_name="propose_reference_photos", args={"people": ["Anna"]}),
+                ToolCallPart(tool_name="search_photos", args={"people": ["Anna"]}),
+                ToolCallPart(tool_name="propose_reference_photos", args={"images": []}),
             ]
         ),
         ModelRequest(
